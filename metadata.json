@@ -1,0 +1,8 @@
+{
+  "name": "Remix زاد المسلم (Zad Al-Muslim)",
+  "description": "تطبيق شامل يضم مواقيت الصلاة، القرآن الكريم، بوصلة القبلة، وأذكار الصباح والمساء في واجهة واحدة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">نُسك</string>
+    <string name="nav_prayer">الصلاة</string>
+    <string name="nav_mushaf">المصحف</string>
+    <string name="nav_qibla">القبلة</string>
+    <string name="nav_adhkar">الأذكار</string>
+    <string name="nav_settings">الإعدادات</string>
+
+    <string name="prayer_title">مواقيت الصلاة</string>
+    <string name="next_prayer">الصلاة القادمة</string>
+    <string name="select_city">اختر المدينة</string>
+    <string name="use_gps">تحديد موقعي تلقائياً</string>
+    <string name="test_adhan">تجربة نافذة الأذان</string>
+    <string name="muezzin_label">المؤذن</string>
+    <string name="time_format_12">نظام 12 ساعة (ص/م)</string>
+    <string name="time_format_24">نظام 24 ساعة</string>
+
+    <string name="mushaf_title">المصحف الشريف</string>
+    <string name="mushaf_edition_hafs">مصحف المدينة برواية حفص</string>
+    <string name="tab_pages">الصفحات</string>
+    <string name="tab_surahs">السور (114)</string>
+    <string name="tab_juzs">الأجزاء (30)</string>
+    <string name="search_surah_hint">ابحث عن سورة أو رقمها...</string>
+    <string name="page_number_label">صفحة</string>
+    <string name="bookmark_saved">تم حفظ العلامة</string>
+    <string name="play_page_audio">تلاوة الصفحة</string>
+    <string name="stop_audio">إيقاف التلاوة</string>
+
+    <string name="qibla_title">اتجاه القبلة</string>
+    <string name="qibla_aligned">أنت الآن باتجاه القبلة تماماً</string>
+    <string name="qibla_rotate_hint">أدر الهاتف أفقياً حتى تتطابق الإبرة مع الكعبة</string>
+    <string name="qibla_angle">زاوية القبلة</string>
+    <string name="distance_kaaba">المسافة للكعبة</string>
+
+    <string name="adhkar_title">الأذكار والسبحة</string>
+    <string name="adhkar_morning">أذكار الصباح</string>
+    <string name="adhkar_evening">أذكار المساء</string>
+    <string name="adhkar_tasbih">السبحة</string>
+    <string name="tasbih_reset">تصفير العداد</string>
+
+    <string name="settings_title">الإعدادات والتخصيص</string>
+    <string name="permissions_section">صلاحيات النظام والتنبيهات</string>
+    <string name="appearance_section">المظهر والزخرفة الإسلامية</string>
+    <string name="adhan_section">الأذان والتوقيت</string>
+    <string name="mushaf_section">إعدادات المصحف والقارئ</string>
+
+    <string name="adhan_alarm_stop">إيقاف الأذان</string>
+    <string name="adhan_alarm_open_app">فتح التطبيق</string>
+    <string name="adhan_alarm_volume">مستوى صوت الأذان</string>
+
+    <string name="bubble_fgs_channel_name">خدمة فقاعة الأذكار العائمة</string>
+    <string name="adhan_channel_name">تنبيهات مواقيت الصلاة والأذان</string>
+    <string name="permissions_guide_channel_name">دليل تفعيل الصلاحيات</string>
+</resources>
