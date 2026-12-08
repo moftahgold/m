@@ -13,12 +13,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
+import com.example.nativealarm.PermissionHelper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -44,6 +46,7 @@ fun PermissionsOnboardingDialog(
     onOpenOverlaySettings: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
     onOpenFullScreenIntentSettings: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onSendGuideNotifications: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -51,7 +54,7 @@ fun PermissionsOnboardingDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "تفعيل صلاحيات نُسك الأساسية",
+                text = "تفعيل صلاحيات زاد المسلم الأساسية",
                 style = MaterialTheme.typography.titleLarge
             )
         },
@@ -111,6 +114,15 @@ fun PermissionsOnboardingDialog(
                     granted = audit.fullScreenIntentGranted,
                     testTag = "perm_dialog_fullscreen_btn",
                     onClick = onOpenFullScreenIntentSettings
+                )
+
+                PermissionRowItem(
+                    icon = Icons.Rounded.BatterySaver,
+                    title = "استثناء البطارية (${PermissionHelper.manufacturerDisplayName()})",
+                    subtitle = PermissionHelper.oemCompatibilityHint(),
+                    granted = audit.batteryOptimizationExempt,
+                    testTag = "perm_dialog_battery_btn",
+                    onClick = onOpenBatterySettings
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))

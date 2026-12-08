@@ -159,6 +159,9 @@ data class PageAyahAudioItem(
 enum class AdhkarCategory(val id: String, val labelAr: String) {
     MORNING("morning", "أذكار الصباح"),
     EVENING("evening", "أذكار المساء"),
+    AFTER_PRAYER("after_prayer", "بعد الصلاة"),
+    SLEEP("sleep", "أذكار النوم"),
+    DUAS("duas", "أدعية مأثورة"),
     TASBIH("tasbih", "السبحة الإلكترونية")
 }
 
@@ -176,7 +179,8 @@ data class PermissionAuditState(
     val locationGranted: Boolean = false,
     val overlayGranted: Boolean = false,
     val exactAlarmGranted: Boolean = false,
-    val fullScreenIntentGranted: Boolean = false
+    val fullScreenIntentGranted: Boolean = false,
+    val batteryOptimizationExempt: Boolean = false
 ) {
     val allGranted: Boolean
         get() = notificationsGranted && locationGranted && overlayGranted &&

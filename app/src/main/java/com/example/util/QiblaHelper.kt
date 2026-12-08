@@ -64,37 +64,46 @@ class CompassSensorMonitor(context: Context) : SensorEventListener {
     private var smoothedAzimuth: Float? = null
 
     fun start() {
-        if (rotationSensor != null) {
-            sensorManager.registerListener(this, rotationSensor, SensorManager.SENSOR_DELAY_UI)
-        } else if (accelSensor != null && magSensor != null) {
-            sensorManager.registerListener(this, accelSensor, SensorManager.SENSOR_DELAY_UI)
-            sensorManager.registerListener(this, magSensor, SensorManager.SENSOR_DELAY_UI)
+        runCatching {
+            if (rotationSensor != null) {
+                sensorManager.registerListener(this, rotationSensor, SensorManager.SENSOR_DELAY_UI)
+            } else if (accelSensor != null && magSensor != null) {
+                sensorManager.registerListener(this, accelSensor, SensorManager.SENSOR_DELAY_UI)
+                sensorManager.registerListener(this, magSensor, SensorManager.SENSOR_DELAY_UI)
+            }
         }
     }
 
     fun stop() {
-        sensorManager.unregisterListener(this)
+        runCatching { sensorManager.unregisterListener(this) }
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         when (event.sensor.type) {
             Sensor.TYPE_ROTATION_VECTOR -> {
-                val rotationMatrix = FloatArray(9)
-                val orientation = FloatArray(3)
-                SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                SensorManager.getOrientation(rotationMatrix, orientation)
-                val deg = ((Math.toDegrees(orientation[0].toDouble()).toFloat()) + 360f) % 360f
-                publishSmoothed(deg)
+                runCatching {
+                    val rotationMatrix = FloatArray(9)
+                    val orientation = FloatArray(3)
+                    val values = if (event.values.size > 4) event.values.copyOf(4) else event.values
+                    SensorManager.getRotationMatrixFromVector(rotationMatrix, values)
+                    SensorManager.getOrientation(rotationMatrix, orientation)
+                    val deg = ((Math.toDegrees(orientation[0].toDouble()).toFloat()) + 360f) % 360f
+                    publishSmoothed(deg)
+                }
             }
             Sensor.TYPE_ACCELEROMETER -> {
-                System.arraycopy(event.values, 0, gravity, 0, 3)
-                hasGravity = true
-                computeFallbackOrientation()
+                if (event.values.size >= 3) {
+                    System.arraycopy(event.values, 0, gravity, 0, 3)
+                    hasGravity = true
+                    computeFallbackOrientation()
+                }
             }
             Sensor.TYPE_MAGNETIC_FIELD -> {
-                System.arraycopy(event.values, 0, geomagnetic, 0, 3)
-                hasMag = true
-                computeFallbackOrientation()
+                if (event.values.size >= 3) {
+                    System.arraycopy(event.values, 0, geomagnetic, 0, 3)
+                    hasMag = true
+                    computeFallbackOrientation()
+                }
             }
         }
     }

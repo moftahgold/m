@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Activity
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -11,7 +12,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,10 +60,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -73,6 +83,7 @@ import com.example.ui.screens.MushafScreen
 import com.example.ui.screens.PrayerScreen
 import com.example.ui.screens.QiblaScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TasbihScreen
 import com.example.ui.theme.NusukTheme
 import com.example.viewmodel.NusukViewModel
 
@@ -84,6 +95,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         viewModel.handleIncomingAdhkarIntent(intent?.getStringExtra(EXTRA_OPEN_ADHKAR))
+        viewModel.handleIncomingMushafIntent(intent?.getIntExtra(EXTRA_OPEN_MUSHAF_PAGE, -1) ?: -1)
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -156,8 +168,40 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            BackHandler(enabled = state.currentTab != NusukTab.PRAYER) {
+            val isImmersiveMushaf = state.currentTab == NusukTab.MUSHAF && state.isMushafFullscreen && !state.showTasbihStandalone
+            val hideBottomBar = isImmersiveMushaf || state.showTasbihStandalone
+            val view = LocalView.current
+
+            DisposableEffect(isImmersiveMushaf, view) {
+                val window = (view.context as? Activity)?.window
+                if (window != null) {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    if (isImmersiveMushaf) {
+                        controller.hide(WindowInsetsCompat.Type.systemBars())
+                    } else {
+                        controller.show(WindowInsetsCompat.Type.systemBars())
+                    }
+                }
+                onDispose {
+                    if (isImmersiveMushaf && window != null) {
+                        WindowCompat.getInsetsController(window, view)
+                            .show(WindowInsetsCompat.Type.systemBars())
+                    }
+                }
+            }
+
+            BackHandler(enabled = state.currentTab != NusukTab.PRAYER && !isImmersiveMushaf && !state.showTasbihStandalone) {
                 viewModel.selectTab(NusukTab.PRAYER)
+            }
+
+            BackHandler(enabled = isImmersiveMushaf) {
+                viewModel.setMushafFullscreen(false)
+            }
+
+            BackHandler(enabled = state.showTasbihStandalone) {
+                viewModel.closeTasbihScreen()
             }
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -167,7 +211,7 @@ class MainActivity : ComponentActivity() {
                         snackbarHost = {
                             SnackbarHost(
                                 hostState = snackbarHostState,
-                                modifier = Modifier.padding(bottom = 86.dp)
+                                modifier = Modifier.padding(bottom = if (hideBottomBar) 16.dp else 86.dp)
                             )
                         }
                     ) { innerPadding ->
@@ -187,8 +231,23 @@ class MainActivity : ComponentActivity() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .statusBarsPadding()
+                                    .then(if (isImmersiveMushaf) Modifier else Modifier.statusBarsPadding())
+                                    .then(if (state.showTasbihStandalone) Modifier.navigationBarsPadding() else Modifier)
                             ) {
+                                if (state.showTasbihStandalone) {
+                                    TasbihScreen(
+                                        state = state,
+                                        onBack = viewModel::closeTasbihScreen,
+                                        onIncrement = viewModel::incrementTasbih,
+                                        onDecrement = viewModel::decrementTasbih,
+                                        onResetCurrent = viewModel::resetTasbih,
+                                        onResetTotal = viewModel::resetTasbihTotal,
+                                        onSelectPhrase = viewModel::selectTasbihPhrase,
+                                        onSelectTarget = viewModel::setTasbihTarget,
+                                        onToggleVibrateOnTap = viewModel::setTasbihVibrateOnTap,
+                                        onToggleVibrateOnTarget = viewModel::setTasbihVibrateOnTarget
+                                    )
+                                } else {
                                 Crossfade(
                                     targetState = state.currentTab,
                                     label = "main_tab_crossfade"
@@ -213,7 +272,11 @@ class MainActivity : ComponentActivity() {
                                             onRefresh = viewModel::refreshPrayerTimes,
                                             onToggleAdhanPreview = viewModel::toggleMuezzinPreview,
                                             onLaunchFullScreenAdhan = viewModel::launchFullScreenAdhanPreview,
-                                            onSelectMuezzin = viewModel::selectMuezzin
+                                            onSelectMuezzin = viewModel::selectMuezzin,
+                                            onTogglePrayerAdhan = viewModel::setPrayerAdhanEnabled,
+                                            onOpenSurahAlKahf = viewModel::openSurahAlKahf,
+                                            onOpenKhatmah = { viewModel.selectTab(NusukTab.MUSHAF) },
+                                            onOpenTasbih = viewModel::openTasbihScreen
                                         )
 
                                         NusukTab.MUSHAF -> MushafScreen(
@@ -222,7 +285,11 @@ class MainActivity : ComponentActivity() {
                                             onSaveBookmark = viewModel::saveBookmarkCurrentPage,
                                             onGoToBookmark = viewModel::goToBookmarkedPage,
                                             onSearchQueryChange = viewModel::updateSurahSearch,
-                                            onTogglePageAudio = viewModel::togglePageAudioPlayback
+                                            onTogglePageAudio = viewModel::togglePageAudioPlayback,
+                                            onMarkPageRead = viewModel::markCurrentMushafPageRead,
+                                            onSetKhatmahTargetDays = viewModel::setKhatmahTargetDays,
+                                            onResetKhatmah = viewModel::resetKhatmahProgress,
+                                            onToggleFullscreen = viewModel::toggleMushafFullscreen
                                         )
 
                                         NusukTab.QIBLA -> QiblaScreen(
@@ -247,8 +314,14 @@ class MainActivity : ComponentActivity() {
                                             onDecrementDhikr = viewModel::decrementDhikr,
                                             onResetCategory = viewModel::resetAdhkarCategory,
                                             onIncrementTasbih = viewModel::incrementTasbih,
+                                            onDecrementTasbih = viewModel::decrementTasbih,
                                             onResetTasbih = viewModel::resetTasbih,
-                                            onSelectTasbihPhrase = viewModel::selectTasbihPhrase
+                                            onResetTasbihTotal = viewModel::resetTasbihTotal,
+                                            onSelectTasbihPhrase = viewModel::selectTasbihPhrase,
+                                            onSelectTasbihTarget = viewModel::setTasbihTarget,
+                                            onToggleTasbihVibrateTap = viewModel::setTasbihVibrateOnTap,
+                                            onToggleTasbihVibrateTarget = viewModel::setTasbihVibrateOnTarget,
+                                            onOpenSurahAlKahf = viewModel::openSurahAlKahf
                                         )
 
                                         NusukTab.SETTINGS -> SettingsScreen(
@@ -262,25 +335,44 @@ class MainActivity : ComponentActivity() {
                                             onSetDarkMode = viewModel::setDarkMode,
                                             onSet24Hour = viewModel::set24HourFormat,
                                             onSetAutoAdhan = viewModel::setAutoAdhanEnabled,
+                                            onSetPrayerAdhanEnabled = viewModel::setPrayerAdhanEnabled,
+                                            onSetPreReminderMinutes = viewModel::setPrayerPreReminderMinutes,
+                                            onSetFridayKahfReminder = viewModel::setFridayKahfReminderEnabled,
                                             onSetAdhkarBubble = viewModel::setAdhankrBubbleEnabled,
                                             onSelectMuezzin = viewModel::selectMuezzin,
                                             onSelectCalculationMethod = viewModel::selectCalculationMethod,
                                             onSelectMushafEdition = viewModel::selectMushafEdition,
-                                            onSelectQari = viewModel::selectQari
+                                            onSelectQari = viewModel::selectQari,
+                                            onOpenBatteryOptimization = {
+                                                PermissionHelper.openBatteryOptimizationSettings(context)
+                                            },
+                                            onOpenOemAutoStart = {
+                                                PermissionHelper.openOemAutoStartSettings(context)
+                                            },
+                                            onAdjustPrayerOffset = viewModel::adjustPrayerTimeOffset,
+                                            onResetSinglePrayerOffset = { key -> viewModel.setPrayerTimeOffset(key, 0) },
+                                            onResetAllPrayerOffsets = viewModel::resetAllPrayerOffsets
                                         )
                                     }
                                 }
+                                }
                             }
 
-                            // Floating Pill Bottom Navigation Bar
-                            NusukFloatingBottomBar(
-                                currentTab = state.currentTab,
-                                onSelectTab = viewModel::selectTab,
+                            // Floating Pill Bottom Navigation Bar (hidden in Mushaf fullscreen or standalone Tasbih)
+                            AnimatedVisibility(
+                                visible = !hideBottomBar,
+                                enter = fadeIn() + slideInVertically { it },
+                                exit = fadeOut() + slideOutVertically { it },
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .navigationBarsPadding()
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
-                            )
+                            ) {
+                                NusukFloatingBottomBar(
+                                    currentTab = state.currentTab,
+                                    onSelectTab = viewModel::selectTab
+                                )
+                            }
                         }
                     }
 
@@ -291,7 +383,7 @@ class MainActivity : ComponentActivity() {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 } else {
-                                    context.startActivity(PermissionHelper.appNotificationSettingsIntent(context))
+                                    PermissionHelper.openAppNotificationSettings(context)
                                 }
                             },
                             onRequestLocation = {
@@ -303,13 +395,16 @@ class MainActivity : ComponentActivity() {
                                 )
                             },
                             onOpenOverlaySettings = {
-                                context.startActivity(PermissionHelper.overlaySettingsIntent(context))
+                                PermissionHelper.openOverlaySettings(context)
                             },
                             onOpenExactAlarmSettings = {
-                                context.startActivity(PermissionHelper.exactAlarmSettingsIntent(context))
+                                PermissionHelper.openExactAlarmSettings(context)
                             },
                             onOpenFullScreenIntentSettings = {
-                                context.startActivity(PermissionHelper.fullScreenIntentSettings(context))
+                                PermissionHelper.openFullScreenIntentSettings(context)
+                            },
+                            onOpenBatterySettings = {
+                                PermissionHelper.openBatteryOptimizationSettings(context)
                             },
                             onSendGuideNotifications = viewModel::sendPermissionGuideNotificationsNow,
                             onDismiss = viewModel::dismissPermissionsDialog
@@ -324,10 +419,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         viewModel.handleIncomingAdhkarIntent(intent.getStringExtra(EXTRA_OPEN_ADHKAR))
+        viewModel.handleIncomingMushafIntent(intent.getIntExtra(EXTRA_OPEN_MUSHAF_PAGE, -1))
     }
 
     companion object {
         const val EXTRA_OPEN_ADHKAR = "extra_open_adhkar"
+        const val EXTRA_OPEN_MUSHAF_PAGE = "extra_open_mushaf_page"
     }
 }
 

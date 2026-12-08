@@ -169,4 +169,209 @@ object AdhkarCatalog {
             reference = "صحيح مسلم"
         )
     )
+
+    val afterPrayerAdhkar: List<AdhkarItem> = listOf(
+        AdhkarItem(
+            id = "ap_istighfar",
+            category = AdhkarCategory.AFTER_PRAYER,
+            title = "الاستغفار والسلام",
+            text = "أَسْتَغْفِرُ اللَّهَ (ثلاثاً)، اللَّهُمَّ أَنْتَ السَّلَامُ وَمِنْكَ السَّلَامُ، تَبَارَكْتَ يَا ذَا الْجَلَالِ وَالْإِكْرَامِ.",
+            repeatCount = 1,
+            reference = "صحيح مسلم"
+        ),
+        AdhkarItem(
+            id = "ap_tahlil",
+            category = AdhkarCategory.AFTER_PRAYER,
+            title = "التهليل بعد السلام",
+            text = "لَا إِلَٰهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ وَهُوَ عَلَىٰ كُلِّ شَيْءٍ قَدِيرٌ، اللَّهُمَّ لَا مَانِعَ لِمَا أَعْطَيْتَ، وَلَا مُعْطِيَ لِمَا مَنَعْتَ، وَلَا يَنْفَعُ ذَا الْجَدِّ مِنْكَ الْجَدُّ.",
+            repeatCount = 1,
+            reference = "متفق عليه"
+        ),
+        AdhkarItem(
+            id = "ap_subhan",
+            category = AdhkarCategory.AFTER_PRAYER,
+            title = "سبحان الله",
+            text = "سُبْحَانَ اللَّهِ.",
+            repeatCount = 33,
+            reference = "صحيح مسلم"
+        ),
+        AdhkarItem(
+            id = "ap_hamd",
+            category = AdhkarCategory.AFTER_PRAYER,
+            title = "الحمد لله",
+            text = "الْحَمْدُ لِلَّهِ.",
+            repeatCount = 33,
+            reference = "صحيح مسلم"
+        ),
+        AdhkarItem(
+            id = "ap_akbar",
+            category = AdhkarCategory.AFTER_PRAYER,
+            title = "الله أكبر",
+            text = "اللَّهُ أَكْبَرُ.",
+            repeatCount = 33,
+            reference = "صحيح مسلم"
+        ),
+        AdhkarItem(
+            id = "ap_khatm_100",
+            category = AdhkarCategory.AFTER_PRAYER,
+            title = "تمام المئة",
+            text = "لَا إِلَٰهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ وَهُوَ عَلَىٰ كُلِّ شَيْءٍ قَدِيرٌ.",
+            repeatCount = 1,
+            reference = "صحيح مسلم"
+        ),
+        AdhkarItem(
+            id = "ap_kursi",
+            category = AdhkarCategory.AFTER_PRAYER,
+            title = "آية الكرسي",
+            text = "اللَّهُ لَا إِلَٰهَ إِلَّا هُوَ الْحَيُّ الْقَيُّومُ ۚ لَا تَأْخُذُهُ سِنَةٌ وَلَا نَوْمٌ ۚ لَهُ مَا فِي السَّمَاوَاتِ وَمَا فِي الْأَرْضِ ۗ مَنْ ذَا الَّذِي يَشْفَعُ عِنْدَهُ إِلَّا بِإِذْنِهِ ۚ يَعْلَمُ مَا بَيْنَ أَيْدِيهِمْ وَمَا خَلْفَهُمْ ۖ وَلَا يُحِيطُونَ بِشَيْءٍ مِنْ عِلْمِهِ إِلَّا بِمَا شَاءَ ۚ وَسِعَ كُرْسِيُّهُ السَّمَاوَاتِ وَالْأَرْضَ ۖ وَلَا يَئُودُهُ حِفْظُهُمَا ۚ وَهُوَ الْعَلِيُّ الْعَظِيمُ.",
+            repeatCount = 1,
+            reference = "رواه النسائي (دبر كل صلاة)"
+        ),
+        AdhkarItem(
+            id = "ap_ainni",
+            category = AdhkarCategory.AFTER_PRAYER,
+            title = "اللهم أعني على ذكرك",
+            text = "اللَّهُمَّ أَعِنِّي عَلَىٰ ذِكْرِكَ، وَشُكْرِكَ، وَحُسْنِ عِبَادَتِكَ.",
+            repeatCount = 1,
+            reference = "رواه أبو داود والنسائي"
+        )
+    )
+
+    val sleepAdhkar: List<AdhkarItem> = listOf(
+        AdhkarItem(
+            id = "s_bismika",
+            category = AdhkarCategory.SLEEP,
+            title = "باسمك اللهم أموت وأحيا",
+            text = "بِاسْمِكَ اللَّهُمَّ أَمُوتُ وَأَحْيَا.",
+            repeatCount = 1,
+            reference = "صحيح البخاري"
+        ),
+        AdhkarItem(
+            id = "s_bismika_rabbi",
+            category = AdhkarCategory.SLEEP,
+            title = "باسمك ربي وضعت جنبي",
+            text = "بِاسْمِكَ رَبِّي وَضَعْتُ جَنْبِي، وَبِكَ أَرْفَعُهُ، فَإِنْ أَمْسَكْتَ نَفْسِي فَارْحَمْهَا، وَإِنْ أَرْسَلْتَهَا فَاحْفَظْهَا بِمَا تَحْفَظُ بِهِ عِبَادَكَ الصَّالِحِينَ.",
+            repeatCount = 1,
+            reference = "متفق عليه"
+        ),
+        AdhkarItem(
+            id = "s_kursi",
+            category = AdhkarCategory.SLEEP,
+            title = "آية الكرسي",
+            text = "اللَّهُ لَا إِلَٰهَ إِلَّا هُوَ الْحَيُّ الْقَيُّومُ ۚ لَا تَأْخُذُهُ سِنَةٌ وَلَا نَوْمٌ ۚ لَهُ مَا فِي السَّمَاوَاتِ وَمَا فِي الْأَرْضِ ۗ مَنْ ذَا الَّذِي يَشْفَعُ عِنْدَهُ إِلَّا بِإِذْنِهِ ۚ يَعْلَمُ مَا بَيْنَ أَيْدِيهِمْ وَمَا خَلْفَهُمْ ۖ وَلَا يُحِيطُونَ بِشَيْءٍ مِنْ عِلْمِهِ إِلَّا بِمَا شَاءَ ۚ وَسِعَ كُرْسِيُّهُ السَّمَاوَاتِ وَالْأَرْضَ ۖ وَلَا يَئُودُهُ حِفْظُهُمَا ۚ وَهُوَ الْعَلِيُّ الْعَظِيمُ.",
+            repeatCount = 1,
+            reference = "صحيح البخاري"
+        ),
+        AdhkarItem(
+            id = "s_muawwidhat",
+            category = AdhkarCategory.SLEEP,
+            title = "النفث بالمعوذات",
+            text = "يجمع كفيه ثم ينفث فيهما ويقرأ: ﴿قُلْ هُوَ اللَّهُ أَحَدٌ﴾، و﴿قُلْ أَعُوذُ بِرَبِّ الْفَلَقِ﴾، و﴿قُلْ أَعُوذُ بِرَبِّ النَّاسِ﴾، ويمسح بهما ما استطاع من جسده.",
+            repeatCount = 3,
+            reference = "صحيح البخاري"
+        ),
+        AdhkarItem(
+            id = "s_qini",
+            category = AdhkarCategory.SLEEP,
+            title = "اللهم قني عذابك",
+            text = "اللَّهُمَّ قِنِي عَذَابَكَ يَوْمَ تَبْعَثُ عِبَادَكَ.",
+            repeatCount = 3,
+            reference = "رواه أبو داود والترمذي"
+        ),
+        AdhkarItem(
+            id = "s_tasbih_33",
+            category = AdhkarCategory.SLEEP,
+            title = "التسبيح والتحميد",
+            text = "سُبْحَانَ اللَّهِ (33)، وَالْحَمْدُ لِلَّهِ (33)، وَاللَّهُ أَكْبَرُ (34).",
+            repeatCount = 1,
+            reference = "متفق عليه"
+        ),
+        AdhkarItem(
+            id = "s_aslamtu",
+            category = AdhkarCategory.SLEEP,
+            title = "دعاء تسليم النفس",
+            text = "اللَّهُمَّ أَسْلَمْتُ نَفْسِي إِلَيْكَ، وَفَوَّضْتُ أَمْرِي إِلَيْكَ، وَوَجَّهْتُ وَجْهِي إِلَيْكَ، وَأَلْجَأْتُ ظَهْرِي إِلَيْكَ، رَغْبَةً وَرَهْبَةً إِلَيْكَ، لَا مَلْجَأَ وَلَا مَنْجَا مِنْكَ إِلَّا إِلَيْكَ، آمَنْتُ بِكِتَابِكَ الَّذِي أَنْزَلْتَ، وَبِنَبِيِّكَ الَّذِي أَرْسَلْتَ.",
+            repeatCount = 1,
+            reference = "متفق عليه"
+        )
+    )
+
+    val propheticDuas: List<AdhkarItem> = listOf(
+        AdhkarItem(
+            id = "d_rabbana_atina",
+            category = AdhkarCategory.DUAS,
+            title = "جوامع الدعاء",
+            text = "رَبَّنَا آتِنَا فِي الدُّنْيَا حَسَنَةً وَفِي الْآخِرَةِ حَسَنَةً وَقِنَا عَذَابَ النَّارِ.",
+            repeatCount = 1,
+            reference = "سورة البقرة: 201"
+        ),
+        AdhkarItem(
+            id = "d_huda_tuqa",
+            category = AdhkarCategory.DUAS,
+            title = "الهدى والتقى والغنى",
+            text = "اللَّهُمَّ إِنِّي أَسْأَلُكَ الْهُدَىٰ وَالتُّقَىٰ وَالْعَفَافَ وَالْغِنَىٰ.",
+            repeatCount = 1,
+            reference = "صحيح مسلم"
+        ),
+        AdhkarItem(
+            id = "d_muqallib",
+            category = AdhkarCategory.DUAS,
+            title = "الثبات على الدين",
+            text = "يَا مُقَلِّبَ الْقُلُوبِ ثَبِّتْ قَلْبِي عَلَىٰ دِينِكَ.",
+            repeatCount = 3,
+            reference = "رواه الترمذي"
+        ),
+        AdhkarItem(
+            id = "d_yunus",
+            category = AdhkarCategory.DUAS,
+            title = "دعاء الكرب وتفريج الهم",
+            text = "لَا إِلَٰهَ إِلَّا أَنْتَ سُبْحَانَكَ إِنِّي كُنْتُ مِنَ الظَّالِمِينَ.",
+            repeatCount = 3,
+            reference = "سورة الأنبياء: 87 • رواه الترمذي"
+        ),
+        AdhkarItem(
+            id = "d_halal",
+            category = AdhkarCategory.DUAS,
+            title = "دعاء قضاء الدين والرزق الحلال",
+            text = "اللَّهُمَّ اكْفِنِي بِحَلَالِكَ عَنْ حَرَامِكَ، وَأَغْنِنِي بِفَضْلِكَ عَمَّنْ سِوَاكَ.",
+            repeatCount = 1,
+            reference = "رواه الترمذي"
+        ),
+        AdhkarItem(
+            id = "d_maghfirah",
+            category = AdhkarCategory.DUAS,
+            title = "طلب المغفرة والرحمة",
+            text = "اللَّهُمَّ اغْفِرْ لِي، وَارْحَمْنِي، وَاهْدِنِي، وَعَافِنِي، وَارْزُقْنِي.",
+            repeatCount = 1,
+            reference = "صحيح مسلم"
+        ),
+        AdhkarItem(
+            id = "d_walidayn",
+            category = AdhkarCategory.DUAS,
+            title = "الدعاء للوالدين",
+            text = "رَّبِّ ارْحَمْهُمَا كَمَا رَبَّيَانِي صَغِيرًا.",
+            repeatCount = 1,
+            reference = "سورة الإسراء: 24"
+        ),
+        AdhkarItem(
+            id = "d_salawat",
+            category = AdhkarCategory.DUAS,
+            title = "الصلاة على النبي ﷺ",
+            text = "اللَّهُمَّ صَلِّ وَسَلِّمْ وَبَارِكْ عَلَىٰ نَبِيِّنَا مُحَمَّدٍ وَعَلَىٰ آلِهِ وَصَحْبِهِ أَجْمَعِينَ.",
+            repeatCount = 10,
+            reference = "فضل الصلاة على النبي ﷺ (خاصة يوم الجمعة)"
+        )
+    )
+
+    fun itemsForCategory(category: AdhkarCategory): List<AdhkarItem> = when (category) {
+        AdhkarCategory.MORNING -> morningAdhkar
+        AdhkarCategory.EVENING -> eveningAdhkar
+        AdhkarCategory.AFTER_PRAYER -> afterPrayerAdhkar
+        AdhkarCategory.SLEEP -> sleepAdhkar
+        AdhkarCategory.DUAS -> propheticDuas
+        AdhkarCategory.TASBIH -> emptyList()
+    }
+
+    fun allTrackedItems(): List<AdhkarItem> =
+        morningAdhkar + eveningAdhkar + afterPrayerAdhkar + sleepAdhkar + propheticDuas
 }

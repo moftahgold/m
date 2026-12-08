@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">نُسك</string>
+    <string name="app_name">زاد المسلم</string>
     <string name="nav_prayer">الصلاة</string>
     <string name="nav_mushaf">المصحف</string>
     <string name="nav_qibla">القبلة</string>
@@ -52,4 +52,5 @@
     <string name="bubble_fgs_channel_name">خدمة فقاعة الأذكار العائمة</string>
     <string name="adhan_channel_name">تنبيهات مواقيت الصلاة والأذان</string>
     <string name="permissions_guide_channel_name">دليل تفعيل الصلاحيات</string>
+    <string name="widget_description">عرض الساعة ومواقيت الصلاة القادمة على الشاشة الرئيسية</string>
 </resources>

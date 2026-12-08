@@ -10,6 +10,8 @@ import android.location.LocationManager
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import androidx.core.os.CancellationSignal
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AdhkarCatalog
@@ -38,6 +40,9 @@ import com.example.util.MushafAudioState
 import com.example.util.MushafPageAudioPlayer
 import com.example.util.PrayerTimeFormatter
 import com.example.util.QiblaMath
+import com.example.util.TasbihHaptics
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -49,13 +54,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.widget.NusukPrayerWidgetProvider
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
 data class NusukUiState(
     val currentTab: NusukTab = NusukTab.PRAYER,
+    val isMushafFullscreen: Boolean = false,
+    val showTasbihStandalone: Boolean = false,
+    val tasbihTargetReachedPulse: Int = 0,
     val settings: NusukSettingsSnapshot = NusukSettingsSnapshot(),
     val liveClockText: String = "",
     val prayerItems: List<PrayerUiItem> = emptyList(),
@@ -63,6 +73,7 @@ data class NusukUiState(
     val nextPrayerRemaining: String = "--:--:--",
     val hijriDate: HijriDateInfo = HijriDateInfo(),
     val gregorianDate: String = SimpleDateFormat("EEEE d MMMM yyyy", Locale("ar")).format(Date()),
+    val isFridayToday: Boolean = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY,
     val isLoadingPrayers: Boolean = false,
     val prayerError: String? = null,
     val isPreviewingAdhan: Boolean = false,
@@ -104,8 +115,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val initialAdhkarMap = buildMap {
-            AdhkarCatalog.morningAdhkar.forEach { put(it.id, it.repeatCount) }
-            AdhkarCatalog.eveningAdhkar.forEach { put(it.id, it.repeatCount) }
+            AdhkarCatalog.allTrackedItems().forEach { put(it.id, it.repeatCount) }
         }
 
         val qiblaDeg = QiblaMath.calculateQiblaBearing(initialSettings.latitude, initialSettings.longitude)
@@ -171,7 +181,8 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                     val computed = PrayerTimeFormatter.computeSchedule(
                         rawTimings,
                         now,
-                        settings.use24HourFormat
+                        settings.use24HourFormat,
+                        settings.prayerTimeOffsets
                     )
                     _uiState.update {
                         it.copy(
@@ -194,8 +205,37 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: NusukTab) {
-        _uiState.update { it.copy(currentTab = tab) }
+        _uiState.update {
+            it.copy(
+                currentTab = tab,
+                showTasbihStandalone = false,
+                isMushafFullscreen = if (tab != NusukTab.MUSHAF) false else it.isMushafFullscreen
+            )
+        }
         setCompassActive(tab == NusukTab.QIBLA)
+    }
+
+    fun openTasbihScreen() {
+        _uiState.update {
+            it.copy(
+                showTasbihStandalone = true,
+                isMushafFullscreen = false
+            )
+        }
+        setCompassActive(false)
+    }
+
+    fun closeTasbihScreen() {
+        _uiState.update { it.copy(showTasbihStandalone = false) }
+        setCompassActive(_uiState.value.currentTab == NusukTab.QIBLA)
+    }
+
+    fun setMushafFullscreen(enabled: Boolean) {
+        _uiState.update { it.copy(isMushafFullscreen = enabled) }
+    }
+
+    fun toggleMushafFullscreen() {
+        _uiState.update { it.copy(isMushafFullscreen = !it.isMushafFullscreen) }
     }
 
     fun handleIncomingAdhkarIntent(categoryExtra: String?) {
@@ -207,6 +247,17 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 selectedAdhkarCategory = category
             )
         }
+    }
+
+    fun handleIncomingMushafIntent(pageExtra: Int) {
+        if (pageExtra !in 1..604) return
+        goToMushafPage(pageExtra)
+        selectTab(NusukTab.MUSHAF)
+    }
+
+    fun openSurahAlKahf() {
+        goToMushafPage(293)
+        selectTab(NusukTab.MUSHAF)
     }
 
     fun refreshPrayerTimes() {
@@ -232,10 +283,12 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                     gregorianDate = result.gregorianDate
                 )
                 AlarmScheduler.rescheduleAll(appContext, result.timings)
+                NusukPrayerWidgetProvider.requestUpdate(appContext)
                 val computed = PrayerTimeFormatter.computeSchedule(
                     result.timings,
                     System.currentTimeMillis(),
-                    settings.use24HourFormat
+                    settings.use24HourFormat,
+                    settings.prayerTimeOffsets
                 )
                 _uiState.update {
                     it.copy(
@@ -305,24 +358,107 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         _uiState.update { it.copy(isFetchingGps = true, gpsStatusMessage = "جارٍ تحديد الموقع...") }
-        val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
+
+        val gmsAvailable = runCatching {
+            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(appContext) ==
+                ConnectionResult.SUCCESS
+        }.getOrDefault(false)
+
+        if (!gmsAvailable) {
+            tryAndroidLocationManagerFallback()
+            return
+        }
+
+        var completed = false
         val cts = CancellationTokenSource()
-        fusedClient.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
-            .addOnSuccessListener { location ->
-                if (location != null) {
-                    applyDetectedLocation(location)
-                } else {
-                    tryAndroidLocationManagerFallback()
-                }
-            }
-            .addOnFailureListener {
+        val timeoutJob = viewModelScope.launch {
+            delay(5500L)
+            if (!completed) {
+                completed = true
+                cts.cancel()
                 tryAndroidLocationManagerFallback()
             }
+        }
+
+        runCatching {
+            val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
+            fusedClient.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
+                .addOnSuccessListener { location ->
+                    if (completed) return@addOnSuccessListener
+                    completed = true
+                    timeoutJob.cancel()
+                    if (location != null) {
+                        applyDetectedLocation(location)
+                    } else {
+                        tryAndroidLocationManagerFallback()
+                    }
+                }
+                .addOnFailureListener {
+                    if (completed) return@addOnFailureListener
+                    completed = true
+                    timeoutJob.cancel()
+                    tryAndroidLocationManagerFallback()
+                }
+        }.onFailure {
+            if (!completed) {
+                completed = true
+                timeoutJob.cancel()
+                tryAndroidLocationManagerFallback()
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
     private fun tryAndroidLocationManagerFallback() {
         val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val activeProvider = listOf(
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.GPS_PROVIDER
+        ).firstOrNull { provider ->
+            runCatching { lm.isProviderEnabled(provider) }.getOrDefault(false)
+        }
+
+        if (activeProvider != null) {
+            var resolved = false
+            val cancelSignal = CancellationSignal()
+            val timeoutJob = viewModelScope.launch {
+                delay(5500L)
+                if (!resolved) {
+                    resolved = true
+                    cancelSignal.cancel()
+                    finishWithLastKnownLocationOrError(lm)
+                }
+            }
+            runCatching {
+                LocationManagerCompat.getCurrentLocation(
+                    lm,
+                    activeProvider,
+                    cancelSignal,
+                    ContextCompat.getMainExecutor(appContext)
+                ) { location ->
+                    if (resolved) return@getCurrentLocation
+                    resolved = true
+                    timeoutJob.cancel()
+                    if (location != null) {
+                        applyDetectedLocation(location)
+                    } else {
+                        finishWithLastKnownLocationOrError(lm)
+                    }
+                }
+            }.onFailure {
+                if (!resolved) {
+                    resolved = true
+                    timeoutJob.cancel()
+                    finishWithLastKnownLocationOrError(lm)
+                }
+            }
+        } else {
+            finishWithLastKnownLocationOrError(lm)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun finishWithLastKnownLocationOrError(lm: LocationManager) {
         val loc = listOf(
             LocationManager.GPS_PROVIDER,
             LocationManager.NETWORK_PROVIDER,
@@ -336,7 +472,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     isFetchingGps = false,
-                    gpsStatusMessage = "تعذر الحصول على إشارة GPS، يمكنك اختيار المدينة يدوياً"
+                    gpsStatusMessage = "تعذر الحصول على إشارة GPS، تأكد من تفعيل الموقع أو اختر المدينة يدوياً"
                 )
             }
         }
@@ -387,10 +523,12 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggle24HourFormat() {
         updateSettings { it.copy(use24HourFormat = !it.use24HourFormat) }
+        NusukPrayerWidgetProvider.requestUpdate(appContext)
     }
 
     fun set24HourFormat(use24h: Boolean) {
         updateSettings { it.copy(use24HourFormat = use24h) }
+        NusukPrayerWidgetProvider.requestUpdate(appContext)
     }
 
     fun selectMuezzin(muezzinId: String) {
@@ -408,6 +546,79 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoAdhanEnabled(enabled: Boolean) {
         updateSettings { it.copy(autoAdhanEnabled = enabled) }
         AlarmScheduler.rescheduleAll(appContext, rawTimings)
+    }
+
+    fun setPrayerAdhanEnabled(key: PrayerKey, enabled: Boolean) {
+        if (!key.hasAdhan) return
+        updateSettings { snapshot ->
+            val updatedMap = snapshot.prayerAdhanEnabledMap.toMutableMap()
+            updatedMap[key] = enabled
+            snapshot.copy(prayerAdhanEnabledMap = updatedMap)
+        }
+        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+    }
+
+    fun setPrayerPreReminderMinutes(minutes: Int) {
+        updateSettings { it.copy(prayerPreReminderMinutes = minutes.coerceIn(0, 30)) }
+        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+    }
+
+    fun adjustPrayerTimeOffset(key: PrayerKey, deltaMinutes: Int) {
+        val current = _uiState.value.settings.prayerOffsetMinutes(key)
+        setPrayerTimeOffset(key, current + deltaMinutes)
+    }
+
+    fun setPrayerTimeOffset(key: PrayerKey, minutes: Int) {
+        val clamped = minutes.coerceIn(-60, 60)
+        updateSettings { snapshot ->
+            val updatedOffsets = snapshot.prayerTimeOffsets.toMutableMap()
+            updatedOffsets[key] = clamped
+            snapshot.copy(prayerTimeOffsets = updatedOffsets)
+        }
+        recomputeScheduleAndReschedule()
+    }
+
+    fun resetAllPrayerOffsets() {
+        updateSettings { snapshot ->
+            snapshot.copy(prayerTimeOffsets = PrayerKey.entries.associateWith { 0 })
+        }
+        recomputeScheduleAndReschedule()
+        _uiState.update { it.copy(snackbarMessage = "تمت إعادة ضبط أوقات الصلوات إلى التوقيت الأصلي") }
+    }
+
+    private fun recomputeScheduleAndReschedule() {
+        val settings = _uiState.value.settings
+        if (rawTimings.isNotEmpty()) {
+            val computed = PrayerTimeFormatter.computeSchedule(
+                rawTimings,
+                System.currentTimeMillis(),
+                settings.use24HourFormat,
+                settings.prayerTimeOffsets
+            )
+            _uiState.update {
+                it.copy(
+                    prayerItems = computed.items,
+                    nextPrayerNameAr = computed.nextPrayerNameAr,
+                    nextPrayerRemaining = computed.nextPrayerRemaining
+                )
+            }
+        }
+        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+        NusukPrayerWidgetProvider.requestUpdate(appContext)
+    }
+
+    fun setFridayKahfReminderEnabled(enabled: Boolean) {
+        updateSettings { it.copy(fridayKahfReminderEnabled = enabled) }
+        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+    }
+
+    fun togglePrayerCompletedToday(key: PrayerKey) {
+        if (!key.hasAdhan) return
+        updateSettings { snapshot ->
+            val mutable = snapshot.completedPrayersToday.toMutableSet()
+            if (mutable.contains(key)) mutable.remove(key) else mutable.add(key)
+            snapshot.copy(completedPrayersToday = mutable)
+        }
     }
 
     fun setAdhankrBubbleEnabled(enabled: Boolean) {
@@ -500,6 +711,35 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setKhatmahTargetDays(days: Int) {
+        updateSettings { it.copy(khatmahTargetDays = days.coerceIn(7, 365)) }
+    }
+
+    fun markCurrentMushafPageRead() {
+        val updated = prefs.update { snapshot ->
+            val nextTotal = (snapshot.khatmahCompletedTotal + 1).coerceAtMost(604)
+            val nextToday = snapshot.khatmahReadTodayPages + 1
+            snapshot.copy(
+                khatmahCompletedTotal = nextTotal,
+                khatmahReadTodayPages = nextToday
+            )
+        }
+        _uiState.update { state ->
+            val target = updated.khatmahDailyTargetPages
+            val msg = when {
+                updated.khatmahCompletedTotal >= 604 -> "ما شاء الله! أتممت الختمة المباركة (604 صفحات)"
+                updated.khatmahReadTodayPages == target -> "أحسنت! أتممت ورد اليوم ($target صفحات)"
+                else -> "تم تسجيل قراءة الصفحة (${updated.khatmahReadTodayPages}/$target اليوم)"
+            }
+            state.copy(settings = updated, snackbarMessage = msg)
+        }
+    }
+
+    fun resetKhatmahProgress() {
+        updateSettings { it.copy(khatmahCompletedTotal = 0, khatmahReadTodayPages = 0) }
+        _uiState.update { it.copy(snackbarMessage = "تم تصفير خطة الختمة للبدء من جديد") }
+    }
+
     // Adhkar & Tasbih actions
     fun selectAdhkarCategory(category: AdhkarCategory) {
         _uiState.update { it.copy(selectedAdhkarCategory = category) }
@@ -516,11 +756,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetAdhkarCategory(category: AdhkarCategory) {
-        val source = when (category) {
-            AdhkarCategory.MORNING -> AdhkarCatalog.morningAdhkar
-            AdhkarCategory.EVENING -> AdhkarCatalog.eveningAdhkar
-            AdhkarCategory.TASBIH -> emptyList()
-        }
+        val source = AdhkarCatalog.itemsForCategory(category)
         _uiState.update { state ->
             val mutable = state.adhkarRemainingMap.toMutableMap()
             source.forEach { mutable[it.id] = it.repeatCount }
@@ -529,15 +765,85 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun incrementTasbih() {
-        updateSettings { it.copy(tasbihCount = it.tasbihCount + 1) }
+        var hitTarget = false
+        val updated = prefs.update { snapshot ->
+            val target = snapshot.tasbihTargetCount
+            val nextCount = if (target > 0 && snapshot.tasbihCount >= target) {
+                1
+            } else {
+                snapshot.tasbihCount + 1
+            }
+            val nextCycles = if (target > 0 && nextCount == target) {
+                hitTarget = true
+                snapshot.tasbihCyclesCount + 1
+            } else {
+                snapshot.tasbihCyclesCount
+            }
+            snapshot.copy(
+                tasbihCount = nextCount,
+                tasbihTotalCount = snapshot.tasbihTotalCount + 1L,
+                tasbihCyclesCount = nextCycles
+            )
+        }
+        if (hitTarget) {
+            if (updated.tasbihVibrateOnTarget) {
+                TasbihHaptics.vibrateTargetReached(appContext)
+            }
+            _uiState.update {
+                it.copy(
+                    settings = updated,
+                    tasbihTargetReachedPulse = it.tasbihTargetReachedPulse + 1
+                )
+            }
+        } else {
+            if (updated.tasbihVibrateOnTap) {
+                TasbihHaptics.vibrateTap(appContext)
+            }
+            _uiState.update { it.copy(settings = updated) }
+        }
+    }
+
+    fun decrementTasbih() {
+        updateSettings { snapshot ->
+            if (snapshot.tasbihCount <= 0) return@updateSettings snapshot
+            snapshot.copy(
+                tasbihCount = (snapshot.tasbihCount - 1).coerceAtLeast(0),
+                tasbihTotalCount = (snapshot.tasbihTotalCount - 1L).coerceAtLeast(0L)
+            )
+        }
     }
 
     fun resetTasbih() {
-        updateSettings { it.copy(tasbihCount = 0) }
+        updateSettings { it.copy(tasbihCount = 0, tasbihCyclesCount = 0) }
+    }
+
+    fun resetTasbihTotal() {
+        updateSettings { it.copy(tasbihCount = 0, tasbihCyclesCount = 0, tasbihTotalCount = 0L) }
+        _uiState.update { it.copy(snackbarMessage = "تم تصفير العداد الإجمالي للمسبحة") }
+    }
+
+    fun setTasbihTarget(target: Int) {
+        val safeTarget = target.coerceIn(0, 100000)
+        updateSettings { snapshot ->
+            val wrappedCount = if (safeTarget > 0 && snapshot.tasbihCount > safeTarget) {
+                snapshot.tasbihCount % safeTarget
+            } else {
+                snapshot.tasbihCount
+            }
+            snapshot.copy(tasbihTargetCount = safeTarget, tasbihCount = wrappedCount)
+        }
+    }
+
+    fun setTasbihVibrateOnTap(enabled: Boolean) {
+        updateSettings { it.copy(tasbihVibrateOnTap = enabled) }
+    }
+
+    fun setTasbihVibrateOnTarget(enabled: Boolean) {
+        updateSettings { it.copy(tasbihVibrateOnTarget = enabled) }
     }
 
     fun selectTasbihPhrase(phrase: String) {
-        updateSettings { it.copy(tasbihPhrase = phrase, tasbihCount = 0) }
+        updateSettings { it.copy(tasbihPhrase = phrase.trim().ifBlank { NusukCatalog.tasbihPhrases.first() }, tasbihCount = 0) }
     }
 
     // Theme & Appearance actions

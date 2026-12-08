@@ -25,9 +25,20 @@ class AlarmReceiver : BroadcastReceiver() {
                 triggerAdhanAlarm(context, prayerKey)
                 AlarmScheduler.rescheduleAll(context)
             }
+            AlarmScheduler.ACTION_PRE_PRAYER_REMINDER -> {
+                val keyName = intent.getStringExtra(AlarmScheduler.EXTRA_PRAYER_KEY)
+                val prayerKey = PrayerKey.entries.firstOrNull { it.name == keyName } ?: PrayerKey.FAJR
+                val minutes = intent.getIntExtra(AlarmScheduler.EXTRA_PRE_REMINDER_MINUTES, 10)
+                triggerPrePrayerReminder(context, prayerKey, minutes)
+                AlarmScheduler.rescheduleAll(context)
+            }
             AlarmScheduler.ACTION_ADHKAR_BUBBLE -> {
                 val category = intent.getStringExtra(AlarmScheduler.EXTRA_ADHKAR_CATEGORY) ?: "morning"
                 triggerAdhkarBubble(context, category)
+                AlarmScheduler.rescheduleAll(context)
+            }
+            AlarmScheduler.ACTION_FRIDAY_KAHF -> {
+                triggerFridayKahfReminder(context)
                 AlarmScheduler.rescheduleAll(context)
             }
         }
@@ -78,13 +89,64 @@ class AlarmReceiver : BroadcastReceiver() {
         }
     }
 
+    private fun triggerPrePrayerReminder(context: Context, prayerKey: PrayerKey, minutes: Int) {
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            3500 + prayerKey.ordinal,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notification = NotificationCompat.Builder(context, PermissionHelper.CHANNEL_PERMISSIONS_GUIDE)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("اقترب موعد صلاة ${prayerKey.nameAr}")
+            .setContentText("متبقي $minutes دقائق على دخول وقت الصلاة — تهيأ للوضوء")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        nm.notify(3500 + prayerKey.ordinal, notification)
+    }
+
+    private fun triggerFridayKahfReminder(context: Context) {
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(MainActivity.EXTRA_OPEN_MUSHAF_PAGE, 293)
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            4050,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notification = NotificationCompat.Builder(context, PermissionHelper.CHANNEL_PERMISSIONS_GUIDE)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("جمعة مباركة • تذكير سورة الكهف")
+            .setContentText("اضغط لفتح سورة الكهف مباشرة في المصحف، وأكثر من الصلاة على النبي ﷺ")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        nm.notify(4050, notification)
+    }
+
     private fun triggerAdhkarBubble(context: Context, category: String) {
-        if (Settings.canDrawOverlays(context)) {
-            val serviceIntent = Intent(context, FloatingBubbleService::class.java).apply {
-                putExtra(FloatingBubbleService.EXTRA_CATEGORY, category)
-            }
-            ContextCompat.startForegroundService(context, serviceIntent)
+        val startedOverlayService = if (Settings.canDrawOverlays(context)) {
+            runCatching {
+                val serviceIntent = Intent(context, FloatingBubbleService::class.java).apply {
+                    putExtra(FloatingBubbleService.EXTRA_CATEGORY, category)
+                }
+                ContextCompat.startForegroundService(context, serviceIntent)
+            }.isSuccess
         } else {
+            false
+        }
+
+        if (!startedOverlayService) {
             val label = if (category == "evening") "أذكار المساء" else "أذكار الصباح"
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

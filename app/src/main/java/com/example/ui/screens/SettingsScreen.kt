@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,19 +20,27 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
+import com.example.nativealarm.PermissionHelper
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,11 +48,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.model.AppThemePreset
 import com.example.model.IslamicPatternStyle
 import com.example.model.MushafEdition
 import com.example.model.NusukCatalog
+import com.example.model.PrayerKey
 import com.example.ui.components.IslamicPatternCanvas
 import com.example.viewmodel.NusukUiState
 
@@ -59,11 +70,19 @@ fun SettingsScreen(
     onSetDarkMode: (Boolean) -> Unit,
     onSet24Hour: (Boolean) -> Unit,
     onSetAutoAdhan: (Boolean) -> Unit,
+    onSetPrayerAdhanEnabled: (PrayerKey, Boolean) -> Unit,
+    onSetPreReminderMinutes: (Int) -> Unit,
+    onSetFridayKahfReminder: (Boolean) -> Unit,
     onSetAdhkarBubble: (Boolean) -> Unit,
     onSelectMuezzin: (String) -> Unit,
     onSelectCalculationMethod: (Int) -> Unit,
     onSelectMushafEdition: (MushafEdition) -> Unit,
-    onSelectQari: (String) -> Unit
+    onSelectQari: (String) -> Unit,
+    onOpenBatteryOptimization: () -> Unit,
+    onOpenOemAutoStart: () -> Unit,
+    onAdjustPrayerOffset: (PrayerKey, Int) -> Unit,
+    onResetSinglePrayerOffset: (PrayerKey) -> Unit,
+    onResetAllPrayerOffsets: () -> Unit
 ) {
     val activePreset = AppThemePreset.fromId(state.settings.themePresetId)
     val activePattern = IslamicPatternStyle.fromId(state.settings.patternStyleId)
@@ -158,6 +177,104 @@ fun SettingsScreen(
                             Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
                             Text("تجربة الأذان")
+                        }
+                    }
+                }
+            }
+
+            // Per-Prayer Minute Offset Adjustments
+            item {
+                val hasAnyOffset = PrayerKey.entries.any { state.settings.prayerOffsetMinutes(it) != 0 }
+                SettingsSectionCard(title = "تعديل وقت كل صلاة بالدقائق") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "تقديم أو تأخير مواقيت الصلاة (±60 دقيقة)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (hasAnyOffset) {
+                            TextButton(
+                                onClick = onResetAllPrayerOffsets,
+                                modifier = Modifier.testTag("settings_reset_all_offsets_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RestartAlt,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.size(4.dp))
+                                Text("تصفير الكل")
+                            }
+                        }
+                    }
+
+                    PrayerKey.entries.forEach { key ->
+                        val offset = state.settings.prayerOffsetMinutes(key)
+                        val displayTime = state.prayerItems.firstOrNull { it.key == key }?.displayTime
+                        PrayerMinuteOffsetRow(
+                            prayerKey = key,
+                            offsetMinutes = offset,
+                            adjustedDisplayTime = displayTime,
+                            onDecrease = { onAdjustPrayerOffset(key, -1) },
+                            onIncrease = { onAdjustPrayerOffset(key, 1) },
+                            onReset = { onResetSinglePrayerOffset(key) }
+                        )
+                    }
+                }
+            }
+
+            // Device & OEM Compatibility (Xiaomi, Huawei, Oppo, Vivo, Samsung, Old & New Android)
+            item {
+                SettingsSectionCard(
+                    title = "توافق الجهاز والبطارية (${PermissionHelper.manufacturerDisplayName()})"
+                ) {
+                    Text(
+                        text = if (state.permissionAudit.batteryOptimizationExempt) {
+                            "التطبيق مستثنى من قيود البطارية — يعمل الأذان والويدجت باستقرار."
+                        } else {
+                            PermissionHelper.oemCompatibilityHint()
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (state.permissionAudit.batteryOptimizationExempt) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onOpenBatteryOptimization,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_battery_opt_btn"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Rounded.BatterySaver, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("استثناء البطارية")
+                        }
+
+                        FilledTonalButton(
+                            onClick = onOpenOemAutoStart,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_oem_autostart_btn"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("التشغيل التلقائي")
                         }
                     }
                 }
@@ -308,6 +425,47 @@ fun SettingsScreen(
                         testTag = "settings_adhkar_bubble_switch",
                         onCheckedChange = onSetAdhkarBubble
                     )
+                    SettingsSwitchRow(
+                        label = "تذكير قراءة سورة الكهف يوم الجمعة",
+                        checked = state.settings.fridayKahfReminderEnabled,
+                        testTag = "settings_friday_kahf_switch",
+                        onCheckedChange = onSetFridayKahfReminder
+                    )
+
+                    Text(
+                        text = "تنبيه ما قبل الأذان",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(0 to "إيقاف", 5 to "5 د", 10 to "10 د", 15 to "15 د").forEach { (mins, label) ->
+                            FilterChip(
+                                selected = state.settings.prayerPreReminderMinutes == mins,
+                                onClick = { onSetPreReminderMinutes(mins) },
+                                label = { Text(label) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_pre_reminder_$mins")
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "تخصيص الأذان لكل صلاة",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    PrayerKey.entries.filter { it.hasAdhan }.forEach { key ->
+                        SettingsSwitchRow(
+                            label = "أذان وتنبيه صلاة ${key.nameAr}",
+                            checked = state.settings.isPrayerAdhanEnabled(key),
+                            testTag = "settings_prayer_adhan_${key.name.lowercase()}",
+                            onCheckedChange = { enabled -> onSetPrayerAdhanEnabled(key, enabled) }
+                        )
+                    }
 
                     Text(
                         text = "المؤذن المفضل",
@@ -373,6 +531,17 @@ fun SettingsScreen(
                             onClick = { onSelectQari(qari.id) }
                         )
                     }
+                }
+            }
+
+            // Home Widget Guide
+            item {
+                SettingsSectionCard(title = "ويدجت الشاشة الرئيسية") {
+                    Text(
+                        text = "لإضافة أداة الساعة ومواقيت الصلاة على شاشة هاتفك الرئيسية: اضغط مطولاً على مساحة فارغة في الشاشة الرئيسية -> اختر «الأدوات (Widgets)» -> ابحث عن «زاد المسلم» واسحب الأداة إلى الشاشة.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -490,3 +659,152 @@ private fun SelectableOptionRow(
         }
     }
 }
+
+@Composable
+private fun PrayerMinuteOffsetRow(
+    prayerKey: PrayerKey,
+    offsetMinutes: Int,
+    adjustedDisplayTime: String?,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    onReset: () -> Unit
+) {
+    val isModified = offsetMinutes != 0
+    val offsetLabel = when {
+        offsetMinutes > 0 -> "\u2066+$offsetMinutes\u2069 د"
+        offsetMinutes < 0 -> "\u2066$offsetMinutes\u2069 د"
+        else -> "0 د"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isModified) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+        },
+        border = if (isModified) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        } else null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_offset_row_${prayerKey.name.lowercase()}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = prayerKey.nameAr,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                )
+                if (!adjustedDisplayTime.isNullOrBlank()) {
+                    Text(
+                        text = adjustedDisplayTime,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = if (isModified) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    onClick = onDecrease,
+                    enabled = offsetMinutes > -60,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("settings_offset_minus_${prayerKey.name.lowercase()}")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = "إنقاص دقيقة لوقت ${prayerKey.nameAr}",
+                            tint = if (offsetMinutes > -60) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onReset,
+                    enabled = isModified,
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isModified) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                    },
+                    modifier = Modifier
+                        .widthIn(min = 58.dp)
+                        .height(48.dp)
+                        .testTag("settings_offset_value_${prayerKey.name.lowercase()}")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) {
+                        Text(
+                            text = offsetLabel,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = if (isModified) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onIncrease,
+                    enabled = offsetMinutes < 60,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("settings_offset_plus_${prayerKey.name.lowercase()}")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "زيادة دقيقة لوقت ${prayerKey.nameAr}",
+                            tint = if (offsetMinutes < 60) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

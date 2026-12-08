@@ -9,6 +9,10 @@ import com.example.model.NusukCatalog
 import com.example.model.PrayerKey
 import org.json.JSONObject
 
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
 data class NusukSettingsSnapshot(
     val cityId: String = "tripoli",
     val cityNameAr: String = "طرابلس",
@@ -21,6 +25,16 @@ data class NusukSettingsSnapshot(
     val autoAdhanEnabled: Boolean = true,
     val adhanVolumePercent: Int = 85,
     val adhkarBubbleEnabled: Boolean = true,
+    val prayerAdhanEnabledMap: Map<PrayerKey, Boolean> = PrayerKey.entries
+        .filter { it.hasAdhan }
+        .associateWith { true },
+    val prayerTimeOffsets: Map<PrayerKey, Int> = PrayerKey.entries.associateWith { 0 },
+    val prayerPreReminderMinutes: Int = 10,
+    val fridayKahfReminderEnabled: Boolean = true,
+    val khatmahTargetDays: Int = 30,
+    val khatmahReadTodayPages: Int = 0,
+    val khatmahCompletedTotal: Int = 0,
+    val completedPrayersToday: Set<PrayerKey> = emptySet(),
     val qariId: String = "ar.alafasy",
     val mushafEditionId: String = MushafEdition.MADANI_ADAPTIVE.id,
     val currentPage: Int = 1,
@@ -30,14 +44,58 @@ data class NusukSettingsSnapshot(
     val isDarkMode: Boolean = false,
     val tasbihPhrase: String = NusukCatalog.tasbihPhrases.first(),
     val tasbihCount: Int = 0,
+    val tasbihTotalCount: Long = 0L,
+    val tasbihTargetCount: Int = 33,
+    val tasbihCyclesCount: Int = 0,
+    val tasbihVibrateOnTap: Boolean = true,
+    val tasbihVibrateOnTarget: Boolean = true,
     val firstLaunchPermissionsAsked: Boolean = false
-)
+) {
+    fun isPrayerAdhanEnabled(key: PrayerKey): Boolean =
+        key.hasAdhan && (prayerAdhanEnabledMap[key] ?: true)
+
+    fun prayerOffsetMinutes(key: PrayerKey): Int =
+        (prayerTimeOffsets[key] ?: 0).coerceIn(-60, 60)
+
+    val khatmahDailyTargetPages: Int
+        get() = ((604 + khatmahTargetDays - 1) / khatmahTargetDays.coerceAtLeast(1)).coerceAtLeast(1)
+}
 
 class NusukPreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("nusuk_prefs", Context.MODE_PRIVATE)
 
+    private fun todayKey(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
     fun load(): NusukSettingsSnapshot {
+        val today = todayKey()
+        val perPrayerMap = PrayerKey.entries
+            .filter { it.hasAdhan }
+            .associateWith { key ->
+                prefs.getBoolean("prayer_adhan_${key.name}", true)
+            }
+        val offsetsMap = PrayerKey.entries.associateWith { key ->
+            prefs.getInt("prayer_offset_${key.name}", 0).coerceIn(-60, 60)
+        }
+
+        val savedTrackerDate = prefs.getString("prayer_tracker_date", "")
+        val completedToday = if (savedTrackerDate == today) {
+            val raw = prefs.getString("prayer_tracker_completed", "") ?: ""
+            raw.split(",")
+                .mapNotNull { name -> PrayerKey.entries.firstOrNull { it.name == name } }
+                .toSet()
+        } else {
+            emptySet()
+        }
+
+        val savedKhatmahDate = prefs.getString("khatmah_today_date", "")
+        val readTodayPages = if (savedKhatmahDate == today) {
+            prefs.getInt("khatmah_read_today", 0).coerceAtLeast(0)
+        } else {
+            0
+        }
+
         return NusukSettingsSnapshot(
             cityId = prefs.getString("city_id", "tripoli") ?: "tripoli",
             cityNameAr = prefs.getString("city_name_ar", "طرابلس") ?: "طرابلس",
@@ -50,6 +108,14 @@ class NusukPreferences(context: Context) {
             autoAdhanEnabled = prefs.getBoolean("auto_adhan", true),
             adhanVolumePercent = prefs.getInt("adhan_volume", 85),
             adhkarBubbleEnabled = prefs.getBoolean("adhkar_bubble", true),
+            prayerAdhanEnabledMap = perPrayerMap,
+            prayerTimeOffsets = offsetsMap,
+            prayerPreReminderMinutes = prefs.getInt("prayer_pre_reminder_min", 10),
+            fridayKahfReminderEnabled = prefs.getBoolean("friday_kahf_reminder", true),
+            khatmahTargetDays = prefs.getInt("khatmah_target_days", 30).coerceIn(7, 365),
+            khatmahReadTodayPages = readTodayPages,
+            khatmahCompletedTotal = prefs.getInt("khatmah_completed_total", 0).coerceIn(0, 604),
+            completedPrayersToday = completedToday,
             qariId = prefs.getString("qari_id", "ar.alafasy") ?: "ar.alafasy",
             mushafEditionId = prefs.getString("mushaf_edition", MushafEdition.MADANI_ADAPTIVE.id)
                 ?: MushafEdition.MADANI_ADAPTIVE.id,
@@ -62,14 +128,20 @@ class NusukPreferences(context: Context) {
             isDarkMode = prefs.getBoolean("dark_mode", false),
             tasbihPhrase = prefs.getString("tasbih_phrase", NusukCatalog.tasbihPhrases.first())
                 ?: NusukCatalog.tasbihPhrases.first(),
-            tasbihCount = prefs.getInt("tasbih_count", 0),
+            tasbihCount = prefs.getInt("tasbih_count", 0).coerceAtLeast(0),
+            tasbihTotalCount = prefs.getLong("tasbih_total_count", 0L).coerceAtLeast(0L),
+            tasbihTargetCount = prefs.getInt("tasbih_target_count", 33).coerceIn(0, 100000),
+            tasbihCyclesCount = prefs.getInt("tasbih_cycles_count", 0).coerceAtLeast(0),
+            tasbihVibrateOnTap = prefs.getBoolean("tasbih_vibrate_tap", true),
+            tasbihVibrateOnTarget = prefs.getBoolean("tasbih_vibrate_target", true),
             firstLaunchPermissionsAsked = prefs.getBoolean("first_launch_perms_asked", false)
         )
     }
 
     fun update(transform: (NusukSettingsSnapshot) -> NusukSettingsSnapshot): NusukSettingsSnapshot {
         val next = transform(load())
-        prefs.edit()
+        val today = todayKey()
+        val editor = prefs.edit()
             .putString("city_id", next.cityId)
             .putString("city_name_ar", next.cityNameAr)
             .putLong("lat_bits", java.lang.Double.doubleToRawLongBits(next.latitude))
@@ -81,6 +153,17 @@ class NusukPreferences(context: Context) {
             .putBoolean("auto_adhan", next.autoAdhanEnabled)
             .putInt("adhan_volume", next.adhanVolumePercent)
             .putBoolean("adhkar_bubble", next.adhkarBubbleEnabled)
+            .putInt("prayer_pre_reminder_min", next.prayerPreReminderMinutes)
+            .putBoolean("friday_kahf_reminder", next.fridayKahfReminderEnabled)
+            .putInt("khatmah_target_days", next.khatmahTargetDays.coerceIn(7, 365))
+            .putString("khatmah_today_date", today)
+            .putInt("khatmah_read_today", next.khatmahReadTodayPages.coerceAtLeast(0))
+            .putInt("khatmah_completed_total", next.khatmahCompletedTotal.coerceIn(0, 604))
+            .putString("prayer_tracker_date", today)
+            .putString(
+                "prayer_tracker_completed",
+                next.completedPrayersToday.joinToString(",") { it.name }
+            )
             .putString("qari_id", next.qariId)
             .putString("mushaf_edition", next.mushafEditionId)
             .putInt("current_page", next.currentPage)
@@ -89,9 +172,21 @@ class NusukPreferences(context: Context) {
             .putString("pattern_style", next.patternStyleId)
             .putBoolean("dark_mode", next.isDarkMode)
             .putString("tasbih_phrase", next.tasbihPhrase)
-            .putInt("tasbih_count", next.tasbihCount)
+            .putInt("tasbih_count", next.tasbihCount.coerceAtLeast(0))
+            .putLong("tasbih_total_count", next.tasbihTotalCount.coerceAtLeast(0L))
+            .putInt("tasbih_target_count", next.tasbihTargetCount.coerceIn(0, 100000))
+            .putInt("tasbih_cycles_count", next.tasbihCyclesCount.coerceAtLeast(0))
+            .putBoolean("tasbih_vibrate_tap", next.tasbihVibrateOnTap)
+            .putBoolean("tasbih_vibrate_target", next.tasbihVibrateOnTarget)
             .putBoolean("first_launch_perms_asked", next.firstLaunchPermissionsAsked)
-            .apply()
+
+        PrayerKey.entries.filter { it.hasAdhan }.forEach { key ->
+            editor.putBoolean("prayer_adhan_${key.name}", next.prayerAdhanEnabledMap[key] ?: true)
+        }
+        PrayerKey.entries.forEach { key ->
+            editor.putInt("prayer_offset_${key.name}", (next.prayerTimeOffsets[key] ?: 0).coerceIn(-60, 60))
+        }
+        editor.apply()
         return next
     }
 

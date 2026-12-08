@@ -10,17 +10,22 @@ import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,18 +38,20 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -62,13 +69,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,12 +90,16 @@ import com.example.model.AppThemePreset
 import com.example.model.IslamicPatternStyle
 import com.example.model.NusukCatalog
 import com.example.ui.components.IslamicPatternCanvas
+import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.NusukTheme
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 class AdhanAlarmActivity : ComponentActivity() {
 
@@ -159,8 +175,10 @@ class AdhanAlarmActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
-            val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-            keyguardManager.requestDismissKeyguard(this, null)
+            runCatching {
+                val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                keyguardManager.requestDismissKeyguard(this, null)
+            }
         } else {
             @Suppress("DEPRECATION")
             window.addFlags(
@@ -182,6 +200,7 @@ class AdhanAlarmActivity : ComponentActivity() {
             val mp = MediaPlayer()
             mediaPlayer = mp
             runCatching {
+                mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                 mp.setAudioAttributes(attrs)
                 mp.setDataSource(audioUrl)
                 mp.setOnPreparedListener { it.start() }
@@ -264,23 +283,49 @@ private fun AdhanAlarmScreen(
     var clockText by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        val fmt = SimpleDateFormat("hh:mm:ss a", Locale("ar"))
+        val fmt = SimpleDateFormat("hh:mm", Locale("ar"))
+        val periodFmt = SimpleDateFormat("a", Locale("ar"))
         while (true) {
-            clockText = fmt.format(Date())
+            val now = Date()
+            clockText = "${fmt.format(now)} ${periodFmt.format(now)}"
             delay(1000)
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "adhan_pulse")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.06f,
+    val primaryAccent = MaterialTheme.colorScheme.primary
+    val secondaryAccent = MaterialTheme.colorScheme.secondary
+    val tertiaryAccent = MaterialTheme.colorScheme.tertiary
+
+    val infiniteTransition = rememberInfiniteTransition(label = "adhan_modern_motion")
+    val wavePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
+            animation = tween(2600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ripple_phase"
+    )
+    val equalizerPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "eq_phase"
+    )
+    val haloBreath by infiniteTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "pulse_scale"
+        label = "halo_breath"
     )
+
+    val isMuted = volumeFraction <= 0.01f
 
     Box(
         modifier = Modifier
@@ -288,109 +333,244 @@ private fun AdhanAlarmScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF041C16),
-                        Color(0xFF064E3B),
-                        Color(0xFF031510)
+                        Color(0xFF060B0E),
+                        primaryAccent.copy(alpha = 0.22f),
+                        Color(0xFF070C0F)
                     )
                 )
             )
     ) {
+        // Subtle Islamic geometric watermark
         IslamicPatternCanvas(
             style = pattern,
-            color = Color(0xFFFBBF24),
-            alpha = 0.08f,
+            color = primaryAccent,
+            alpha = 0.06f,
             modifier = Modifier.fillMaxSize()
         )
+
+        // Ambient celestial radial glow behind centerpiece
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val glowCenter = Offset(size.width / 2f, size.height * 0.36f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        primaryAccent.copy(alpha = 0.26f),
+                        secondaryAccent.copy(alpha = 0.10f),
+                        Color.Transparent
+                    ),
+                    center = glowCenter,
+                    radius = size.minDimension * 0.62f
+                ),
+                radius = size.minDimension * 0.62f,
+                center = glowCenter
+            )
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 20.dp)
+                .padding(horizontal = 22.dp, vertical = 16.dp)
                 .widthIn(max = 520.dp)
                 .align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color.White.copy(alpha = 0.14f)
+            // Top Modern Status & Location Bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.NotificationsActive,
-                        contentDescription = null,
-                        tint = Color(0xFFFDE68A),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = if (isTest) "معاينة نافذة الأذان الكاملة" else "حان الآن موعد الصلاة",
-                        color = Color(0xFFFDE68A),
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(
+                                    color = if (isTest) secondaryAccent else tertiaryAccent,
+                                    shape = CircleShape
+                                )
+                        )
+                        Text(
+                            text = if (isTest) "معاينة الأذان" else "وقت الصلاة",
+                            color = Color.White.copy(alpha = 0.92f),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocationOn,
+                            contentDescription = null,
+                            tint = primaryAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = cityName,
+                            color = Color.White.copy(alpha = 0.9f),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
+            // Centerpiece: Acoustic Ripple Halo, Live Clock, Calligraphic Title & Equalizer
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(104.dp)
-                        .scale(pulseScale)
-                        .background(
-                            color = Color(0xFFFBBF24).copy(alpha = 0.18f),
-                            shape = CircleShape
+                if (clockText.isNotBlank()) {
+                    Text(
+                        text = clockText,
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 44.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
                         ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mosque,
-                        contentDescription = "أذان الصلاة",
-                        tint = Color(0xFFFDE68A),
-                        modifier = Modifier.size(54.dp)
+                        color = Color.White.copy(alpha = 0.96f)
                     )
                 }
 
-                Text(
-                    text = "أذان صلاة $prayerName",
-                    style = MaterialTheme.typography.headlineLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 34.sp
-                    ),
-                    color = Color.White,
-                    textAlign = TextAlign.Center
-                )
+                Box(
+                    modifier = Modifier.size(168.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // 3 staggered concentric ripple waves
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val maxRadius = size.minDimension / 2f
+                        val minRadius = maxRadius * 0.48f
+                        repeat(3) { index ->
+                            val progress = (wavePhase + index / 3f) % 1f
+                            val radius = minRadius + (maxRadius - minRadius) * progress
+                            val alpha = (1f - progress) * 0.45f
+                            drawCircle(
+                                color = primaryAccent.copy(alpha = alpha),
+                                radius = radius,
+                                center = center,
+                                style = Stroke(width = 2.dp.toPx())
+                            )
+                        }
+                    }
 
-                Text(
-                    text = "$muezzinName • $cityName",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color(0xFFD1FAE5),
-                    textAlign = TextAlign.Center
-                )
+                    // Frosted center medallion
+                    Surface(
+                        shape = CircleShape,
+                        color = primaryAccent.copy(alpha = 0.22f),
+                        border = BorderStroke(1.5.dp, primaryAccent.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .size(92.dp)
+                            .graphicsLayer {
+                                scaleX = haloBreath
+                                scaleY = haloBreath
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mosque,
+                                contentDescription = "أذان الصلاة",
+                                tint = Color.White,
+                                modifier = Modifier.size(44.dp)
+                            )
+                        }
+                    }
+                }
 
-                Text(
-                    text = clockText,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = Color(0xFFFDE68A)
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "أذان صلاة $prayerName",
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontFamily = AmiriFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 36.sp
+                        ),
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = primaryAccent.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, primaryAccent.copy(alpha = 0.30f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                tint = primaryAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = muezzinName,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White.copy(alpha = 0.92f)
+                            )
+                            // Live animated equalizer bars
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.height(16.dp)
+                            ) {
+                                val heights = listOf(0.55f, 1.0f, 0.72f, 0.90f)
+                                heights.forEachIndexed { idx, factor ->
+                                    val barFraction = if (isMuted) {
+                                        0.2f
+                                    } else {
+                                        val wave = abs(sin(equalizerPhase + idx * 1.15f))
+                                        (0.25f + 0.75f * wave * factor).coerceIn(0.2f, 1f)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height((14f * barFraction).dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(primaryAccent)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
+            // Glassmorphic Volume & Preset Card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = Color.Black.copy(alpha = 0.35f)
+                shape = RoundedCornerShape(26.dp),
+                color = Color.White.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -403,21 +583,36 @@ private fun AdhanAlarmScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                imageVector = if (isMuted) {
+                                    Icons.AutoMirrored.Rounded.VolumeOff
+                                } else {
+                                    Icons.AutoMirrored.Rounded.VolumeUp
+                                },
                                 contentDescription = "مستوى صوت الأذان",
-                                tint = Color(0xFFFDE68A)
+                                tint = primaryAccent,
+                                modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "التحكم في صوت الأذان",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = "مستوى صوت الأذان",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.White
                             )
                         }
-                        Text(
-                            text = "${(volumeFraction * 100).roundToInt()}%",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFFFDE68A)
-                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = primaryAccent.copy(alpha = 0.22f)
+                        ) {
+                            Text(
+                                text = "${(volumeFraction * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
 
                     Slider(
@@ -430,9 +625,9 @@ private fun AdhanAlarmScreen(
                             .fillMaxWidth()
                             .testTag("adhan_alarm_volume_slider"),
                         colors = SliderDefaults.colors(
-                            thumbColor = Color(0xFFFBBF24),
-                            activeTrackColor = Color(0xFFFBBF24),
-                            inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                            thumbColor = Color.White,
+                            activeTrackColor = primaryAccent,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.18f)
                         )
                     )
 
@@ -445,47 +640,68 @@ private fun AdhanAlarmScreen(
                             "متوسط" to 0.55f,
                             "مرتفع" to 1f
                         ).forEach { (label, presetValue) ->
-                            FilledTonalButton(
-                                onClick = {
-                                    volumeFraction = presetValue
-                                    onVolumeChanged(presetValue)
+                            val isSelected = abs(volumeFraction - presetValue) < 0.08f
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) {
+                                    primaryAccent.copy(alpha = 0.28f)
+                                } else {
+                                    Color.White.copy(alpha = 0.07f)
                                 },
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isSelected) {
+                                        primaryAccent.copy(alpha = 0.75f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.12f)
+                                    }
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(44.dp)
-                                    .testTag("adhan_volume_preset_${(presetValue * 100).roundToInt()}"),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = Color.White.copy(alpha = 0.14f),
-                                    contentColor = Color.White
-                                )
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        volumeFraction = presetValue
+                                        onVolumeChanged(presetValue)
+                                    }
+                                    .testTag("adhan_volume_preset_${(presetValue * 100).roundToInt()}")
                             ) {
-                                Text(text = label, style = MaterialTheme.typography.labelLarge)
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
+            // Modern Pill Action Dock
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(
                     onClick = onStop,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .height(58.dp)
                         .testTag("adhan_alarm_stop_button"),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(28.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFFBBF24),
-                        contentColor = Color(0xFF042F2E)
+                        containerColor = primaryAccent,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     )
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = Icons.Rounded.Stop,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(
@@ -500,8 +716,10 @@ private fun AdhanAlarmScreen(
                         .fillMaxWidth()
                         .height(52.dp)
                         .testTag("adhan_alarm_open_app_button"),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
                     colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = Color.White.copy(alpha = 0.05f),
                         contentColor = Color.White
                     )
                 ) {
@@ -512,8 +730,8 @@ private fun AdhanAlarmScreen(
                     )
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(
-                        text = "فتح تطبيق نُسك",
-                        style = MaterialTheme.typography.titleSmall
+                        text = "فتح تطبيق زاد المسلم",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }
             }

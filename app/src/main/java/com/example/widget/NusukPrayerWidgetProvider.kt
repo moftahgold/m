@@ -1,0 +1,116 @@
+package com.example.widget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.widget.RemoteViews
+import com.example.MainActivity
+import com.example.R
+import com.example.data.NusukPreferences
+import com.example.model.HijriDateInfo
+import com.example.model.PrayerKey
+import com.example.util.PrayerTimeFormatter
+
+class NusukPrayerWidgetProvider : AppWidgetProvider() {
+
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
+        appWidgetIds.forEach { appWidgetId ->
+            updateSingleWidget(context, appWidgetManager, appWidgetId)
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == Intent.ACTION_TIME_CHANGED ||
+            intent.action == Intent.ACTION_TIMEZONE_CHANGED ||
+            intent.action == Intent.ACTION_DATE_CHANGED
+        ) {
+            requestUpdate(context)
+        }
+    }
+
+    companion object {
+        fun requestUpdate(context: Context) {
+            runCatching {
+                val appWidgetManager = AppWidgetManager.getInstance(context) ?: return
+                val componentName = ComponentName(context, NusukPrayerWidgetProvider::class.java)
+                val ids = appWidgetManager.getAppWidgetIds(componentName)
+                ids.forEach { id ->
+                    updateSingleWidget(context, appWidgetManager, id)
+                }
+            }
+        }
+
+        private fun updateSingleWidget(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetId: Int
+        ) {
+            val prefs = NusukPreferences(context)
+            val settings = prefs.load()
+            val cached = prefs.loadCachedTimings()
+
+            val views = RemoteViews(context.packageName, R.layout.widget_nusuk_prayer)
+            views.setTextViewText(R.id.widget_city_text, "زاد المسلم • ${settings.cityNameAr}")
+
+            val hijriText = if (cached != null) {
+                HijriDateInfo(
+                    day = cached.hijriDay,
+                    monthAr = cached.hijriMonth,
+                    year = cached.hijriYear,
+                    weekdayAr = cached.weekdayAr
+                ).formatted.ifBlank { cached.gregorianDate }
+            } else {
+                "افتح التطبيق لتحديث المواقيت"
+            }
+            views.setTextViewText(R.id.widget_hijri_text, hijriText)
+
+            if (cached != null && cached.timings.isNotEmpty()) {
+                val computed = PrayerTimeFormatter.computeSchedule(
+                    timings = cached.timings,
+                    nowMillis = System.currentTimeMillis(),
+                    use24Hour = settings.use24HourFormat,
+                    offsets = settings.prayerTimeOffsets
+                )
+                val nextItem = computed.items.firstOrNull { it.isNext }
+                views.setTextViewText(
+                    R.id.widget_next_prayer_label,
+                    "الصلاة القادمة: ${computed.nextPrayerNameAr} (${computed.nextPrayerRemaining})"
+                )
+                views.setTextViewText(
+                    R.id.widget_next_prayer_time,
+                    nextItem?.displayTime ?: "--:--"
+                )
+
+                val strip = computed.items
+                    .filter { it.key != PrayerKey.SUNRISE }
+                    .joinToString("  •  ") { "${it.key.nameAr} ${it.displayTime}" }
+                views.setTextViewText(R.id.widget_prayers_strip, strip)
+            } else {
+                views.setTextViewText(R.id.widget_next_prayer_label, "اضغط لفتح التطبيق وجلب المواقيت")
+                views.setTextViewText(R.id.widget_next_prayer_time, "--:--")
+                views.setTextViewText(R.id.widget_prayers_strip, "")
+            }
+
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                appWidgetId,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
+
+            appWidgetManager.updateAppWidget(appWidgetId, views)
+        }
+    }
+}

@@ -5,11 +5,13 @@ import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -95,13 +97,44 @@ object PermissionHelper {
             true
         }
 
+        val batteryOptimizationExempt = runCatching {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        }.getOrDefault(false)
+
         return PermissionAuditState(
             notificationsGranted = notificationsGranted,
             locationGranted = locationGranted,
             overlayGranted = overlayGranted,
             exactAlarmGranted = exactAlarmGranted,
-            fullScreenIntentGranted = fullScreenIntentGranted
+            fullScreenIntentGranted = fullScreenIntentGranted,
+            batteryOptimizationExempt = batteryOptimizationExempt
         )
+    }
+
+    fun manufacturerDisplayName(): String {
+        val m = Build.MANUFACTURER.orEmpty().trim()
+        return if (m.isBlank()) "Android" else m.replaceFirstChar { it.uppercase() }
+    }
+
+    fun oemCompatibilityHint(): String {
+        val m = Build.MANUFACTURER.orEmpty().lowercase()
+        return when {
+            m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") ->
+                "أجهزة شاومي (MIUI / HyperOS): فعّل «التشغيل التلقائي» واختر «بلا قيود» في موفر البطارية لضمان عمل الأذان."
+            m.contains("huawei") || m.contains("honor") ->
+                "أجهزة هواوي وهونر: أوقف «إدارة التطبيقات تلقائياً» في إعدادات البطارية، وفعّل التشغيل في الخلفية."
+            m.contains("oppo") || m.contains("realme") || m.contains("oneplus") ->
+                "أجهزة أوبو وريلمي وون بلس: فعّل «السماح بالنشاط في الخلفية» و«التشغيل التلقائي» من إدارة البطارية."
+            m.contains("vivo") || m.contains("iqoo") ->
+                "أجهزة فيفو: فعّل «استهلاك الطاقة العالي في الخلفية» والتشغيل التلقائي لضمان ظهور الأذان."
+            m.contains("samsung") ->
+                "أجهزة سامسونج (One UI): أضف التطبيق إلى «التطبيقات غير الموضوعة في وضع السكون» واختر «غير مقيد» للبطارية."
+            m.contains("tecno") || m.contains("infinix") || m.contains("itel") ->
+                "أجهزة تكنو وإنفنكس: فعّل «التشغيل التلقائي» واستثنِ التطبيق من توفير البطارية."
+            else ->
+                "لضمان عمل الأذان والويدجت بدقة على جميع الإصدارات، استثنِ التطبيق من تحسينات البطارية."
+        }
     }
 
     fun overlaySettingsIntent(context: Context): Intent {
@@ -151,6 +184,130 @@ object PermissionHelper {
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
+    fun batteryOptimizationListIntent(): Intent {
+        return Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    fun safeLaunchIntent(context: Context, vararg candidates: Intent) {
+        for (intent in candidates) {
+            val launched = runCatching {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }.isSuccess
+            if (launched) return
+        }
+        runCatching { context.startActivity(appDetailsSettingsIntent(context)) }
+            .onFailure {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
+    }
+
+    fun openOverlaySettings(context: Context) {
+        safeLaunchIntent(
+            context,
+            overlaySettingsIntent(context),
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+        )
+    }
+
+    fun openExactAlarmSettings(context: Context) {
+        safeLaunchIntent(
+            context,
+            exactAlarmSettingsIntent(context),
+            appDetailsSettingsIntent(context)
+        )
+    }
+
+    fun openFullScreenIntentSettings(context: Context) {
+        safeLaunchIntent(
+            context,
+            fullScreenIntentSettings(context),
+            appNotificationSettingsIntent(context)
+        )
+    }
+
+    fun openAppNotificationSettings(context: Context) {
+        safeLaunchIntent(
+            context,
+            appNotificationSettingsIntent(context),
+            appDetailsSettingsIntent(context)
+        )
+    }
+
+    fun openBatteryOptimizationSettings(context: Context) {
+        safeLaunchIntent(
+            context,
+            batteryOptimizationListIntent(),
+            appDetailsSettingsIntent(context)
+        )
+    }
+
+    fun openOemAutoStartSettings(context: Context) {
+        val oemCandidates = listOf(
+            // Xiaomi / Redmi / Poco (MIUI & HyperOS)
+            Intent().setComponent(
+                ComponentName(
+                    "com.miui.securitycenter",
+                    "com.miui.permcenter.autostart.AutoStartManagementActivity"
+                )
+            ),
+            // Huawei / Honor
+            Intent().setComponent(
+                ComponentName(
+                    "com.huawei.systemmanager",
+                    "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"
+                )
+            ),
+            Intent().setComponent(
+                ComponentName(
+                    "com.huawei.systemmanager",
+                    "com.huawei.systemmanager.optimize.process.ProtectActivity"
+                )
+            ),
+            // Oppo / Realme / OnePlus (ColorOS)
+            Intent().setComponent(
+                ComponentName(
+                    "com.coloros.safecenter",
+                    "com.coloros.safecenter.permission.startup.StartupAppListActivity"
+                )
+            ),
+            Intent().setComponent(
+                ComponentName(
+                    "com.oplus.safecenter",
+                    "com.oplus.safecenter.permission.startup.StartupAppListActivity"
+                )
+            ),
+            // Vivo / iQOO
+            Intent().setComponent(
+                ComponentName(
+                    "com.vivo.permissionmanager",
+                    "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
+                )
+            ),
+            // Samsung One UI Battery / Device Care
+            Intent().setComponent(
+                ComponentName(
+                    "com.samsung.android.lool",
+                    "com.samsung.android.sm.battery.ui.BatteryActivity"
+                )
+            ),
+            // Tecno / Infinix (Transsion)
+            Intent().setComponent(
+                ComponentName(
+                    "com.transsion.phonemaster",
+                    "com.cyin.himgr.autostart.AutoStartActivity"
+                )
+            ),
+            batteryOptimizationListIntent()
+        ).toTypedArray()
+        safeLaunchIntent(context, *oemCandidates)
+    }
+
     fun sendMissingPermissionGuideNotifications(context: Context) {
         ensureNotificationChannels(context)
         val audit = auditPermissions(context)
@@ -171,7 +328,7 @@ object PermissionHelper {
                 .setContentText("اضغط هنا للسماح بالظهور فوق التطبيقات الأخرى")
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(
-                        "لإظهار فقاعة أذكار الصباح والمساء فوق شاشة الهاتف: اضغط على هذا الإشعار، ثم ابحث عن «نُسك» وفعّل خيار «السماح بالعرض فوق التطبيقات الأخرى»."
+                        "لإظهار فقاعة أذكار الصباح والمساء فوق شاشة الهاتف: اضغط على هذا الإشعار، ثم ابحث عن «زاد المسلم» وفعّل خيار «السماح بالعرض فوق التطبيقات الأخرى»."
                     )
                 )
                 .setContentIntent(pi)

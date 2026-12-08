@@ -41,10 +41,24 @@ object PrayerTimeFormatter {
         return String.format(Locale.US, "%d:%02d %s", hour12, minute, suffix)
     }
 
+    fun applyMinuteOffset(time24: String, offsetMinutes: Int): String {
+        val clean = time24.substringBefore(" ").trim()
+        if (offsetMinutes == 0) return clean
+        val parts = clean.split(":")
+        if (parts.size < 2) return clean
+        val hour = parts[0].toIntOrNull() ?: return clean
+        val minute = parts[1].toIntOrNull() ?: return clean
+        val totalMinutes = ((hour * 60 + minute + offsetMinutes) % 1440 + 1440) % 1440
+        val newHour = totalMinutes / 60
+        val newMinute = totalMinutes % 60
+        return String.format(Locale.US, "%02d:%02d", newHour, newMinute)
+    }
+
     fun computeSchedule(
         timings: Map<PrayerKey, String>,
         nowMillis: Long,
-        use24Hour: Boolean
+        use24Hour: Boolean,
+        offsets: Map<PrayerKey, Int> = emptyMap()
     ): PrayerScheduleComputed {
         val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
         val nowSecondsOfDay = cal.get(Calendar.HOUR_OF_DAY) * 3600 +
@@ -55,10 +69,13 @@ object PrayerTimeFormatter {
         var nextKey: PrayerKey? = null
         var smallestPositiveDiff = Int.MAX_VALUE
 
+        val adjustedTimesMap = mutableMapOf<PrayerKey, String>()
         val secondsMap = mutableMapOf<PrayerKey, Int>()
         PrayerKey.entries.forEach { key ->
             val raw = timings[key] ?: return@forEach
-            val sec = parseSecondsOfDay(raw) ?: return@forEach
+            val adjusted = applyMinuteOffset(raw, offsets[key] ?: 0)
+            adjustedTimesMap[key] = adjusted
+            val sec = parseSecondsOfDay(adjusted) ?: return@forEach
             secondsMap[key] = sec
             val diff = sec - nowSecondsOfDay
             if (diff > 0 && diff < smallestPositiveDiff) {
@@ -71,7 +88,7 @@ object PrayerTimeFormatter {
         val effectiveNextKey = nextKey ?: PrayerKey.FAJR
 
         val uiItems = PrayerKey.entries.mapNotNull { key ->
-            val raw = timings[key] ?: return@mapNotNull null
+            val adjusted = adjustedTimesMap[key] ?: return@mapNotNull null
             val sec = secondsMap[key] ?: return@mapNotNull null
             val diffToday = sec - nowSecondsOfDay
             val isPassed = diffToday <= 0
@@ -81,8 +98,8 @@ object PrayerTimeFormatter {
 
             PrayerUiItem(
                 key = key,
-                time24 = raw,
-                displayTime = formatPrayerTime(raw, use24Hour),
+                time24 = adjusted,
+                displayTime = formatPrayerTime(adjusted, use24Hour),
                 remainingText = remainingText,
                 isNext = key == effectiveNextKey,
                 isPassed = isPassed && key != effectiveNextKey
