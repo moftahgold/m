@@ -28,11 +28,14 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Stop
 import com.example.nativealarm.PermissionHelper
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -75,6 +78,7 @@ fun SettingsScreen(
     onSetFridayKahfReminder: (Boolean) -> Unit,
     onSetAdhkarBubble: (Boolean) -> Unit,
     onSelectMuezzin: (String) -> Unit,
+    onToggleMuezzinPreview: (String) -> Unit,
     onSelectCalculationMethod: (Int) -> Unit,
     onSelectMushafEdition: (MushafEdition) -> Unit,
     onSelectQari: (String) -> Unit,
@@ -473,12 +477,18 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     NusukCatalog.muezzins.forEach { m ->
-                        SelectableOptionRow(
+                        val isThisPlaying = state.previewingMuezzinId == m.id && state.isPreviewingAdhan
+                        val isThisLoading = state.previewingMuezzinId == m.id && state.isPreviewLoadingAdhan
+                        MuezzinOptionRow(
                             title = m.nameAr,
                             subtitle = m.originAr,
                             selected = state.settings.muezzinId == m.id,
-                            testTag = "settings_muezzin_${m.id}",
-                            onClick = { onSelectMuezzin(m.id) }
+                            isPlaying = isThisPlaying,
+                            isLoading = isThisLoading,
+                            rowTestTag = "settings_muezzin_${m.id}",
+                            playTestTag = "settings_muezzin_play_stop_${m.id}",
+                            onSelect = { onSelectMuezzin(m.id) },
+                            onTogglePreview = { onToggleMuezzinPreview(m.id) }
                         )
                     }
 
@@ -655,6 +665,122 @@ private fun SelectableOptionRow(
                     contentDescription = "مختار",
                     tint = MaterialTheme.colorScheme.primary
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MuezzinOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    rowTestTag: String,
+    playTestTag: String,
+    onSelect: () -> Unit,
+    onTogglePreview: () -> Unit
+) {
+    val isActive = isPlaying || isLoading
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        },
+        border = if (selected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        } else null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onSelect)
+            .testTag(rowTestTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "مختار",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = when {
+                        isLoading -> "جارٍ التحميل..."
+                        isPlaying -> "جارٍ التشغيل الآن..."
+                        else -> subtitle
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+
+            Surface(
+                onClick = onTogglePreview,
+                shape = CircleShape,
+                color = if (isActive) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (isActive) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                    }
+                ),
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag(playTestTag)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    when {
+                        isLoading -> CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                        isPlaying -> Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = "إيقاف صوت $title",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "تشغيل صوت $title",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
             }
         }
     }

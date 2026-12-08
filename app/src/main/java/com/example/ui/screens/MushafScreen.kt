@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -474,8 +473,28 @@ fun MushafScreen(
 }
 
 private const val MUSHAF_MIN_SCALE = 1f
+private const val MUSHAF_FULLSCREEN_MIN_SCALE = 0.75f
 private const val MUSHAF_MAX_SCALE = 3.5f
-private const val MUSHAF_ZOOM_STEP = 0.5f
+private const val MUSHAF_ZOOM_STEP_LARGE = 0.25f
+private const val MUSHAF_ZOOM_STEP_FINE = 0.05f
+
+private fun nextZoomOutScale(currentScale: Float, minScale: Float): Float {
+    val next = if (currentScale > 1.02f) {
+        (currentScale - MUSHAF_ZOOM_STEP_LARGE).coerceAtLeast(1f)
+    } else {
+        currentScale - MUSHAF_ZOOM_STEP_FINE
+    }
+    return ((next * 100f).roundToInt() / 100f).coerceAtLeast(minScale)
+}
+
+private fun nextZoomInScale(currentScale: Float): Float {
+    val next = if (currentScale < 0.98f) {
+        (currentScale + MUSHAF_ZOOM_STEP_FINE).coerceAtMost(1f)
+    } else {
+        currentScale + MUSHAF_ZOOM_STEP_LARGE
+    }
+    return ((next * 100f).roundToInt() / 100f).coerceAtMost(MUSHAF_MAX_SCALE)
+}
 
 private fun clampMushafOffset(offset: Offset, scale: Float, size: IntSize): Offset {
     if (scale <= 1.01f || size.width == 0 || size.height == 0) return Offset.Zero
@@ -514,15 +533,26 @@ private fun MushafPageViewer(
     val currentIsFullscreen by rememberUpdatedState(isFullscreen)
     val coroutineScope = rememberCoroutineScope()
 
+    val activeMinScale = if (isFullscreen) MUSHAF_FULLSCREEN_MIN_SCALE else MUSHAF_MIN_SCALE
+    val currentMinScale by rememberUpdatedState(activeMinScale)
+
     LaunchedEffect(page, edition, isDark) {
         urlIndex = 0
         zoomAnimJob?.cancel()
         offset = Offset.Zero
     }
 
+    LaunchedEffect(isFullscreen) {
+        if (!isFullscreen && scale < MUSHAF_MIN_SCALE) {
+            zoomAnimJob?.cancel()
+            scale = MUSHAF_MIN_SCALE
+            offset = Offset.Zero
+        }
+    }
+
     fun animateZoomTo(targetScale: Float, targetOffset: Offset = offset) {
         zoomAnimJob?.cancel()
-        val safeScale = targetScale.coerceIn(MUSHAF_MIN_SCALE, MUSHAF_MAX_SCALE)
+        val safeScale = targetScale.coerceIn(activeMinScale, MUSHAF_MAX_SCALE)
         val clampedTargetOffset = clampMushafOffset(targetOffset, safeScale, containerSize)
         zoomAnimJob = coroutineScope.launch {
             val startScale = scale
@@ -603,7 +633,7 @@ private fun MushafPageViewer(
                                     val centroid = event.calculateCentroid(useCurrent = false)
                                     val oldScale = scale
                                     val newScale = (oldScale * zoomChange).coerceIn(
-                                        MUSHAF_MIN_SCALE,
+                                        currentMinScale,
                                         MUSHAF_MAX_SCALE
                                     )
                                     val center = Offset(
@@ -656,7 +686,15 @@ private fun MushafPageViewer(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(if (isFullscreen) 2.dp else 6.dp)
+                        .then(
+                            if (isFullscreen) {
+                                Modifier
+                                    .displayCutoutPadding()
+                                    .padding(horizontal = 12.dp, vertical = 14.dp)
+                            } else {
+                                Modifier.padding(6.dp)
+                            }
+                        )
                         .graphicsLayer {
                             scaleX = scale
                             scaleY = scale
@@ -676,7 +714,6 @@ private fun MushafPageViewer(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .aspectRatio(0.68f, matchHeightConstraintsFirst = true)
                                 .testTag("mushaf_page_image"),
                             loading = {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -763,9 +800,9 @@ private fun MushafPageViewer(
                         ) {
                             IconButton(
                                 onClick = {
-                                    animateZoomTo((scale - MUSHAF_ZOOM_STEP).coerceAtLeast(MUSHAF_MIN_SCALE))
+                                    animateZoomTo(nextZoomOutScale(scale, activeMinScale))
                                 },
-                                enabled = scale > MUSHAF_MIN_SCALE + 0.02f,
+                                enabled = scale > activeMinScale + 0.01f,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("mushaf_zoom_out_btn")
@@ -783,7 +820,7 @@ private fun MushafPageViewer(
                                     .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(16.dp))
                                     .clickable {
-                                        if (scale > 1.05f) {
+                                        if (scale > 1.05f || scale < 0.98f) {
                                             animateZoomTo(MUSHAF_MIN_SCALE, Offset.Zero)
                                         } else {
                                             animateZoomTo(1.5f, Offset.Zero)
@@ -795,7 +832,7 @@ private fun MushafPageViewer(
                                 Text(
                                     text = "${(scale * 100f).roundToInt()}%",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = if (scale > 1.05f) {
+                                    color = if (scale > 1.05f || scale < 0.98f) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurface
@@ -805,7 +842,7 @@ private fun MushafPageViewer(
 
                             IconButton(
                                 onClick = {
-                                    animateZoomTo((scale + MUSHAF_ZOOM_STEP).coerceAtMost(MUSHAF_MAX_SCALE))
+                                    animateZoomTo(nextZoomInScale(scale))
                                 },
                                 enabled = scale < MUSHAF_MAX_SCALE - 0.02f,
                                 modifier = Modifier
@@ -915,6 +952,7 @@ private fun MushafPageViewer(
                         exit = fadeOut() + slideOutVertically { it },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
+                            .displayCutoutPadding()
                             .padding(horizontal = 12.dp, vertical = 18.dp)
                     ) {
                         Surface(
@@ -943,9 +981,9 @@ private fun MushafPageViewer(
 
                                 IconButton(
                                     onClick = {
-                                        animateZoomTo((scale - MUSHAF_ZOOM_STEP).coerceAtLeast(MUSHAF_MIN_SCALE))
+                                        animateZoomTo(nextZoomOutScale(scale, activeMinScale))
                                     },
-                                    enabled = scale > MUSHAF_MIN_SCALE + 0.02f,
+                                    enabled = scale > activeMinScale + 0.01f,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .testTag("mushaf_zoom_out_btn")
@@ -963,7 +1001,7 @@ private fun MushafPageViewer(
                                         .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable {
-                                            if (scale > 1.05f) {
+                                            if (scale > 1.05f || scale < 0.98f) {
                                                 animateZoomTo(MUSHAF_MIN_SCALE, Offset.Zero)
                                             } else {
                                                 animateZoomTo(1.5f, Offset.Zero)
@@ -975,7 +1013,7 @@ private fun MushafPageViewer(
                                     Text(
                                         text = "${(scale * 100f).roundToInt()}%",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = if (scale > 1.05f) {
+                                        color = if (scale > 1.05f || scale < 0.98f) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
@@ -985,7 +1023,7 @@ private fun MushafPageViewer(
 
                                 IconButton(
                                     onClick = {
-                                        animateZoomTo((scale + MUSHAF_ZOOM_STEP).coerceAtMost(MUSHAF_MAX_SCALE))
+                                        animateZoomTo(nextZoomInScale(scale))
                                     },
                                     enabled = scale < MUSHAF_MAX_SCALE - 0.02f,
                                     modifier = Modifier

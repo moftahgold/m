@@ -56,18 +56,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -79,6 +86,10 @@ import androidx.compose.ui.unit.sp
 import com.example.model.NusukCatalog
 import com.example.ui.theme.AmiriFontFamily
 import com.example.viewmodel.NusukUiState
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.sin
 
 private val TASBIH_TARGET_PRESETS = listOf(33, 99, 100, 500, 1000, 0)
 
@@ -215,6 +226,25 @@ fun TasbihDashboard(
         targetValue = rawProgress,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "tasbih_ring_progress"
+    )
+
+    var beadStep by remember { mutableIntStateOf(0) }
+    var prevTotalForBeads by remember { mutableStateOf(totalCount) }
+    LaunchedEffect(totalCount) {
+        if (totalCount != prevTotalForBeads) {
+            if (totalCount == 0L) {
+                beadStep = 0
+            } else {
+                val delta = (totalCount - prevTotalForBeads).coerceIn(-33L, 33L).toInt()
+                beadStep += delta
+            }
+            prevTotalForBeads = totalCount
+        }
+    }
+    val animatedBeadStep by animateFloatAsState(
+        targetValue = beadStep.toFloat(),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "tasbih_bead_step"
     )
 
     val interactionSource = remember { MutableInteractionSource() }
@@ -491,106 +521,298 @@ fun TasbihDashboard(
             }
         }
 
-        // Circular Progress Ring + Interactive Tactile Tap Bead
+        // Modern 3D Misbaha Bead Necklace + Tactile Center Medallion
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(252.dp)
+            modifier = Modifier
+                .size(304.dp)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onIncrement
+                )
         ) {
-            val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-            val progressColor = if (isTargetReached) {
-                MaterialTheme.colorScheme.secondary
-            } else {
-                MaterialTheme.colorScheme.primary
-            }
+            val primaryColor = MaterialTheme.colorScheme.primary
+            val secondaryColor = MaterialTheme.colorScheme.secondary
+            val surfaceVariantColor = MaterialTheme.colorScheme.surfaceVariant
+            val outlineColor = MaterialTheme.colorScheme.outline
+            val cordColor = lerp(outlineColor, secondaryColor, 0.45f).copy(alpha = 0.65f)
 
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val strokeWidth = 10.dp.toPx()
-                drawArc(
-                    color = trackColor,
-                    startAngle = -90f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                val cx = size.width / 2f
+                val cy = size.height / 2f + 4.dp.toPx()
+                val ringRadius = (size.minDimension / 2f) - 26.dp.toPx()
+
+                // Ambient halo behind bead necklace
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            (if (isTargetReached) secondaryColor else primaryColor).copy(alpha = 0.16f),
+                            Color.Transparent
+                        ),
+                        center = Offset(cx, cy),
+                        radius = ringRadius + 18.dp.toPx()
+                    ),
+                    radius = ringRadius + 18.dp.toPx(),
+                    center = Offset(cx, cy)
+                )
+
+                // Braided Misbaha cord
+                drawCircle(
+                    color = cordColor,
+                    radius = ringRadius,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 2.2.dp.toPx())
+                )
+
+                // Fine inner progress track arc for exact target visualization
+                val innerArcRadius = ringRadius - 15.dp.toPx()
+                drawCircle(
+                    color = outlineColor.copy(alpha = 0.15f),
+                    radius = innerArcRadius,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 2.5.dp.toPx())
                 )
                 if (target > 0 && animatedProgress > 0f) {
                     drawArc(
-                        color = progressColor,
+                        color = if (isTargetReached) secondaryColor else primaryColor.copy(alpha = 0.85f),
                         startAngle = -90f,
                         sweepAngle = 360f * animatedProgress,
                         useCenter = false,
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                        topLeft = Offset(cx - innerArcRadius, cy - innerArcRadius),
+                        size = Size(innerArcRadius * 2f, innerArcRadius * 2f),
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
+
+                // 33 3D-shaded prayer beads gliding continuously around the cord
+                val totalBeads = 33
+                val crownGapDeg = 24f
+                val startDeg = -90f + crownGapDeg / 2f
+                val sweepDeg = 360f - crownGapDeg
+                val baseStep = floor(animatedBeadStep).toInt()
+                val frac = animatedBeadStep - baseStep
+                val litBeadThreshold = if (target > 0) animatedProgress * totalBeads else 0f
+
+                for (slot in 0 until totalBeads) {
+                    val t = (slot + frac) / totalBeads.toFloat()
+                    val angleDeg = startDeg + t * sweepDeg
+                    val rad = angleDeg * (PI / 180.0)
+                    val bx = cx + ringRadius * cos(rad).toFloat()
+                    val by = cy + ringRadius * sin(rad).toFloat()
+
+                    val crownEdgeFade = when {
+                        t < 0.04f -> (t / 0.04f).coerceIn(0.15f, 1f)
+                        t > 0.96f -> ((1f - t) / 0.04f).coerceIn(0.15f, 1f)
+                        else -> 1f
+                    }
+
+                    val logicalBeadId = slot - baseStep
+                    val mod11 = ((logicalBeadId % 11) + 11) % 11
+                    val isDividerBead = mod11 == 0
+                    val isLit = if (target > 0) {
+                        isTargetReached || slot < litBeadThreshold
+                    } else {
+                        ((logicalBeadId % 3 + 3) % 3) == 0 || slot == 0
+                    }
+
+                    val baseRadius = if (isDividerBead) 8.2.dp.toPx() else 6.6.dp.toPx()
+                    val beadR = baseRadius * (0.72f + 0.28f * crownEdgeFade)
+
+                    val bodyColor = when {
+                        isTargetReached -> lerp(secondaryColor, Color(0xFFFFD54F), 0.25f)
+                        isDividerBead -> secondaryColor
+                        isLit -> primaryColor
+                        else -> lerp(surfaceVariantColor, outlineColor, 0.32f)
+                    }
+                    val deepColor = when {
+                        isTargetReached || isDividerBead -> lerp(bodyColor, Color.Black, 0.35f)
+                        isLit -> lerp(primaryColor, Color.Black, 0.40f)
+                        else -> lerp(bodyColor, Color.Black, 0.25f)
+                    }
+                    val highlightColor = lerp(bodyColor, Color.White, if (isLit || isDividerBead) 0.78f else 0.55f)
+
+                    // Drop shadow
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.18f * crownEdgeFade),
+                        radius = beadR * 1.04f,
+                        center = Offset(bx, by + 1.8.dp.toPx())
+                    )
+
+                    // Subtle golden/primary rim glow on active/divider beads
+                    if ((isLit || isDividerBead) && crownEdgeFade > 0.5f) {
+                        drawCircle(
+                            color = bodyColor.copy(alpha = 0.28f * crownEdgeFade),
+                            radius = beadR * 1.32f,
+                            center = Offset(bx, by)
+                        )
+                    }
+
+                    // 3D glossy spherical shading
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                highlightColor.copy(alpha = crownEdgeFade),
+                                bodyColor.copy(alpha = crownEdgeFade),
+                                deepColor.copy(alpha = crownEdgeFade)
+                            ),
+                            center = Offset(bx - beadR * 0.32f, by - beadR * 0.32f),
+                            radius = beadR * 1.45f
+                        ),
+                        radius = beadR,
+                        center = Offset(bx, by)
+                    )
+
+                    // Crisp specular catchlight
+                    drawCircle(
+                        color = Color.White.copy(alpha = (if (isLit || isDividerBead) 0.72f else 0.45f) * crownEdgeFade),
+                        radius = beadR * 0.24f,
+                        center = Offset(bx - beadR * 0.34f, by - beadR * 0.34f)
+                    )
+                }
+
+                // Top "الشاهد" (Imam Crown Bead) + Braided Tassel ("الكركوشة")
+                val imamCenterY = cy - ringRadius
+                val swayX = sin(frac * PI).toFloat() * 3.dp.toPx()
+
+                // Gold tassel strands extending upward from Imam crown
+                for (strand in -1..1) {
+                    drawLine(
+                        color = secondaryColor.copy(alpha = 0.85f),
+                        start = Offset(cx + strand * 1.8.dp.toPx(), imamCenterY - 9.dp.toPx()),
+                        end = Offset(cx + strand * 3.8.dp.toPx() + swayX, imamCenterY - 22.dp.toPx()),
+                        strokeWidth = 1.7.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+                // Gold finial ring cap above Imam bead
+                drawCircle(
+                    color = secondaryColor,
+                    radius = 3.2.dp.toPx(),
+                    center = Offset(cx, imamCenterY - 10.dp.toPx())
+                )
+                // Imam elongated crown bead
+                val imamW = 14.dp.toPx()
+                val imamH = 19.dp.toPx()
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            lerp(secondaryColor, Color.White, 0.5f),
+                            secondaryColor,
+                            lerp(primaryColor, Color.Black, 0.25f)
+                        ),
+                        start = Offset(cx - imamW / 2f, imamCenterY - imamH / 2f),
+                        end = Offset(cx + imamW / 2f, imamCenterY + imamH / 2f)
+                    ),
+                    topLeft = Offset(cx - imamW / 2f, imamCenterY - imamH / 2f),
+                    size = Size(imamW, imamH),
+                    cornerRadius = CornerRadius(imamW / 2f, imamW / 2f)
+                )
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.55f),
+                    topLeft = Offset(cx - imamW * 0.22f, imamCenterY - imamH * 0.30f),
+                    size = Size(imamW * 0.22f, imamH * 0.45f),
+                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                )
             }
 
-            Box(
+            // Center Polished Medallion Button
+            Surface(
+                shape = CircleShape,
+                color = Color.Transparent,
+                shadowElevation = if (isPressed) 2.dp else 8.dp,
+                border = BorderStroke(
+                    width = 2.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f),
+                            Color.White.copy(alpha = 0.45f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                        )
+                    )
+                ),
                 modifier = Modifier
-                    .size(214.dp)
+                    .size(188.dp)
                     .graphicsLayer {
                         scaleX = buttonScale
                         scaleY = buttonScale
                     }
                     .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = if (isTargetReached) {
-                                listOf(
-                                    MaterialTheme.colorScheme.secondary,
-                                    MaterialTheme.colorScheme.primary
-                                )
-                            } else {
-                                listOf(
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.84f)
-                                )
-                            }
-                        )
-                    )
                     .clickable(
                         interactionSource = interactionSource,
                         indication = null,
                         onClick = onIncrement
                     )
-                    .testTag("tasbih_tap_circle"),
-                contentAlignment = Alignment.Center
+                    .testTag("tasbih_tap_circle")
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = if (isTargetReached) {
+                                    listOf(
+                                        MaterialTheme.colorScheme.secondary,
+                                        MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    listOf(
+                                        lerp(MaterialTheme.colorScheme.primary, Color.White, 0.14f),
+                                        MaterialTheme.colorScheme.primary,
+                                        lerp(MaterialTheme.colorScheme.primary, Color.Black, 0.22f)
+                                    )
+                                }
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "$count",
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 54.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = Color.White
-                    )
-                    Text(
-                        text = if (target > 0) "من $target" else "مفتوح",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = Color.White.copy(alpha = 0.88f)
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    // Subtle inner ornamental ring
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.22f),
+                            radius = (size.minDimension / 2f) - 10.dp.toPx(),
+                            style = Stroke(width = 1.2.dp.toPx())
+                        )
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.TouchApp,
-                            contentDescription = "اضغط للتسبيح",
-                            tint = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(16.dp)
+                        Text(
+                            text = "$count",
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontSize = 50.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = Color.White
                         )
                         Text(
-                            text = "اضغط للتسبيح",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.9f)
+                            text = if (target > 0) "من $target" else "مفتوح",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = Color.White.copy(alpha = 0.90f)
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.TouchApp,
+                                contentDescription = "اضغط للتسبيح",
+                                tint = Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "اضغط للتسبيح",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.92f)
+                            )
+                        }
                     }
                 }
             }
@@ -632,38 +854,24 @@ fun TasbihDashboard(
         // Haptic / Vibration Preferences Row
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            FilterChip(
-                selected = settings.tasbihVibrateOnTap,
+            TasbihHapticToggleCard(
+                title = "اهتزاز كل تسبيحة",
+                enabled = settings.tasbihVibrateOnTap,
+                icon = Icons.Rounded.TouchApp,
+                testTag = "tasbih_vibrate_tap_chip",
                 onClick = { onToggleVibrateOnTap(!settings.tasbihVibrateOnTap) },
-                label = { Text("اهتزاز عند كل ضغطة", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.TouchApp,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("tasbih_vibrate_tap_chip")
+                modifier = Modifier.weight(1f)
             )
 
-            FilterChip(
-                selected = settings.tasbihVibrateOnTarget,
+            TasbihHapticToggleCard(
+                title = "اهتزاز عند الهدف",
+                enabled = settings.tasbihVibrateOnTarget,
+                icon = Icons.Rounded.Vibration,
+                testTag = "tasbih_vibrate_target_chip",
                 onClick = { onToggleVibrateOnTarget(!settings.tasbihVibrateOnTarget) },
-                label = { Text("اهتزاز عند الهدف", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Vibration,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("tasbih_vibrate_target_chip")
+                modifier = Modifier.weight(1f)
             )
         }
     }
@@ -758,5 +966,79 @@ fun TasbihDashboard(
                 TextButton(onClick = { showResetTotalConfirm = false }) { Text("إلغاء") }
             }
         )
+    }
+}
+
+@Composable
+private fun TasbihHapticToggleCard(
+    title: String,
+    enabled: Boolean,
+    icon: ImageVector,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (enabled) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+            }
+        ),
+        modifier = modifier
+            .height(56.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (enabled) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (enabled) "مفعل" else "متوقف",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+        }
     }
 }

@@ -77,6 +77,8 @@ data class NusukUiState(
     val isLoadingPrayers: Boolean = false,
     val prayerError: String? = null,
     val isPreviewingAdhan: Boolean = false,
+    val isPreviewLoadingAdhan: Boolean = false,
+    val previewingMuezzinId: String? = null,
     val surahList: List<SurahIndexItem> = NusukCatalog.defaultSurahList,
     val surahSearchQuery: String = "",
     val mushafAudioState: MushafAudioState = MushafAudioState(),
@@ -145,8 +147,14 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun observeAudioFlows() {
         viewModelScope.launch {
-            adhanPreviewPlayer.isPlaying.collect { playing ->
-                _uiState.update { it.copy(isPreviewingAdhan = playing) }
+            adhanPreviewPlayer.state.collect { preview ->
+                _uiState.update {
+                    it.copy(
+                        isPreviewingAdhan = preview.isPlaying,
+                        isPreviewLoadingAdhan = preview.isLoading,
+                        previewingMuezzinId = preview.activeMuezzinId
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -532,15 +540,23 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectMuezzin(muezzinId: String) {
-        adhanPreviewPlayer.stop()
+        val currentPreviewId = _uiState.value.previewingMuezzinId
+        if (currentPreviewId != null && currentPreviewId != muezzinId) {
+            adhanPreviewPlayer.stop()
+        }
         updateSettings { it.copy(muezzinId = muezzinId) }
         AlarmScheduler.rescheduleAll(appContext, rawTimings)
     }
 
-    fun toggleMuezzinPreview() {
-        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == _uiState.value.settings.muezzinId }
+    fun toggleMuezzinPreview(muezzinId: String? = null) {
+        val targetId = muezzinId ?: _uiState.value.settings.muezzinId
+        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == targetId }
             ?: NusukCatalog.muezzins.first()
-        adhanPreviewPlayer.togglePreview(muezzin.audioUrl)
+        adhanPreviewPlayer.togglePreview(muezzin.id, muezzin.audioUrl)
+    }
+
+    fun stopMuezzinPreview() {
+        adhanPreviewPlayer.stop()
     }
 
     fun setAutoAdhanEnabled(enabled: Boolean) {
@@ -786,8 +802,9 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         if (hitTarget) {
-            if (updated.tasbihVibrateOnTarget) {
-                TasbihHaptics.vibrateTargetReached(appContext)
+            when {
+                updated.tasbihVibrateOnTarget -> TasbihHaptics.vibrateTargetReached(appContext)
+                updated.tasbihVibrateOnTap -> TasbihHaptics.vibrateTap(appContext)
             }
             _uiState.update {
                 it.copy(
@@ -836,10 +853,16 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTasbihVibrateOnTap(enabled: Boolean) {
         updateSettings { it.copy(tasbihVibrateOnTap = enabled) }
+        if (enabled) {
+            TasbihHaptics.vibrateTap(appContext)
+        }
     }
 
     fun setTasbihVibrateOnTarget(enabled: Boolean) {
         updateSettings { it.copy(tasbihVibrateOnTarget = enabled) }
+        if (enabled) {
+            TasbihHaptics.vibrateTap(appContext)
+        }
     }
 
     fun selectTasbihPhrase(phrase: String) {

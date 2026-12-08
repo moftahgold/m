@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoStories
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Stop
@@ -93,6 +96,8 @@ fun PrayerScreen(
     onToggleTimeFormat: () -> Unit,
     onRefresh: () -> Unit,
     onToggleAdhanPreview: () -> Unit,
+    onToggleMuezzinPreview: (String) -> Unit,
+    onStopAdhanPreview: () -> Unit,
     onLaunchFullScreenAdhan: () -> Unit,
     onSelectMuezzin: (String) -> Unit,
     onTogglePrayerAdhan: (PrayerKey, Boolean) -> Unit,
@@ -437,10 +442,11 @@ fun PrayerScreen(
                                     }
                                 }
 
+                                val isAnyPreviewActive = state.isPreviewingAdhan || state.isPreviewLoadingAdhan
                                 Surface(
                                     onClick = onToggleAdhanPreview,
                                     shape = RoundedCornerShape(16.dp),
-                                    color = if (state.isPreviewingAdhan) {
+                                    color = if (isAnyPreviewActive) {
                                         Color.White
                                     } else {
                                         Color.White.copy(alpha = 0.16f)
@@ -455,19 +461,31 @@ fun PrayerScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        val tint = if (state.isPreviewingAdhan) {
+                                        val tint = if (isAnyPreviewActive) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             Color.White
                                         }
-                                        Icon(
-                                            imageVector = if (state.isPreviewingAdhan) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
-                                            contentDescription = "استماع لصوت المؤذن",
-                                            tint = tint,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        if (state.isPreviewLoadingAdhan) {
+                                            CircularProgressIndicator(
+                                                color = tint,
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = if (state.isPreviewingAdhan) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                contentDescription = "استماع لصوت المؤذن",
+                                                tint = tint,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                         Text(
-                                            text = if (state.isPreviewingAdhan) "إيقاف" else "سماع",
+                                            text = when {
+                                                state.isPreviewLoadingAdhan -> "إيقاف"
+                                                state.isPreviewingAdhan -> "إيقاف"
+                                                else -> "سماع"
+                                            },
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                             color = tint
                                         )
@@ -779,12 +797,22 @@ fun PrayerScreen(
 
     if (showMuezzinDialog) {
         AlertDialog(
-            onDismissRequest = { showMuezzinDialog = false },
+            onDismissRequest = {
+                onStopAdhanPreview()
+                showMuezzinDialog = false
+            },
             title = { Text("اختيار صوت المؤذن") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     NusukCatalog.muezzins.forEach { m ->
                         val selected = m.id == state.settings.muezzinId
+                        val isThisPlaying = state.previewingMuezzinId == m.id && state.isPreviewingAdhan
+                        val isThisLoading = state.previewingMuezzinId == m.id && state.isPreviewLoadingAdhan
+                        val isThisActive = isThisPlaying || isThisLoading
+
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (selected) {
@@ -792,37 +820,99 @@ fun PrayerScreen(
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                             },
+                            border = if (selected) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                            } else null,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     onSelectMuezzin(m.id)
+                                    onStopAdhanPreview()
                                     showMuezzinDialog = false
                                 }
                                 .testTag("muezzin_option_${m.id}")
                         ) {
                             Row(
-                                modifier = Modifier.padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = m.nameAr,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "مختار",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
-                                        text = m.nameAr,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
-                                    )
-                                    Text(
-                                        text = m.originAr,
+                                        text = if (isThisActive) {
+                                            if (isThisLoading) "جارٍ تحميل الصوت..." else "جارٍ التشغيل الآن..."
+                                        } else {
+                                            m.originAr
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (isThisActive) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                 }
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "مختار",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
+
+                                Surface(
+                                    onClick = { onToggleMuezzinPreview(m.id) },
+                                    shape = CircleShape,
+                                    color = if (isThisActive) {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isThisActive) {
+                                            MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("muezzin_play_stop_${m.id}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        when {
+                                            isThisLoading -> CircularProgressIndicator(
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            isThisPlaying -> Icon(
+                                                imageVector = Icons.Rounded.Stop,
+                                                contentDescription = "إيقاف صوت ${m.nameAr}",
+                                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            else -> Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = "تشغيل صوت ${m.nameAr}",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -830,7 +920,14 @@ fun PrayerScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showMuezzinDialog = false }) { Text("إغلاق") }
+                TextButton(
+                    onClick = {
+                        onStopAdhanPreview()
+                        showMuezzinDialog = false
+                    }
+                ) {
+                    Text("إغلاق")
+                }
             }
         )
     }

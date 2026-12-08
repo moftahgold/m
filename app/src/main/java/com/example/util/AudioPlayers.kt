@@ -9,17 +9,29 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+data class AdhanPreviewState(
+    val activeMuezzinId: String? = null,
+    val isPlaying: Boolean = false,
+    val isLoading: Boolean = false
+)
+
 class AdhanPreviewPlayer(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
-    private val _isPlaying = MutableStateFlow(false)
-    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+    private val _state = MutableStateFlow(AdhanPreviewState())
+    val state: StateFlow<AdhanPreviewState> = _state.asStateFlow()
 
-    fun togglePreview(audioUrl: String?) {
-        if (_isPlaying.value) {
+    fun togglePreview(muezzinId: String, audioUrl: String?) {
+        val current = _state.value
+        if (current.activeMuezzinId == muezzinId && (current.isPlaying || current.isLoading)) {
             stop()
             return
         }
         stop()
+        _state.value = AdhanPreviewState(
+            activeMuezzinId = muezzinId,
+            isPlaying = false,
+            isLoading = true
+        )
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -27,57 +39,80 @@ class AdhanPreviewPlayer(private val context: Context) {
 
         if (!audioUrl.isNullOrBlank()) {
             runCatching {
-                val mp = MediaPlayer().apply {
-                    setAudioAttributes(attrs)
-                    setDataSource(audioUrl)
-                    setOnPreparedListener {
-                        _isPlaying.value = true
-                        it.start()
-                    }
-                    setOnCompletionListener { stop() }
-                    setOnErrorListener { _, _, _ ->
-                        playFallbackTone(attrs)
-                        true
-                    }
-                    prepareAsync()
-                }
+                val mp = MediaPlayer()
                 mediaPlayer = mp
+                mp.setAudioAttributes(attrs)
+                mp.setDataSource(audioUrl)
+                mp.setOnPreparedListener { prepared ->
+                    if (mediaPlayer !== prepared) return@setOnPreparedListener
+                    _state.value = AdhanPreviewState(
+                        activeMuezzinId = muezzinId,
+                        isPlaying = true,
+                        isLoading = false
+                    )
+                    prepared.start()
+                }
+                mp.setOnCompletionListener { completed ->
+                    if (mediaPlayer === completed) {
+                        stop()
+                    }
+                }
+                mp.setOnErrorListener { errored, _, _ ->
+                    if (mediaPlayer === errored) {
+                        playFallbackTone(muezzinId, attrs)
+                    }
+                    true
+                }
+                mp.prepareAsync()
             }.onFailure {
-                playFallbackTone(attrs)
+                playFallbackTone(muezzinId, attrs)
             }
         } else {
-            playFallbackTone(attrs)
+            playFallbackTone(muezzinId, attrs)
         }
     }
 
-    private fun playFallbackTone(attrs: AudioAttributes) {
+    private fun playFallbackTone(muezzinId: String, attrs: AudioAttributes) {
         stop()
-        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
             ?: return
         runCatching {
-            val mp = MediaPlayer().apply {
-                setAudioAttributes(attrs)
-                setDataSource(context, uri)
-                setOnCompletionListener { stop() }
-                prepare()
-                start()
-            }
+            val mp = MediaPlayer()
             mediaPlayer = mp
-            _isPlaying.value = true
+            mp.setAudioAttributes(attrs)
+            mp.setDataSource(context, uri)
+            mp.setOnCompletionListener { completed ->
+                if (mediaPlayer === completed) {
+                    stop()
+                }
+            }
+            mp.prepare()
+            mp.start()
+            _state.value = AdhanPreviewState(
+                activeMuezzinId = muezzinId,
+                isPlaying = true,
+                isLoading = false
+            )
+        }.onFailure {
+            stop()
         }
     }
 
     fun stop() {
-        mediaPlayer?.let { mp ->
+        val currentPlayer = mediaPlayer
+        mediaPlayer = null
+        currentPlayer?.let { mp ->
             runCatching {
                 if (mp.isPlaying) mp.stop()
+            }
+            runCatching {
                 mp.reset()
                 mp.release()
             }
         }
-        mediaPlayer = null
-        _isPlaying.value = false
+        _state.value = AdhanPreviewState()
     }
 }
 
