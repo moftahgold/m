@@ -10,6 +10,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
@@ -34,7 +37,12 @@ class FloatingBubbleService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        currentCategory = intent?.getStringExtra(EXTRA_CATEGORY) ?: "morning"
+        if (intent == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        currentCategory = intent.getStringExtra(EXTRA_CATEGORY) ?: "morning"
         PermissionHelper.ensureNotificationChannels(this)
 
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
@@ -71,15 +79,25 @@ class FloatingBubbleService : Service() {
         }.isSuccess
 
         if (!started || !Settings.canDrawOverlays(this)) {
+            AlarmReceiver.postAdhkarFallbackNotification(this, currentCategory)
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        showOrUpdateBubble(title)
-        return START_STICKY
+        val added = showOrUpdateBubble(title)
+        if (!added) {
+            AlarmReceiver.postAdhkarFallbackNotification(this, currentCategory)
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        vibrateSubtleNotice()
+        return START_NOT_STICKY
     }
 
-    private fun showOrUpdateBubble(title: String) {
+    private fun showOrUpdateBubble(title: String): Boolean {
         if (windowManager == null) {
             windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         }
@@ -95,8 +113,9 @@ class FloatingBubbleService : Service() {
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(12), dp(18), dp(12))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             elevation = dp(10).toFloat()
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -118,7 +137,7 @@ class FloatingBubbleService : Service() {
 
         val textCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), 0, dp(4), 0)
+            setPadding(dp(8), 0, dp(8), 0)
         }
 
         val titleView = TextView(this).apply {
@@ -134,10 +153,24 @@ class FloatingBubbleService : Service() {
             setTextColor(0xFFD1FAE5.toInt())
         }
 
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 13f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(0xFFD1FAE5.toInt())
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            contentDescription = "إغلاق الفقاعة"
+            setOnClickListener {
+                dismissOnly()
+            }
+        }
+
         textCol.addView(titleView)
         textCol.addView(subView)
         container.addView(badge)
         container.addView(textCol)
+        container.addView(closeBtn)
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -200,7 +233,29 @@ class FloatingBubbleService : Service() {
         }
 
         bubbleView = container
-        runCatching { windowManager?.addView(container, params) }
+        val added = runCatching { windowManager?.addView(container, params) }.isSuccess
+        if (!added) {
+            bubbleView = null
+        }
+        return added
+    }
+
+    private fun vibrateSubtleNotice() {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            if (!vibrator.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(90L, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(90L)
+            }
+        }
     }
 
     private fun openAdhkarAndDismiss() {
@@ -208,7 +263,14 @@ class FloatingBubbleService : Service() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(MainActivity.EXTRA_OPEN_ADHKAR, currentCategory)
         }
-        startActivity(openIntent)
+        val opened = runCatching { startActivity(openIntent) }.isSuccess
+        if (!opened) {
+            AlarmReceiver.postAdhkarFallbackNotification(this, currentCategory)
+        }
+        dismissOnly()
+    }
+
+    private fun dismissOnly() {
         removeBubbleViewOnly()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()

@@ -51,6 +51,8 @@
 
     <string name="bubble_fgs_channel_name">خدمة فقاعة الأذكار العائمة</string>
     <string name="adhan_channel_name">تنبيهات مواقيت الصلاة والأذان</string>
+    <string name="adhan_fallback_channel_name">رنين الأذان الاحتياطي</string>
+    <string name="adhkar_reminders_channel_name">تذكيرات الأذكار والمناسبات</string>
     <string name="permissions_guide_channel_name">دليل تفعيل الصلاحيات</string>
     <string name="widget_description">عرض الساعة ومواقيت الصلاة القادمة على الشاشة الرئيسية</string>
 </resources>

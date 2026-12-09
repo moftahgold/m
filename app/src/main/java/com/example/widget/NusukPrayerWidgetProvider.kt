@@ -12,6 +12,8 @@ import com.example.R
 import com.example.data.NusukPreferences
 import com.example.model.HijriDateInfo
 import com.example.model.PrayerKey
+import com.example.nativealarm.AlarmScheduler
+import com.example.util.OfflinePrayerCalculator
 import com.example.util.PrayerTimeFormatter
 
 class NusukPrayerWidgetProvider : AppWidgetProvider() {
@@ -32,6 +34,7 @@ class NusukPrayerWidgetProvider : AppWidgetProvider() {
             intent.action == Intent.ACTION_TIMEZONE_CHANGED ||
             intent.action == Intent.ACTION_DATE_CHANGED
         ) {
+            runCatching { AlarmScheduler.rescheduleAll(context) }
             requestUpdate(context)
         }
     }
@@ -60,7 +63,7 @@ class NusukPrayerWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_nusuk_prayer)
             views.setTextViewText(R.id.widget_city_text, "زاد المسلم • ${settings.cityNameAr}")
 
-            val hijriText = if (cached != null) {
+            val hijriText = if (cached != null && cached.isToday) {
                 HijriDateInfo(
                     day = cached.hijriDay,
                     monthAr = cached.hijriMonth,
@@ -68,36 +71,37 @@ class NusukPrayerWidgetProvider : AppWidgetProvider() {
                     weekdayAr = cached.weekdayAr
                 ).formatted.ifBlank { cached.gregorianDate }
             } else {
-                "افتح التطبيق لتحديث المواقيت"
+                OfflinePrayerCalculator.calculateTodayHijri().formatted
             }
             views.setTextViewText(R.id.widget_hijri_text, hijriText)
 
-            if (cached != null && cached.timings.isNotEmpty()) {
-                val computed = PrayerTimeFormatter.computeSchedule(
-                    timings = cached.timings,
-                    nowMillis = System.currentTimeMillis(),
-                    use24Hour = settings.use24HourFormat,
-                    offsets = settings.prayerTimeOffsets
-                )
-                val nextItem = computed.items.firstOrNull { it.isNext }
-                views.setTextViewText(
-                    R.id.widget_next_prayer_label,
-                    "الصلاة القادمة: ${computed.nextPrayerNameAr} (${computed.nextPrayerRemaining})"
-                )
-                views.setTextViewText(
-                    R.id.widget_next_prayer_time,
-                    nextItem?.displayTime ?: "--:--"
+            val effectiveTimings = cached?.takeIf { it.isToday }?.timings?.takeIf { it.isNotEmpty() }
+                ?: OfflinePrayerCalculator.calculateToday(
+                    latitude = settings.latitude,
+                    longitude = settings.longitude,
+                    methodId = settings.methodId
                 )
 
-                val strip = computed.items
-                    .filter { it.key != PrayerKey.SUNRISE }
-                    .joinToString("  •  ") { "${it.key.nameAr} ${it.displayTime}" }
-                views.setTextViewText(R.id.widget_prayers_strip, strip)
-            } else {
-                views.setTextViewText(R.id.widget_next_prayer_label, "اضغط لفتح التطبيق وجلب المواقيت")
-                views.setTextViewText(R.id.widget_next_prayer_time, "--:--")
-                views.setTextViewText(R.id.widget_prayers_strip, "")
-            }
+            val computed = PrayerTimeFormatter.computeSchedule(
+                timings = effectiveTimings,
+                nowMillis = System.currentTimeMillis(),
+                use24Hour = settings.use24HourFormat,
+                offsets = settings.prayerTimeOffsets
+            )
+            val nextItem = computed.items.firstOrNull { it.isNext }
+            views.setTextViewText(
+                R.id.widget_next_prayer_label,
+                "الصلاة القادمة: ${computed.nextPrayerNameAr} (${computed.nextPrayerRemaining})"
+            )
+            views.setTextViewText(
+                R.id.widget_next_prayer_time,
+                nextItem?.displayTime ?: "--:--"
+            )
+
+            val strip = computed.items
+                .filter { it.key != PrayerKey.SUNRISE }
+                .joinToString("  •  ") { "${it.key.nameAr} ${it.displayTime}" }
+            views.setTextViewText(R.id.widget_prayers_strip, strip)
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

@@ -198,8 +198,10 @@ class NusukPreferences(context: Context) {
         weekdayAr: String,
         gregorianDate: String
     ) {
+        val today = todayKey()
         val json = JSONObject().apply {
             timings.forEach { (k, v) -> put(k.apiKey, v) }
+            put("cached_date", today)
             put("hijri_day", hijriDay)
             put("hijri_month", hijriMonth)
             put("hijri_year", hijriYear)
@@ -211,6 +213,7 @@ class NusukPreferences(context: Context) {
 
     fun loadCachedTimings(): CachedTimings? {
         val raw = prefs.getString("cached_timings_json", null) ?: return null
+        val today = todayKey()
         return runCatching {
             val json = JSONObject(raw)
             val map = mutableMapOf<PrayerKey, String>()
@@ -219,8 +222,11 @@ class NusukPreferences(context: Context) {
                 if (t.isNotBlank()) map[key] = t
             }
             if (map.size < 5) return null
+            val savedDate = json.optString("cached_date", "")
             CachedTimings(
                 timings = map,
+                cachedDate = savedDate,
+                isToday = savedDate == today,
                 hijriDay = json.optString("hijri_day", ""),
                 hijriMonth = json.optString("hijri_month", ""),
                 hijriYear = json.optString("hijri_year", ""),
@@ -233,6 +239,8 @@ class NusukPreferences(context: Context) {
 
 data class CachedTimings(
     val timings: Map<PrayerKey, String>,
+    val cachedDate: String = "",
+    val isToday: Boolean = false,
     val hijriDay: String,
     val hijriMonth: String,
     val hijriYear: String,

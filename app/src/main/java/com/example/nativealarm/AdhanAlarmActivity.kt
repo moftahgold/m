@@ -2,19 +2,24 @@ package com.example.nativealarm
 
 import android.app.KeyguardManager
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -92,6 +97,7 @@ import com.example.model.NusukCatalog
 import com.example.ui.components.IslamicPatternCanvas
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.NusukTheme
+import com.example.util.AdhanAudioCache
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -106,11 +112,29 @@ class AdhanAlarmActivity : ComponentActivity() {
     private var mediaPlayer: MediaPlayer? = null
     private lateinit var audioManager: AudioManager
     private var maxAlarmVolume: Int = 7
+    private var managedByService: Boolean = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var prepareTimeoutRunnable: Runnable? = null
+
+    private val adhanStoppedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AdhanAlarmService.ACTION_ADHAN_STOPPED) {
+                finish()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         configureLockScreenWindow()
+
+        ContextCompat.registerReceiver(
+            this,
+            adhanStoppedReceiver,
+            IntentFilter(AdhanAlarmService.ACTION_ADHAN_STOPPED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         maxAlarmVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
@@ -121,6 +145,7 @@ class AdhanAlarmActivity : ComponentActivity() {
         val muezzinId = intent.getStringExtra(EXTRA_MUEZZIN_ID) ?: settings.muezzinId
         val cityName = intent.getStringExtra(EXTRA_CITY_NAME) ?: settings.cityNameAr
         val isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false)
+        managedByService = intent.getBooleanExtra(EXTRA_MANAGED_BY_SERVICE, false)
         val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == muezzinId }
             ?: NusukCatalog.muezzins.first()
 
@@ -131,7 +156,10 @@ class AdhanAlarmActivity : ComponentActivity() {
             audioManager.setStreamVolume(AudioManager.STREAM_ALARM, targetVol, 0)
         }
 
-        startAdhanAudio(muezzin.audioUrl)
+        if (!managedByService) {
+            AdhanAlarmService.stop(this)
+            startAdhanAudio(muezzin.id, muezzin.audioUrl)
+        }
 
         setContent {
             val preset = AppThemePreset.fromId(settings.themePresetId)
@@ -157,6 +185,12 @@ class AdhanAlarmActivity : ComponentActivity() {
                             stopAndFinish()
                         },
                         onOpenApp = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                runCatching {
+                                    val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                                    keyguardManager.requestDismissKeyguard(this, null)
+                                }
+                            }
                             stopAndFinish()
                             startActivity(
                                 Intent(this, MainActivity::class.java).apply {
@@ -170,47 +204,86 @@ class AdhanAlarmActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        recreate()
+    }
+
     private fun configureLockScreenWindow() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
-            runCatching {
-                val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-                keyguardManager.requestDismissKeyguard(this, null)
-            }
         } else {
             @Suppress("DEPRECATION")
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
         }
     }
 
-    private fun startAdhanAudio(audioUrl: String?) {
+    private fun startAdhanAudio(muezzinId: String, audioUrl: String?) {
         stopAudioOnly()
+        cancelPrepareTimeout()
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
 
-        if (!audioUrl.isNullOrBlank()) {
+        val cachedFile = AdhanAudioCache.getCachedFile(this, muezzinId)
+        if (cachedFile != null) {
+            val startedLocal = runCatching {
+                val mp = MediaPlayer().apply {
+                    setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+                    setAudioAttributes(attrs)
+                    setDataSource(cachedFile.absolutePath)
+                    setOnErrorListener { errored, _, _ ->
+                        if (mediaPlayer === errored) {
+                            playFallbackAlarmTone(attrs)
+                        }
+                        true
+                    }
+                    prepare()
+                    start()
+                }
+                mediaPlayer = mp
+            }.isSuccess
+            if (startedLocal) return
+        }
+
+        if (!audioUrl.isNullOrBlank() && AdhanAudioCache.isNetworkConnected(this)) {
             val mp = MediaPlayer()
             mediaPlayer = mp
+            val timeout = Runnable {
+                if (mediaPlayer === mp && !mp.isPlaying) {
+                    playFallbackAlarmTone(attrs)
+                }
+            }
+            prepareTimeoutRunnable = timeout
+            mainHandler.postDelayed(timeout, 4500L)
+
             runCatching {
                 mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                 mp.setAudioAttributes(attrs)
                 mp.setDataSource(audioUrl)
-                mp.setOnPreparedListener { it.start() }
+                mp.setOnPreparedListener { prepared ->
+                    if (mediaPlayer !== prepared) return@setOnPreparedListener
+                    cancelPrepareTimeout()
+                    prepared.start()
+                }
                 mp.setOnCompletionListener { /* Finished Adhan cleanly */ }
-                mp.setOnErrorListener { _, _, _ ->
-                    playFallbackAlarmTone(attrs)
+                mp.setOnErrorListener { errored, _, _ ->
+                    if (mediaPlayer === errored) {
+                        cancelPrepareTimeout()
+                        playFallbackAlarmTone(attrs)
+                    }
                     true
                 }
                 mp.prepareAsync()
             }.onFailure {
+                cancelPrepareTimeout()
                 playFallbackAlarmTone(attrs)
             }
         } else {
@@ -220,6 +293,7 @@ class AdhanAlarmActivity : ComponentActivity() {
 
     private fun playFallbackAlarmTone(attrs: AudioAttributes) {
         stopAudioOnly()
+        cancelPrepareTimeout()
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             ?: return
@@ -236,24 +310,35 @@ class AdhanAlarmActivity : ComponentActivity() {
     }
 
     private fun stopAudioOnly() {
-        mediaPlayer?.let { mp ->
+        cancelPrepareTimeout()
+        val current = mediaPlayer
+        mediaPlayer = null
+        current?.let { mp ->
             runCatching {
                 if (mp.isPlaying) mp.stop()
+            }
+            runCatching {
                 mp.reset()
                 mp.release()
             }
         }
-        mediaPlayer = null
+    }
+
+    private fun cancelPrepareTimeout() {
+        prepareTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        prepareTimeoutRunnable = null
     }
 
     private fun stopAndFinish() {
         stopAudioOnly()
+        AdhanAlarmService.stop(this)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(ADHAN_NOTIFICATION_ID)
         finish()
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(adhanStoppedReceiver) }
         stopAudioOnly()
         super.onDestroy()
     }
@@ -263,6 +348,7 @@ class AdhanAlarmActivity : ComponentActivity() {
         const val EXTRA_MUEZZIN_ID = "extra_muezzin_id"
         const val EXTRA_CITY_NAME = "extra_city_name"
         const val EXTRA_IS_TEST = "extra_is_test"
+        const val EXTRA_MANAGED_BY_SERVICE = "extra_managed_by_service"
         const val ADHAN_NOTIFICATION_ID = 3001
     }
 }

@@ -273,10 +273,10 @@ class MainActivity : ComponentActivity() {
                                             onToggleAdhanPreview = { viewModel.toggleMuezzinPreview() },
                                             onToggleMuezzinPreview = { id -> viewModel.toggleMuezzinPreview(id) },
                                             onStopAdhanPreview = viewModel::stopMuezzinPreview,
-                                            onLaunchFullScreenAdhan = viewModel::launchFullScreenAdhanPreview,
                                             onSelectMuezzin = viewModel::selectMuezzin,
                                             onTogglePrayerAdhan = viewModel::setPrayerAdhanEnabled,
                                             onOpenSurahAlKahf = viewModel::openSurahAlKahf,
+                                            onOpenMushafPage = viewModel::handleIncomingMushafIntent,
                                             onOpenKhatmah = { viewModel.selectTab(NusukTab.MUSHAF) },
                                             onOpenTasbih = viewModel::openTasbihScreen
                                         )

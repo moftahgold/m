@@ -34,10 +34,12 @@ import com.example.nativealarm.AlarmScheduler
 import com.example.nativealarm.FloatingBubbleService
 import com.example.nativealarm.PermissionHelper
 import com.example.network.IslamicRepository
+import com.example.util.AdhanAudioCache
 import com.example.util.AdhanPreviewPlayer
 import com.example.util.CompassSensorMonitor
 import com.example.util.MushafAudioState
 import com.example.util.MushafPageAudioPlayer
+import com.example.util.OfflinePrayerCalculator
 import com.example.util.PrayerTimeFormatter
 import com.example.util.QiblaMath
 import com.example.util.TasbihHaptics
@@ -112,9 +114,12 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         PermissionHelper.ensureNotificationChannels(appContext)
         val initialSettings = prefs.load()
         val cached = prefs.loadCachedTimings()
-        if (cached != null) {
-            rawTimings = cached.timings
-        }
+        rawTimings = cached?.takeIf { it.isToday }?.timings?.takeIf { it.isNotEmpty() }
+            ?: OfflinePrayerCalculator.calculateToday(
+                latitude = initialSettings.latitude,
+                longitude = initialSettings.longitude,
+                methodId = initialSettings.methodId
+            )
 
         val initialAdhkarMap = buildMap {
             AdhkarCatalog.allTrackedItems().forEach { put(it.id, it.repeatCount) }
@@ -123,13 +128,16 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         val qiblaDeg = QiblaMath.calculateQiblaBearing(initialSettings.latitude, initialSettings.longitude)
         val distanceKm = QiblaMath.calculateDistanceKm(initialSettings.latitude, initialSettings.longitude)
         val audit = PermissionHelper.auditPermissions(appContext)
+        val initialHijri = if (cached != null && cached.isToday && cached.hijriDay.isNotBlank()) {
+            HijriDateInfo(cached.hijriDay, cached.hijriMonth, cached.hijriYear, cached.weekdayAr)
+        } else {
+            OfflinePrayerCalculator.calculateTodayHijri()
+        }
 
         _uiState.value = NusukUiState(
             settings = initialSettings,
-            hijriDate = if (cached != null) {
-                HijriDateInfo(cached.hijriDay, cached.hijriMonth, cached.hijriYear, cached.weekdayAr)
-            } else HijriDateInfo(),
-            gregorianDate = cached?.gregorianDate?.takeIf { it.isNotBlank() }
+            hijriDate = initialHijri,
+            gregorianDate = cached?.takeIf { it.isToday }?.gregorianDate?.takeIf { it.isNotBlank() }
                 ?: SimpleDateFormat("EEEE d MMMM yyyy", Locale("ar")).format(Date()),
             qiblaBearingDeg = qiblaDeg,
             distanceToKaabaKm = distanceKm,
@@ -138,11 +146,23 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             permissionAudit = audit
         )
 
+        // Immediately schedule prayer alarms + Kahf + Adhkar on launch (works even offline on first launch)
+        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+        prefetchSelectedMuezzinAudio(initialSettings.muezzinId)
+
         observeAudioFlows()
         observeCompassFlow()
         startClockTicker()
         refreshPrayerTimes()
         loadSurahMetadata()
+    }
+
+    private fun prefetchSelectedMuezzinAudio(muezzinId: String) {
+        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == muezzinId } ?: return
+        val url = muezzin.audioUrl ?: return
+        viewModelScope.launch {
+            AdhanAudioCache.prefetchMuezzin(appContext, muezzin.id, url)
+        }
     }
 
     private fun observeAudioFlows() {
@@ -292,6 +312,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 AlarmScheduler.rescheduleAll(appContext, result.timings)
                 NusukPrayerWidgetProvider.requestUpdate(appContext)
+                prefetchSelectedMuezzinAudio(settings.muezzinId)
                 val computed = PrayerTimeFormatter.computeSchedule(
                     result.timings,
                     System.currentTimeMillis(),
@@ -309,15 +330,19 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                         nextPrayerRemaining = computed.nextPrayerRemaining
                     )
                 }
-            }.onFailure { err ->
+            }.onFailure {
+                if (rawTimings.isEmpty()) {
+                    rawTimings = OfflinePrayerCalculator.calculateToday(
+                        latitude = settings.latitude,
+                        longitude = settings.longitude,
+                        methodId = settings.methodId
+                    )
+                    recomputeScheduleAndReschedule()
+                }
                 _uiState.update {
                     it.copy(
                         isLoadingPrayers = false,
-                        prayerError = if (rawTimings.isNotEmpty()) {
-                            "يتم عرض المواقيت المخزنة (تعذر التحديث عبر الإنترنت)"
-                        } else {
-                            err.localizedMessage ?: "تعذر الاتصال بخادم مواقيت الصلاة"
-                        }
+                        prayerError = "وضع عدم الاتصال: يتم حساب المواقيت محلياً بدقة"
                     )
                 }
             }
@@ -343,11 +368,16 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         recomputeQibla(city.latitude, city.longitude)
+        rawTimings = OfflinePrayerCalculator.calculateToday(city.latitude, city.longitude, city.methodId)
+        recomputeScheduleAndReschedule()
         refreshPrayerTimes()
     }
 
     fun selectCalculationMethod(methodId: Int) {
         updateSettings { it.copy(methodId = methodId) }
+        val settings = _uiState.value.settings
+        rawTimings = OfflinePrayerCalculator.calculateToday(settings.latitude, settings.longitude, methodId)
+        recomputeScheduleAndReschedule()
         refreshPrayerTimes()
     }
 
@@ -545,13 +575,15 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             adhanPreviewPlayer.stop()
         }
         updateSettings { it.copy(muezzinId = muezzinId) }
-        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+        prefetchSelectedMuezzinAudio(muezzinId)
+        AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
     }
 
     fun toggleMuezzinPreview(muezzinId: String? = null) {
         val targetId = muezzinId ?: _uiState.value.settings.muezzinId
         val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == targetId }
             ?: NusukCatalog.muezzins.first()
+        prefetchSelectedMuezzinAudio(muezzin.id)
         adhanPreviewPlayer.togglePreview(muezzin.id, muezzin.audioUrl)
     }
 
@@ -561,7 +593,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoAdhanEnabled(enabled: Boolean) {
         updateSettings { it.copy(autoAdhanEnabled = enabled) }
-        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+        AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
     }
 
     fun setPrayerAdhanEnabled(key: PrayerKey, enabled: Boolean) {
@@ -571,12 +603,12 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             updatedMap[key] = enabled
             snapshot.copy(prayerAdhanEnabledMap = updatedMap)
         }
-        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+        AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
     }
 
     fun setPrayerPreReminderMinutes(minutes: Int) {
         updateSettings { it.copy(prayerPreReminderMinutes = minutes.coerceIn(0, 30)) }
-        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+        AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
     }
 
     fun adjustPrayerTimeOffset(key: PrayerKey, deltaMinutes: Int) {
@@ -619,13 +651,13 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
-        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+        AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
         NusukPrayerWidgetProvider.requestUpdate(appContext)
     }
 
     fun setFridayKahfReminderEnabled(enabled: Boolean) {
         updateSettings { it.copy(fridayKahfReminderEnabled = enabled) }
-        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+        AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
     }
 
     fun togglePrayerCompletedToday(key: PrayerKey) {
@@ -639,7 +671,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAdhankrBubbleEnabled(enabled: Boolean) {
         updateSettings { it.copy(adhkarBubbleEnabled = enabled) }
-        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+        AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
     }
 
     fun launchFullScreenAdhanPreview() {
@@ -670,9 +702,17 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         val intent = Intent(appContext, FloatingBubbleService::class.java).apply {
             putExtra(FloatingBubbleService.EXTRA_CATEGORY, category)
         }
-        ContextCompat.startForegroundService(appContext, intent)
+        val started = runCatching {
+            ContextCompat.startForegroundService(appContext, intent)
+        }.isSuccess
         _uiState.update {
-            it.copy(snackbarMessage = "تم إظهار فقاعة الأذكار فوق شاشة الهاتف — ستبقى حتى تضغط عليها")
+            it.copy(
+                snackbarMessage = if (started) {
+                    "تم إظهار فقاعة الأذكار فوق شاشة الهاتف — ستبقى حتى تضغط عليها"
+                } else {
+                    "تعذر تشغيل الخدمة العائمة حالياً — تم إرسال تنبيه الأذكار بدلاً منها"
+                }
+            )
         }
     }
 
@@ -884,7 +924,13 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     // Permissions onboarding & audit
     fun refreshPermissionAudit() {
+        val previous = _uiState.value.permissionAudit
         val audit = PermissionHelper.auditPermissions(appContext)
+        if ((!previous.exactAlarmGranted && audit.exactAlarmGranted) ||
+            (!previous.notificationsGranted && audit.notificationsGranted)
+        ) {
+            AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
+        }
         _uiState.update { it.copy(permissionAudit = audit) }
     }
 

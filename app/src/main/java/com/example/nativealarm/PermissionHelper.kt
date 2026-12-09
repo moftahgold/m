@@ -22,6 +22,8 @@ import com.example.model.PermissionAuditState
 object PermissionHelper {
     const val CHANNEL_PERMISSIONS_GUIDE = "nusuk_permissions_guide"
     const val CHANNEL_ADHAN_ALARM = "nusuk_adhan_alarm_v2"
+    const val CHANNEL_ADHAN_FALLBACK = "nusuk_adhan_fallback_v1"
+    const val CHANNEL_ADHKAR_REMINDERS = "nusuk_adhkar_reminders_v1"
     const val CHANNEL_BUBBLE_FGS = "nusuk_bubble_fgs"
 
     fun ensureNotificationChannels(context: Context) {
@@ -37,7 +39,38 @@ object PermissionHelper {
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             enableVibration(true)
             setBypassDnd(true)
-            setSound(null, null) // AdhanAlarmActivity manages alarm stream audio directly
+            setSound(null, null) // AdhanAlarmService / AdhanAlarmActivity manages alarm stream audio directly
+        }
+
+        val alarmSoundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
+            ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+        val alarmAudioAttrs = android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
+        val adhanFallbackChannel = NotificationChannel(
+            CHANNEL_ADHAN_FALLBACK,
+            context.getString(R.string.adhan_fallback_channel_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "صوت تنبيه احتياطي للأذان عند تقييد التشغيل في الخلفية"
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            enableVibration(true)
+            setBypassDnd(true)
+            if (alarmSoundUri != null) {
+                setSound(alarmSoundUri, alarmAudioAttrs)
+            }
+        }
+
+        val adhkarRemindersChannel = NotificationChannel(
+            CHANNEL_ADHKAR_REMINDERS,
+            context.getString(R.string.adhkar_reminders_channel_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "تذكيرات أذكار الصباح والمساء وسورة الكهف"
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            enableVibration(true)
         }
 
         val bubbleChannel = NotificationChannel(
@@ -58,7 +91,15 @@ object PermissionHelper {
             enableVibration(true)
         }
 
-        nm.createNotificationChannels(listOf(adhanChannel, bubbleChannel, guideChannel))
+        nm.createNotificationChannels(
+            listOf(
+                adhanChannel,
+                adhanFallbackChannel,
+                adhkarRemindersChannel,
+                bubbleChannel,
+                guideChannel
+            )
+        )
     }
 
     fun auditPermissions(context: Context): PermissionAuditState {

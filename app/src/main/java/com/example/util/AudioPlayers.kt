@@ -37,7 +37,36 @@ class AdhanPreviewPlayer(private val context: Context) {
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
 
-        if (!audioUrl.isNullOrBlank()) {
+        val cachedFile = AdhanAudioCache.getCachedFile(context, muezzinId)
+        if (cachedFile != null) {
+            val startedLocal = runCatching {
+                val mp = MediaPlayer()
+                mediaPlayer = mp
+                mp.setAudioAttributes(attrs)
+                mp.setDataSource(cachedFile.absolutePath)
+                mp.setOnCompletionListener { completed ->
+                    if (mediaPlayer === completed) {
+                        stop()
+                    }
+                }
+                mp.setOnErrorListener { errored, _, _ ->
+                    if (mediaPlayer === errored) {
+                        playFallbackTone(muezzinId, attrs)
+                    }
+                    true
+                }
+                mp.prepare()
+                mp.start()
+                _state.value = AdhanPreviewState(
+                    activeMuezzinId = muezzinId,
+                    isPlaying = true,
+                    isLoading = false
+                )
+            }.isSuccess
+            if (startedLocal) return
+        }
+
+        if (!audioUrl.isNullOrBlank() && AdhanAudioCache.isNetworkConnected(context)) {
             runCatching {
                 val mp = MediaPlayer()
                 mediaPlayer = mp
