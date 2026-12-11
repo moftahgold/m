@@ -1,15 +1,21 @@
 package com.example.nativealarm
 
+import android.app.ActivityOptions
+import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -24,8 +30,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.NusukPreferences
 import kotlin.math.abs
 
 class FloatingBubbleService : Service() {
@@ -33,16 +41,54 @@ class FloatingBubbleService : Service() {
     private var windowManager: WindowManager? = null
     private var bubbleView: View? = null
     private var currentCategory: String = "morning"
+    private var unlockReceiverRegistered: Boolean = false
+
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_USER_PRESENT || action == Intent.ACTION_SCREEN_ON) {
+                val prefs = NusukPreferences(this@FloatingBubbleService)
+                val pending = prefs.getPendingAdhkarBubbleCategory()
+                if (pending == null) {
+                    dismissOnly(clearPending = false)
+                    return
+                }
+                currentCategory = pending
+                val title = if (currentCategory == "evening") "أذكار المساء" else "أذكار الصباح"
+                if (Settings.canDrawOverlays(this@FloatingBubbleService)) {
+                    showOrUpdateBubble(title)
+                    if (action == Intent.ACTION_USER_PRESENT) {
+                        vibrateSubtleNotice()
+                    }
+                }
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        registerUnlockReceiver()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null) {
+        val prefs = NusukPreferences(this)
+        val resolvedCategory = if (intent == null) {
+            prefs.getPendingAdhkarBubbleCategory()
+        } else {
+            val cat = intent.getStringExtra(EXTRA_CATEGORY) ?: "morning"
+            prefs.setPendingAdhkarBubble(cat, System.currentTimeMillis())
+            cat
+        }
+
+        if (resolvedCategory == null) {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        currentCategory = intent.getStringExtra(EXTRA_CATEGORY) ?: "morning"
+        currentCategory = resolvedCategory
         PermissionHelper.ensureNotificationChannels(this)
 
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
@@ -85,16 +131,45 @@ class FloatingBubbleService : Service() {
             return START_NOT_STICKY
         }
 
+        // If device is locked or screen is off (typical for Morning Adhkar at dawn),
+        // also post a visible lock-screen reminder notification AND keep service sticky so
+        // the bubble immediately attaches/refreshes upon ACTION_USER_PRESENT unlock.
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isLockedOrScreenOff = (km?.isKeyguardLocked == true) || (pm?.isInteractive == false)
+        if (isLockedOrScreenOff) {
+            AlarmReceiver.postAdhkarFallbackNotification(this, currentCategory)
+        }
+
         val added = showOrUpdateBubble(title)
-        if (!added) {
+        if (!added && !isLockedOrScreenOff) {
             AlarmReceiver.postAdhkarFallbackNotification(this, currentCategory)
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        vibrateSubtleNotice()
-        return START_NOT_STICKY
+        if (!isLockedOrScreenOff) {
+            vibrateSubtleNotice()
+        }
+        return START_STICKY
+    }
+
+    private fun registerUnlockReceiver() {
+        if (unlockReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                unlockReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            unlockReceiverRegistered = true
+        }
     }
 
     private fun showOrUpdateBubble(title: String): Boolean {
@@ -162,7 +237,7 @@ class FloatingBubbleService : Service() {
             setPadding(dp(10), dp(6), dp(10), dp(6))
             contentDescription = "إغلاق الفقاعة"
             setOnClickListener {
-                dismissOnly()
+                dismissOnly(clearPending = true)
             }
         }
 
@@ -263,14 +338,41 @@ class FloatingBubbleService : Service() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(MainActivity.EXTRA_OPEN_ADHKAR, currentCategory)
         }
-        val opened = runCatching { startActivity(openIntent) }.isSuccess
+        val opened = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val options = ActivityOptions.makeBasic()
+                    .setPendingIntentCreatorBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                val pi = PendingIntent.getActivity(
+                    this,
+                    5102,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    options.toBundle()
+                )
+                val senderOptions = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                pi.send(this, 0, null, null, null, null, senderOptions.toBundle())
+            } else {
+                startActivity(openIntent)
+            }
+        }.isSuccess
         if (!opened) {
             AlarmReceiver.postAdhkarFallbackNotification(this, currentCategory)
+            dismissOnly(clearPending = false)
+            return
         }
-        dismissOnly()
+        dismissOnly(clearPending = true)
     }
 
-    private fun dismissOnly() {
+    private fun dismissOnly(clearPending: Boolean) {
+        if (clearPending) {
+            NusukPreferences(this).clearPendingAdhkarBubble()
+            cancelAdhkarReminderNotifications(this)
+        }
         removeBubbleViewOnly()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -284,6 +386,10 @@ class FloatingBubbleService : Service() {
     }
 
     override fun onDestroy() {
+        if (unlockReceiverRegistered) {
+            runCatching { unregisterReceiver(unlockReceiver) }
+            unlockReceiverRegistered = false
+        }
         removeBubbleViewOnly()
         super.onDestroy()
     }
@@ -291,5 +397,11 @@ class FloatingBubbleService : Service() {
     companion object {
         const val EXTRA_CATEGORY = "extra_bubble_category"
         const val NOTIFICATION_ID = 5101
+
+        fun cancelAdhkarReminderNotifications(context: Context) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            nm.cancel(4001)
+            nm.cancel(4002)
+        }
     }
 }

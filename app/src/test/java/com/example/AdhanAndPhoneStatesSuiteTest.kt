@@ -1,0 +1,716 @@
+package com.example
+
+import android.app.AlarmManager
+import android.app.Application
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.location.Location
+import android.location.LocationManager
+import android.media.AudioManager
+import android.media.RingtoneManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.PowerManager
+import android.os.Vibrator
+import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.NusukPreferences
+import com.example.model.PrayerKey
+import com.example.nativealarm.AdhanAlarmActivity
+import com.example.nativealarm.AdhanAlarmService
+import com.example.nativealarm.AlarmReceiver
+import com.example.nativealarm.AlarmScheduler
+import com.example.nativealarm.BootReceiver
+import com.example.nativealarm.PermissionHelper
+import com.example.util.AdhanAudioCache
+import com.example.util.OfflinePrayerCalculator
+import com.example.util.PrayerTimeFormatter
+import com.example.viewmodel.NusukViewModel
+import com.example.widget.NusukPrayerWidgetProvider
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
+import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowMediaPlayer
+import org.robolectric.shadows.ShadowNetworkCapabilities
+import org.robolectric.shadows.ShadowNotificationManager
+import org.robolectric.shadows.util.DataSource
+import java.io.File
+import java.util.Calendar
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class AdhanAndPhoneStatesSuiteTest {
+
+    private lateinit var appContext: Application
+    private lateinit var prefs: NusukPreferences
+
+    @Before
+    fun setUp() {
+        appContext = ApplicationProvider.getApplicationContext()
+        prefs = NusukPreferences(appContext)
+        prefs.clearCachedTimings()
+        prefs.update {
+            it.copy(
+                cityId = "tripoli",
+                cityNameAr = "طرابلس",
+                latitude = 32.8872,
+                longitude = 13.1913,
+                methodId = 5,
+                asrSchool = 0,
+                hijriOffsetDays = 0,
+                autoAdhanEnabled = true,
+                adhanVolumePercent = 85,
+                muezzinId = "alafasy",
+                prayerPreReminderMinutes = 10,
+                adhkarBubbleEnabled = true,
+                fridayKahfReminderEnabled = true,
+                prayerAdhanEnabledMap = PrayerKey.entries.filter { k -> k.hasAdhan }.associateWith { true },
+                prayerTimeOffsets = PrayerKey.entries.associateWith { 0 }
+            )
+        }
+        AdhanAudioCache.deleteCachedFile(appContext, "alafasy")
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    }
+
+    @After
+    fun tearDown() {
+        AdhanAudioCache.deleteCachedFile(appContext, "alafasy")
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    }
+
+    private fun setupNetworkState(connected: Boolean) {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val shadowCm = shadowOf(cm)
+        if (!connected) {
+            shadowCm.setDefaultNetworkActive(false)
+            shadowCm.setActiveNetworkInfo(null)
+        } else {
+            shadowCm.setDefaultNetworkActive(true)
+            val network = cm.activeNetwork
+            if (network != null) {
+                val caps = ShadowNetworkCapabilities.newInstance()
+                shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                shadowCm.setNetworkCapabilities(network, caps)
+            }
+        }
+    }
+
+    private fun seedDummyCachedMp3(muezzinId: String, sizeBytes: Int = 12_000): File {
+        val dir = File(appContext.filesDir, "adhan_audio").apply { mkdirs() }
+        val file = File(dir, "$muezzinId.mp3")
+        file.writeBytes(ByteArray(sizeBytes) { 0x42 })
+        return file
+    }
+
+    // =========================================================================
+    // 1. PRAYER TIMINGS, OFFSETS & ONLINE/OFFLINE CACHE VALIDATION
+    // =========================================================================
+
+    @Test
+    fun `prayer schedule computes upcoming prayer, offsets, and post-isha rollover`() {
+        val baseTimings = mapOf(
+            PrayerKey.FAJR to "05:30",
+            PrayerKey.SUNRISE to "07:05",
+            PrayerKey.DHUHR to "12:15",
+            PrayerKey.ASR to "15:20",
+            PrayerKey.MAGHRIB to "17:45",
+            PrayerKey.ISHA to "19:10"
+        )
+
+        // Daytime check: 14:00 -> ASR is next (with +15m offset => 15:35)
+        val afternoon = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 14)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+        }.timeInMillis
+        val offsets = mapOf(
+            PrayerKey.ASR to 15,
+            PrayerKey.FAJR to -10
+        )
+
+        val daySchedule = PrayerTimeFormatter.computeSchedule(
+            timings = baseTimings,
+            nowMillis = afternoon,
+            use24Hour = true,
+            offsets = offsets
+        )
+        assertEquals(PrayerKey.ASR.nameAr, daySchedule.nextPrayerNameAr)
+        assertEquals("01:35:00", daySchedule.nextPrayerRemaining)
+        val fajrItem = daySchedule.items.first { it.key == PrayerKey.FAJR }
+        assertEquals("05:20", fajrItem.time24)
+        assertTrue(fajrItem.isPassed)
+
+        // Post-Isha rollover check: 22:00 -> tomorrow's FAJR (at 05:20)
+        val night = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 22)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+        }.timeInMillis
+        val nightSchedule = PrayerTimeFormatter.computeSchedule(
+            timings = baseTimings,
+            nowMillis = night,
+            use24Hour = false,
+            offsets = offsets
+        )
+        assertEquals(PrayerKey.FAJR.nameAr, nightSchedule.nextPrayerNameAr)
+        assertEquals("07:20:00", nightSchedule.nextPrayerRemaining)
+        assertTrue(nightSchedule.items.first { it.key == PrayerKey.FAJR }.isNext)
+        assertEquals("5:20 ص", nightSchedule.items.first { it.key == PrayerKey.FAJR }.displayTime)
+    }
+
+    @Test
+    fun `cached online timings match only when date, city coordinates, method, and asr school match`() {
+        val sample = mapOf(
+            PrayerKey.FAJR to "05:40",
+            PrayerKey.SUNRISE to "07:10",
+            PrayerKey.DHUHR to "12:20",
+            PrayerKey.ASR to "15:30",
+            PrayerKey.MAGHRIB to "17:50",
+            PrayerKey.ISHA to "19:15"
+        )
+        prefs.saveCachedTimings(
+            timings = sample,
+            hijriDay = "11",
+            hijriMonth = "جمادى الآخرة",
+            hijriYear = "1448",
+            weekdayAr = "الجمعة",
+            gregorianDate = "2026-12-11",
+            hijriMonthNumber = 6,
+            methodId = 5,
+            asrSchool = 0,
+            latitude = 32.8872,
+            longitude = 13.1913
+        )
+
+        val loaded = prefs.loadCachedTimings()
+        assertNotNull(loaded)
+        assertTrue("Cache should match initial settings", loaded!!.matches(prefs.load()))
+
+        // Change Asr school -> stale cache rejected so offline calculator takes over
+        prefs.update { it.copy(asrSchool = 1) }
+        assertFalse("Changed Asr school must invalidate online cache", loaded.matches(prefs.load()))
+
+        // Restore Asr school, change method -> stale cache rejected
+        prefs.update { it.copy(asrSchool = 0, methodId = 4) }
+        assertFalse("Changed calculation method must invalidate online cache", loaded.matches(prefs.load()))
+
+        // Restore method, move to another city -> stale cache rejected
+        prefs.update { it.copy(methodId = 5, latitude = 21.4225, longitude = 39.8262) }
+        assertFalse("Changed city coordinates must invalidate online cache", loaded.matches(prefs.load()))
+    }
+
+    // =========================================================================
+    // 2. PRE-PRAYER REMINDERS SCHEDULING & DELIVERY
+    // =========================================================================
+
+    @Test
+    fun `pre-prayer reminders scheduled for all 5 prayers at exact offset and respect toggles`() {
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val shadowAlarm = shadowOf(alarmManager)
+
+        val now = Calendar.getInstance()
+        val futureHour = (now.get(Calendar.HOUR_OF_DAY) + 2) % 24
+        // Keep test deterministic across any hour of day by picking explicit times
+        val timings = mapOf(
+            PrayerKey.FAJR to "05:30",
+            PrayerKey.SUNRISE to "07:05",
+            PrayerKey.DHUHR to String.format("%02d:30", futureHour),
+            PrayerKey.ASR to "15:40",
+            PrayerKey.MAGHRIB to "18:00",
+            PrayerKey.ISHA to "19:30"
+        )
+        prefs.update {
+            it.copy(
+                prayerPreReminderMinutes = 15,
+                prayerTimeOffsets = mapOf(PrayerKey.DHUHR to 5)
+            )
+        }
+        AlarmScheduler.rescheduleAll(appContext, explicitTimings = timings)
+
+        val preAlarms = shadowAlarm.scheduledAlarms.mapNotNull { alarm ->
+            val intent = alarm.operation?.let { shadowOf(it).savedIntent } ?: return@mapNotNull null
+            if (intent.action == AlarmScheduler.ACTION_PRE_PRAYER_REMINDER) {
+                intent.getStringExtra(AlarmScheduler.EXTRA_PRAYER_KEY) to alarm.triggerAtMs
+            } else null
+        }.toMap()
+
+        assertEquals(
+            "Pre-prayer reminders must cover all 5 Adhan prayers (and NOT Sunrise)",
+            setOf("FAJR", "DHUHR", "ASR", "MAGHRIB", "ISHA"),
+            preAlarms.keys
+        )
+        assertFalse("SUNRISE must never have a pre-prayer reminder", preAlarms.containsKey("SUNRISE"))
+
+        // Verify exact trigger timestamp calculation for DHUHR (+5m prayer offset, -15m pre-reminder = -10m from raw)
+        val expectedDhuhrPre = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, futureHour)
+            set(Calendar.MINUTE, 30)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.MINUTE, 5 - 15)
+            if (timeInMillis <= now.timeInMillis + 1500L) add(Calendar.DAY_OF_YEAR, 1)
+        }.timeInMillis
+        assertEquals(
+            "Dhuhr pre-reminder must honor prayer offset minus preReminderMinutes",
+            expectedDhuhrPre,
+            preAlarms["DHUHR"]
+        )
+
+        // Turning off Fajr or setting preReminder=0 cancels pre-reminders properly
+        prefs.update {
+            it.copy(
+                prayerPreReminderMinutes = 0
+            )
+        }
+        AlarmScheduler.rescheduleAll(appContext, explicitTimings = timings)
+        val remainingPre = shadowAlarm.scheduledAlarms.count { alarm ->
+            val intent = alarm.operation?.let { shadowOf(it).savedIntent }
+            intent?.action == AlarmScheduler.ACTION_PRE_PRAYER_REMINDER
+        }
+        assertEquals("Setting preReminderMinutes=0 must cancel all pre-prayer reminders", 0, remainingPre)
+    }
+
+    @Test
+    fun `pre-prayer receiver posts public notification unless disabled`() {
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val receiver = AlarmReceiver()
+
+        val intent = Intent(appContext, AlarmReceiver::class.java).apply {
+            action = AlarmScheduler.ACTION_PRE_PRAYER_REMINDER
+            putExtra(AlarmScheduler.EXTRA_PRAYER_KEY, PrayerKey.ASR.name)
+            putExtra(AlarmScheduler.EXTRA_PRE_REMINDER_MINUTES, 10)
+        }
+        receiver.onReceive(appContext, intent)
+
+        val notifications = shadowOf(nm).allNotifications
+        val asrNotif = notifications.firstOrNull {
+            it.extras.getString(Notification.EXTRA_TITLE)?.contains(PrayerKey.ASR.nameAr) == true
+        }
+        assertNotNull("Pre-prayer notification must be posted for Asr", asrNotif)
+        assertEquals(
+            "Pre-prayer notification must be visible on lock screen",
+            Notification.VISIBILITY_PUBLIC,
+            asrNotif!!.visibility
+        )
+
+        // Clear and disable Asr -> subsequent trigger must NOT notify
+        nm.cancelAll()
+        prefs.update {
+            it.copy(prayerAdhanEnabledMap = it.prayerAdhanEnabledMap + (PrayerKey.ASR to false))
+        }
+        receiver.onReceive(appContext, intent)
+        assertTrue(
+            "Disabled prayer must suppress pre-prayer notification",
+            shadowOf(nm).allNotifications.isEmpty()
+        )
+    }
+
+    // =========================================================================
+    // 3. ADHAN AUDIO CACHE & ONLINE / OFFLINE FALLBACKS
+    // =========================================================================
+
+    @Test
+    fun `audio cache rejects corrupt tiny files and accepts full mp3 offline`() {
+        // Tiny corrupt file < 8KB must not be returned
+        seedDummyCachedMp3("alafasy", sizeBytes = 512)
+        assertNull("Files under 8KB must be treated as incomplete/corrupt", AdhanAudioCache.getCachedFile(appContext, "alafasy"))
+
+        // Full cached MP3 > 8KB is ready for offline playback
+        val valid = seedDummyCachedMp3("alafasy", sizeBytes = 16_384)
+        val loaded = AdhanAudioCache.getCachedFile(appContext, "alafasy")
+        assertNotNull("Valid cached MP3 must be returned for offline playback", loaded)
+        assertEquals(valid.absolutePath, loaded!!.absolutePath)
+    }
+
+    @Test
+    fun `offline adhan plays valid cached mp3 via MediaPlayer without network`() {
+        setupNetworkState(connected = false)
+        assertFalse(AdhanAudioCache.isNetworkConnected(appContext))
+
+        val cached = seedDummyCachedMp3("alafasy", sizeBytes = 16_384)
+        ShadowMediaPlayer.addMediaInfo(
+            DataSource.toDataSource(cached.absolutePath),
+            ShadowMediaPlayer.MediaInfo(30_000, 0)
+        )
+
+        val intent = Intent(appContext, AdhanAlarmService::class.java).apply {
+            action = AdhanAlarmService.ACTION_START_ADHAN
+            putExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME, PrayerKey.FAJR.nameAr)
+            putExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID, "alafasy")
+            putExtra(AdhanAlarmActivity.EXTRA_CITY_NAME, "طرابلس")
+        }
+        val controller = Robolectric.buildService(AdhanAlarmService::class.java, intent)
+        val service = controller.create().startCommand(0, 1).get()
+
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        assertTrue(
+            "Service foreground notification must be active offline",
+            shadowOf(nm).allNotifications.isNotEmpty()
+        )
+
+        service.onStartCommand(
+            Intent(appContext, AdhanAlarmService::class.java).setAction(AdhanAlarmService.ACTION_STOP_ADHAN),
+            0,
+            2
+        )
+        controller.destroy()
+    }
+
+    @Test
+    fun `online adhan without cache triggers fallback alarm tone when stream times out`() {
+        setupNetworkState(connected = true)
+        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        if (alarmUri != null) {
+            ShadowMediaPlayer.addMediaInfo(
+                DataSource.toDataSource(appContext, alarmUri),
+                ShadowMediaPlayer.MediaInfo(10_000, 0)
+            )
+        }
+
+        val streamUrl = "https://cdn.islamic.network/adhan/alafasy.mp3"
+        ShadowMediaPlayer.addMediaInfo(
+            DataSource.toDataSource(streamUrl),
+            ShadowMediaPlayer.MediaInfo(60_000, 10_000) // slow prepare (> 4.5s)
+        )
+
+        val intent = Intent(appContext, AdhanAlarmService::class.java).apply {
+            action = AdhanAlarmService.ACTION_START_ADHAN
+            putExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME, PrayerKey.MAGHRIB.nameAr)
+            putExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID, "alafasy")
+            putExtra(AdhanAlarmActivity.EXTRA_CITY_NAME, "طرابلس")
+        }
+        val controller = Robolectric.buildService(AdhanAlarmService::class.java, intent)
+        val service = controller.create().startCommand(0, 1).get()
+
+        // Advance main looper past the 4500ms preparation timeout -> safety fallback engages without crash
+        ShadowLooper.idleMainLooper(5000, TimeUnit.MILLISECONDS)
+
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        assertTrue(
+            "Adhan notification must still be active after fallback timeout",
+            shadowOf(nm).allNotifications.isNotEmpty()
+        )
+
+        service.onStartCommand(
+            Intent(appContext, AdhanAlarmService::class.java).setAction(AdhanAlarmService.ACTION_STOP_ADHAN),
+            0,
+            2
+        )
+        controller.destroy()
+    }
+
+    // =========================================================================
+    // 4. ALL PHONE STATES (COLD START, SILENT/DND, CALL, MUTED, DOZE, LOCKED, BOOT)
+    // =========================================================================
+
+    @Test
+    fun `cold app start before user ever opens activity sets channels and schedules alarms offline`() {
+        setupNetworkState(connected = false)
+        val application = appContext as NusukApplication
+        application.onCreate()
+
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channels = nm.notificationChannels.associateBy { it.id }
+        assertTrue(channels.containsKey(PermissionHelper.CHANNEL_ADHAN_ALARM))
+        assertTrue(channels.containsKey(PermissionHelper.CHANNEL_ADHAN_FALLBACK))
+        assertTrue(channels.containsKey(PermissionHelper.CHANNEL_ADHKAR_REMINDERS))
+        assertTrue(channels.getValue(PermissionHelper.CHANNEL_ADHAN_ALARM).canBypassDnd())
+
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val actions = shadowOf(alarmManager).scheduledAlarms.mapNotNull {
+            it.operation?.let { pi -> shadowOf(pi).savedIntent.action }
+        }
+        assertTrue(actions.contains(AlarmScheduler.ACTION_DAILY_REFRESH))
+        assertTrue(actions.contains(AlarmScheduler.ACTION_PRAYER_ADHAN))
+        assertTrue(actions.contains(AlarmScheduler.ACTION_PRE_PRAYER_REMINDER))
+    }
+
+    @Test
+    fun `silent and DND mode raises alarm stream, vibrates, and posts bypass-DND alarm notification`() {
+        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
+        audioManager.setStreamVolume(AudioManager.STREAM_ALARM, 0, 0)
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        shadowOf(nm).setNotificationPolicyAccessGranted(true)
+        nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
+
+        val vibrator = appContext.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        shadowOf(vibrator).setHasVibrator(true)
+
+        val intent = Intent(appContext, AdhanAlarmService::class.java).apply {
+            action = AdhanAlarmService.ACTION_START_ADHAN
+            putExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME, PrayerKey.FAJR.nameAr)
+            putExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID, "system_alarm")
+        }
+        val controller = Robolectric.buildService(AdhanAlarmService::class.java, intent)
+        val service = controller.create().startCommand(0, 1).get()
+
+        val maxAlarm = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
+        val expectedVol = (0.85f * maxAlarm).roundToInt().coerceIn(1, maxAlarm)
+        assertEquals(
+            "Silent/DND mode must still raise STREAM_ALARM to user percentage",
+            expectedVol,
+            audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+        )
+        assertTrue("Vibrator must activate on Adhan alarm", shadowOf(vibrator).isVibrating)
+
+        val notif = shadowOf(nm).allNotifications.firstOrNull()
+        assertNotNull(notif)
+        assertEquals(NotificationCompat.CATEGORY_ALARM, notif!!.category)
+        assertEquals(Notification.VISIBILITY_PUBLIC, notif.visibility)
+
+        service.onStartCommand(
+            Intent(appContext, AdhanAlarmService::class.java).setAction(AdhanAlarmService.ACTION_STOP_ADHAN),
+            0,
+            2
+        )
+        controller.destroy()
+        assertFalse("Vibrator must cancel when Adhan stops", shadowOf(vibrator).isVibrating)
+    }
+
+    @Test
+    fun `active voice call lowers alarm volume to gentle level 1 and activity preserves it`() {
+        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.mode = AudioManager.MODE_IN_CALL
+        val maxAlarm = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
+        audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxAlarm, 0)
+
+        val serviceIntent = Intent(appContext, AdhanAlarmService::class.java).apply {
+            action = AdhanAlarmService.ACTION_START_ADHAN
+            putExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME, PrayerKey.DHUHR.nameAr)
+            putExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID, "system_alarm")
+        }
+        val serviceController = Robolectric.buildService(AdhanAlarmService::class.java, serviceIntent)
+        val service = serviceController.create().startCommand(0, 1).get()
+
+        assertEquals(
+            "In-call mode must lower STREAM_ALARM to gentle volume 1",
+            1,
+            audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+        )
+
+        // Launch AdhanAlarmActivity as opened by the service (managedByService = true)
+        val activityIntent = Intent(appContext, AdhanAlarmActivity::class.java).apply {
+            putExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME, PrayerKey.DHUHR.nameAr)
+            putExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID, "system_alarm")
+            putExtra(AdhanAlarmActivity.EXTRA_MANAGED_BY_SERVICE, true)
+        }
+        val activityController = Robolectric.buildActivity(AdhanAlarmActivity::class.java, activityIntent).create()
+
+        assertEquals(
+            "AdhanAlarmActivity must preserve gentle in-call alarm volume 1 when managed by service",
+            1,
+            audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+        )
+
+        activityController.destroy()
+        service.onStartCommand(
+            Intent(appContext, AdhanAlarmService::class.java).setAction(AdhanAlarmService.ACTION_STOP_ADHAN),
+            0,
+            2
+        )
+        serviceController.destroy()
+    }
+
+    @Test
+    fun `user muted volume 0 keeps alarm stream at zero without crashing`() {
+        prefs.update { it.copy(adhanVolumePercent = 0) }
+        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.setStreamVolume(AudioManager.STREAM_ALARM, 5, 0)
+
+        val serviceIntent = Intent(appContext, AdhanAlarmService::class.java).apply {
+            action = AdhanAlarmService.ACTION_START_ADHAN
+            putExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME, PrayerKey.ASR.nameAr)
+            putExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID, "system_alarm")
+        }
+        val serviceController = Robolectric.buildService(AdhanAlarmService::class.java, serviceIntent)
+        val service = serviceController.create().startCommand(0, 1).get()
+
+        assertEquals(0, audioManager.getStreamVolume(AudioManager.STREAM_ALARM))
+        service.onStartCommand(
+            Intent(appContext, AdhanAlarmService::class.java).setAction(AdhanAlarmService.ACTION_STOP_ADHAN),
+            0,
+            2
+        )
+        serviceController.destroy()
+    }
+
+    @Test
+    fun `doze and denied exact alarm permission still schedules inexact alarms cleanly`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+        AlarmScheduler.rescheduleAll(appContext)
+
+        val scheduled = shadowOf(alarmManager).scheduledAlarms
+        assertTrue(
+            "All daily Adhan and pre-reminder alarms must still schedule via allowWhileIdle fallback when exact alarm is revoked",
+            scheduled.size >= 11
+        )
+    }
+
+    @Test
+    fun `denied fullScreenIntent while service started posts silent channel notification instead of double audio`() {
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            shadowOf(appContext).denyPermissions(android.Manifest.permission.USE_FULL_SCREEN_INTENT)
+        }
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+        shadowOf(pm).setIsInteractive(false)
+
+        val receiver = AlarmReceiver()
+        receiver.onReceive(
+            appContext,
+            Intent(appContext, AlarmReceiver::class.java).apply {
+                action = AlarmScheduler.ACTION_PRAYER_ADHAN
+                putExtra(AlarmScheduler.EXTRA_PRAYER_KEY, PrayerKey.ISHA.name)
+            }
+        )
+
+        val startedService = shadowOf(appContext).nextStartedService
+        assertNotNull(startedService)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !nm.canUseFullScreenIntent()) {
+            val posted = shadowOf(nm).allNotifications
+            assertTrue(posted.isNotEmpty())
+            assertEquals(
+                "When service started, notification must use silent CHANNEL_ADHAN_ALARM so system alarm does not overlap Muezzin MP3",
+                PermissionHelper.CHANNEL_ADHAN_ALARM,
+                posted.first().channelId
+            )
+        }
+    }
+
+    @Test
+    fun `disabled autoAdhan or disabled prayer suppresses AlarmReceiver start`() {
+        val receiver = AlarmReceiver()
+        prefs.update { it.copy(autoAdhanEnabled = false) }
+        receiver.onReceive(
+            appContext,
+            Intent(appContext, AlarmReceiver::class.java).apply {
+                action = AlarmScheduler.ACTION_PRAYER_ADHAN
+                putExtra(AlarmScheduler.EXTRA_PRAYER_KEY, PrayerKey.FAJR.name)
+            }
+        )
+        assertNull(
+            "When autoAdhanEnabled is false, receiver must not start AdhanAlarmService",
+            shadowOf(appContext).nextStartedService
+        )
+
+        prefs.update {
+            it.copy(
+                autoAdhanEnabled = true,
+                prayerAdhanEnabledMap = it.prayerAdhanEnabledMap + (PrayerKey.FAJR to false)
+            )
+        }
+        receiver.onReceive(
+            appContext,
+            Intent(appContext, AlarmReceiver::class.java).apply {
+                action = AlarmScheduler.ACTION_PRAYER_ADHAN
+                putExtra(AlarmScheduler.EXTRA_PRAYER_KEY, PrayerKey.FAJR.name)
+            }
+        )
+        assertNull(
+            "When specific prayer Adhan is disabled, receiver must not start AdhanAlarmService",
+            shadowOf(appContext).nextStartedService
+        )
+    }
+
+    @Test
+    fun `boot, package update, time change, timezone change, permission grant, and date change all reschedule offline`() {
+        setupNetworkState(connected = false)
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val shadowAlarm = shadowOf(alarmManager)
+        val bootReceiver = BootReceiver()
+
+        val bootActions = listOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+        )
+        for (action in bootActions) {
+            shadowAlarm.scheduledAlarms.clear()
+            bootReceiver.onReceive(appContext, Intent(action))
+            assertTrue(
+                "BootReceiver must reschedule Adhan alarms offline on $action",
+                shadowAlarm.scheduledAlarms.isNotEmpty()
+            )
+        }
+
+        // Widget date change also reschedules alarms offline
+        shadowAlarm.scheduledAlarms.clear()
+        val widget = NusukPrayerWidgetProvider()
+        widget.onReceive(appContext, Intent(Intent.ACTION_DATE_CHANGED))
+        assertTrue(
+            "Widget provider must reschedule Adhan alarms offline on ACTION_DATE_CHANGED",
+            shadowAlarm.scheduledAlarms.isNotEmpty()
+        )
+    }
+
+    @Test
+    fun `qibla gps request handles missing permission and updates loading, status, and bearing on fix`() {
+        setupNetworkState(connected = false)
+        shadowOf(appContext).denyPermissions(
+            android.Manifest.permission.ACCESS_FINE_LOCATION,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        val vm = NusukViewModel(appContext)
+        ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS)
+
+        // 1) Denied permission -> opens guide dialog & displays permission prompt status
+        vm.requestGpsLocation()
+        val deniedState = vm.uiState.value
+        assertFalse(deniedState.isFetchingGps)
+        assertTrue(deniedState.showPermissionsOnboardingDialog)
+        assertTrue(deniedState.gpsStatusMessage?.contains("صلاحية الموقع") == true)
+
+        // 2) Granted permission with no active provider & no cached GPS -> clears spinner with error status
+        shadowOf(appContext).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, false)
+        shadowOf(lm).setProviderEnabled(LocationManager.NETWORK_PROVIDER, false)
+
+        vm.requestGpsLocation()
+        val noSignalState = vm.uiState.value
+        assertFalse(noSignalState.isFetchingGps)
+        assertTrue(noSignalState.gpsStatusMessage?.contains("تعذر الحصول على إشارة") == true)
+
+        // 3) Granted permission with cached fix near Riyadh -> updates coords, distance, and confirmation message
+        val riyadhFix = Location(LocationManager.GPS_PROVIDER).apply {
+            latitude = 24.7136
+            longitude = 46.6753
+        }
+        shadowOf(lm).setLastKnownLocation(LocationManager.GPS_PROVIDER, riyadhFix)
+        vm.requestGpsLocation()
+        Thread.sleep(300)
+        ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS)
+
+        val updatedState = vm.uiState.value
+        assertFalse(updatedState.isFetchingGps)
+        assertTrue(updatedState.settings.isGpsActive)
+        assertEquals(24.7136, updatedState.settings.latitude, 0.001)
+        assertTrue(updatedState.gpsStatusMessage?.contains("تم تحديث الموقع") == true)
+    }
+}

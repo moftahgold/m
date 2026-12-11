@@ -19,6 +19,8 @@ data class NusukSettingsSnapshot(
     val latitude: Double = 32.8872,
     val longitude: Double = 13.1913,
     val methodId: Int = 5,
+    val asrSchool: Int = 0,
+    val hijriOffsetDays: Int = 0,
     val isGpsActive: Boolean = false,
     val use24HourFormat: Boolean = false,
     val muezzinId: String = "alafasy",
@@ -102,6 +104,8 @@ class NusukPreferences(context: Context) {
             latitude = Double.fromBits(prefs.getLong("lat_bits", java.lang.Double.doubleToRawLongBits(32.8872))),
             longitude = Double.fromBits(prefs.getLong("lon_bits", java.lang.Double.doubleToRawLongBits(13.1913))),
             methodId = prefs.getInt("method_id", 5),
+            asrSchool = prefs.getInt("asr_school", 0).coerceIn(0, 1),
+            hijriOffsetDays = prefs.getInt("hijri_offset_days", 0).coerceIn(-2, 2),
             isGpsActive = prefs.getBoolean("is_gps_active", false),
             use24HourFormat = prefs.getBoolean("use_24h", false),
             muezzinId = prefs.getString("muezzin_id", "alafasy") ?: "alafasy",
@@ -147,6 +151,8 @@ class NusukPreferences(context: Context) {
             .putLong("lat_bits", java.lang.Double.doubleToRawLongBits(next.latitude))
             .putLong("lon_bits", java.lang.Double.doubleToRawLongBits(next.longitude))
             .putInt("method_id", next.methodId)
+            .putInt("asr_school", next.asrSchool.coerceIn(0, 1))
+            .putInt("hijri_offset_days", next.hijriOffsetDays.coerceIn(-2, 2))
             .putBoolean("is_gps_active", next.isGpsActive)
             .putBoolean("use_24h", next.use24HourFormat)
             .putString("muezzin_id", next.muezzinId)
@@ -196,7 +202,12 @@ class NusukPreferences(context: Context) {
         hijriMonth: String,
         hijriYear: String,
         weekdayAr: String,
-        gregorianDate: String
+        gregorianDate: String,
+        hijriMonthNumber: Int = 0,
+        methodId: Int = -1,
+        asrSchool: Int = -1,
+        latitude: Double = Double.NaN,
+        longitude: Double = Double.NaN
     ) {
         val today = todayKey()
         val json = JSONObject().apply {
@@ -204,9 +215,14 @@ class NusukPreferences(context: Context) {
             put("cached_date", today)
             put("hijri_day", hijriDay)
             put("hijri_month", hijriMonth)
+            put("hijri_month_number", hijriMonthNumber)
             put("hijri_year", hijriYear)
             put("weekday_ar", weekdayAr)
             put("gregorian_date", gregorianDate)
+            put("method_id", methodId)
+            put("asr_school", asrSchool)
+            if (!latitude.isNaN()) put("latitude", latitude)
+            if (!longitude.isNaN()) put("longitude", longitude)
         }
         prefs.edit().putString("cached_timings_json", json.toString()).apply()
     }
@@ -229,11 +245,47 @@ class NusukPreferences(context: Context) {
                 isToday = savedDate == today,
                 hijriDay = json.optString("hijri_day", ""),
                 hijriMonth = json.optString("hijri_month", ""),
+                hijriMonthNumber = json.optInt("hijri_month_number", 0),
                 hijriYear = json.optString("hijri_year", ""),
                 weekdayAr = json.optString("weekday_ar", ""),
-                gregorianDate = json.optString("gregorian_date", "")
+                gregorianDate = json.optString("gregorian_date", ""),
+                methodId = json.optInt("method_id", -1),
+                asrSchool = json.optInt("asr_school", -1),
+                latitude = json.optDouble("latitude", Double.NaN),
+                longitude = json.optDouble("longitude", Double.NaN)
             )
         }.getOrNull()
+    }
+
+    fun clearCachedTimings() {
+        prefs.edit().remove("cached_timings_json").apply()
+    }
+
+    fun setPendingAdhkarBubble(category: String, triggerTimeMillis: Long = System.currentTimeMillis()) {
+        prefs.edit()
+            .putString("pending_adhkar_bubble_cat", category)
+            .putLong("pending_adhkar_bubble_ts", triggerTimeMillis)
+            .apply()
+    }
+
+    fun getPendingAdhkarBubbleCategory(
+        nowMillis: Long = System.currentTimeMillis(),
+        maxAgeMillis: Long = 8L * 60L * 60L * 1000L
+    ): String? {
+        val cat = prefs.getString("pending_adhkar_bubble_cat", null) ?: return null
+        val ts = prefs.getLong("pending_adhkar_bubble_ts", 0L)
+        if (ts <= 0L || nowMillis - ts > maxAgeMillis) {
+            clearPendingAdhkarBubble()
+            return null
+        }
+        return cat
+    }
+
+    fun clearPendingAdhkarBubble() {
+        prefs.edit()
+            .remove("pending_adhkar_bubble_cat")
+            .remove("pending_adhkar_bubble_ts")
+            .apply()
     }
 }
 
@@ -243,7 +295,20 @@ data class CachedTimings(
     val isToday: Boolean = false,
     val hijriDay: String,
     val hijriMonth: String,
+    val hijriMonthNumber: Int = 0,
     val hijriYear: String,
     val weekdayAr: String,
-    val gregorianDate: String
-)
+    val gregorianDate: String,
+    val methodId: Int = -1,
+    val asrSchool: Int = -1,
+    val latitude: Double = Double.NaN,
+    val longitude: Double = Double.NaN
+) {
+    fun matches(settings: NusukSettingsSnapshot): Boolean {
+        if (!isToday) return false
+        if (methodId != settings.methodId || asrSchool != settings.asrSchool) return false
+        if (!latitude.isNaN() && kotlin.math.abs(latitude - settings.latitude) > 0.01) return false
+        if (!longitude.isNaN() && kotlin.math.abs(longitude - settings.longitude) > 0.01) return false
+        return true
+    }
+}

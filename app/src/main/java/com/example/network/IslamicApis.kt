@@ -5,7 +5,7 @@ import com.example.model.NusukCatalog
 import com.example.model.PageAyahAudioItem
 import com.example.model.PrayerKey
 import com.example.model.SurahIndexItem
-import com.squareup.moshi.Json
+import com.example.util.OfflinePrayerCalculator
 import com.squareup.moshi.JsonClass
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -46,6 +46,7 @@ data class AladhanHijri(
 
 @JsonClass(generateAdapter = true)
 data class AladhanHijriMonth(
+    val number: Int = 0,
     val ar: String = ""
 )
 
@@ -100,7 +101,9 @@ interface AladhanApiService {
         @Path("date") dateDdMmYyyy: String,
         @Query("latitude") latitude: Double,
         @Query("longitude") longitude: Double,
-        @Query("method") method: Int
+        @Query("method") method: Int,
+        @Query("school") school: Int = 0,
+        @Query("latitudeAdjustmentMethod") latitudeAdjustmentMethod: Int = 3
     ): AladhanResponse
 }
 
@@ -117,6 +120,7 @@ interface AlQuranApiService {
 data class PrayerFetchResult(
     val timings: Map<PrayerKey, String>,
     val hijriDate: HijriDateInfo,
+    val rawHijriDate: HijriDateInfo,
     val gregorianDate: String
 )
 
@@ -149,10 +153,19 @@ object IslamicRepository {
     suspend fun fetchPrayerTimes(
         latitude: Double,
         longitude: Double,
-        methodId: Int
+        methodId: Int,
+        asrSchool: Int = 0,
+        hijriOffsetDays: Int = 0
     ): PrayerFetchResult {
         val dateStr = SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date())
-        val response = aladhanApi.getTimings(dateStr, latitude, longitude, methodId)
+        val response = aladhanApi.getTimings(
+            dateDdMmYyyy = dateStr,
+            latitude = latitude,
+            longitude = longitude,
+            method = methodId,
+            school = asrSchool.coerceIn(0, 1),
+            latitudeAdjustmentMethod = 3
+        )
         val data = response.data ?: throw IllegalStateException("تعذر قراءة مواقيت الصلاة")
 
         val mapped = mutableMapOf<PrayerKey, String>()
@@ -162,16 +175,19 @@ object IslamicRepository {
                 mapped[key] = raw
             }
         }
-        val hijri = HijriDateInfo(
+        val rawHijri = HijriDateInfo(
             day = data.date?.hijri?.day.orEmpty(),
             monthAr = data.date?.hijri?.month?.ar.orEmpty(),
             year = data.date?.hijri?.year.orEmpty(),
-            weekdayAr = data.date?.hijri?.weekday?.ar.orEmpty()
+            weekdayAr = data.date?.hijri?.weekday?.ar.orEmpty(),
+            monthNumber = data.date?.hijri?.month?.number ?: 0
         )
+        val adjustedHijri = OfflinePrayerCalculator.adjustHijriDate(rawHijri, hijriOffsetDays)
         val gregorian = SimpleDateFormat("EEEE d MMMM yyyy", Locale("ar")).format(Date())
         return PrayerFetchResult(
             timings = mapped,
-            hijriDate = hijri,
+            hijriDate = adjustedHijri,
+            rawHijriDate = rawHijri,
             gregorianDate = gregorian
         )
     }

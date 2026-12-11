@@ -34,7 +34,8 @@ data class HijriDateInfo(
     val day: String = "",
     val monthAr: String = "",
     val year: String = "",
-    val weekdayAr: String = ""
+    val weekdayAr: String = "",
+    val monthNumber: Int = 0
 ) {
     val formatted: String
         get() = listOf(weekdayAr, day, monthAr, if (year.isNotBlank()) "$year هـ" else "")

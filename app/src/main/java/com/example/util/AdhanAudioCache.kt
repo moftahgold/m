@@ -26,6 +26,15 @@ object AdhanAudioCache {
         return target.takeIf { it.exists() && it.length() > 8192L }
     }
 
+    fun deleteCachedFile(context: Context, muezzinId: String) {
+        if (muezzinId.isBlank()) return
+        runCatching {
+            val dir = File(context.applicationContext.filesDir, "adhan_audio")
+            File(dir, "$muezzinId.mp3").delete()
+            File(dir, "$muezzinId.mp3.tmp").delete()
+        }
+    }
+
     fun isNetworkConnected(context: Context): Boolean {
         return runCatching {
             val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -52,6 +61,10 @@ object AdhanAudioCache {
             val request = Request.Builder().url(audioUrl).build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use
+                val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+                if (contentType.startsWith("text/") || contentType.contains("html") || contentType.contains("json")) {
+                    return@use
+                }
                 val body = response.body ?: return@use
                 temp.outputStream().use { out ->
                     body.byteStream().copyTo(out)

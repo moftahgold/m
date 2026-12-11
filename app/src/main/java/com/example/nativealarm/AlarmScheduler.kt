@@ -55,11 +55,13 @@ object AlarmScheduler {
         val settings = prefs.load()
         val cached = prefs.loadCachedTimings()
         val timings = explicitTimings?.takeIf { it.isNotEmpty() }
-            ?: cached?.takeIf { it.isToday }?.timings
+            ?: cached?.takeIf { it.matches(settings) }?.timings
             ?: OfflinePrayerCalculator.calculateToday(
                 latitude = settings.latitude,
                 longitude = settings.longitude,
-                methodId = settings.methodId
+                methodId = settings.methodId,
+                asrSchool = settings.asrSchool,
+                hijriOffsetDays = settings.hijriOffsetDays
             )
 
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager

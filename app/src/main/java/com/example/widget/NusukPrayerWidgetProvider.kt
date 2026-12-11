@@ -63,23 +63,31 @@ class NusukPrayerWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_nusuk_prayer)
             views.setTextViewText(R.id.widget_city_text, "زاد المسلم • ${settings.cityNameAr}")
 
-            val hijriText = if (cached != null && cached.isToday) {
-                HijriDateInfo(
-                    day = cached.hijriDay,
-                    monthAr = cached.hijriMonth,
-                    year = cached.hijriYear,
-                    weekdayAr = cached.weekdayAr
-                ).formatted.ifBlank { cached.gregorianDate }
+            val matchingCache = cached?.takeIf { it.matches(settings) }
+            val hijriText = if (matchingCache != null && matchingCache.hijriDay.isNotBlank()) {
+                val rawHijri = HijriDateInfo(
+                    day = matchingCache.hijriDay,
+                    monthAr = matchingCache.hijriMonth,
+                    year = matchingCache.hijriYear,
+                    weekdayAr = matchingCache.weekdayAr,
+                    monthNumber = matchingCache.hijriMonthNumber
+                )
+                OfflinePrayerCalculator.adjustHijriDate(rawHijri, settings.hijriOffsetDays)
+                    .formatted.ifBlank { matchingCache.gregorianDate }
             } else {
-                OfflinePrayerCalculator.calculateTodayHijri().formatted
+                OfflinePrayerCalculator.calculateTodayHijri(
+                    hijriOffsetDays = settings.hijriOffsetDays
+                ).formatted
             }
             views.setTextViewText(R.id.widget_hijri_text, hijriText)
 
-            val effectiveTimings = cached?.takeIf { it.isToday }?.timings?.takeIf { it.isNotEmpty() }
+            val effectiveTimings = matchingCache?.timings?.takeIf { it.isNotEmpty() }
                 ?: OfflinePrayerCalculator.calculateToday(
                     latitude = settings.latitude,
                     longitude = settings.longitude,
-                    methodId = settings.methodId
+                    methodId = settings.methodId,
+                    asrSchool = settings.asrSchool,
+                    hijriOffsetDays = settings.hijriOffsetDays
                 )
 
             val computed = PrayerTimeFormatter.computeSchedule(

@@ -21,6 +21,15 @@ class BootReceiver : BroadcastReceiver() {
                     PermissionHelper.ensureNotificationChannels(context)
                     AlarmScheduler.rescheduleAll(context)
                     NusukPrayerWidgetProvider.requestUpdate(context)
+                    val pendingCat = com.example.data.NusukPreferences(context).getPendingAdhkarBubbleCategory()
+                    if (pendingCat != null && android.provider.Settings.canDrawOverlays(context)) {
+                        val bubbleIntent = Intent(context, FloatingBubbleService::class.java).apply {
+                            putExtra(FloatingBubbleService.EXTRA_CATEGORY, pendingCat)
+                        }
+                        runCatching {
+                            androidx.core.content.ContextCompat.startForegroundService(context, bubbleIntent)
+                        }
+                    }
                 }
             }
         }

@@ -7,8 +7,8 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.atan
@@ -30,6 +30,11 @@ object OfflinePrayerCalculator {
         val ishaFixedMinutesAfterMaghrib: Int? = null
     )
 
+    private data class SunAngleResult(
+        val timeHours: Double,
+        val outOfRange: Boolean
+    )
+
     private fun paramsForMethod(methodId: Int): MethodParams = when (methodId) {
         2 -> MethodParams(fajrAngle = 15.0, ishaAngle = 15.0) // ISNA
         3 -> MethodParams(fajrAngle = 18.0, ishaAngle = 17.0) // MWL
@@ -49,15 +54,23 @@ object OfflinePrayerCalculator {
         latitude: Double,
         longitude: Double,
         methodId: Int,
-        calendar: Calendar = Calendar.getInstance()
+        calendar: Calendar = Calendar.getInstance(),
+        asrSchool: Int = 0,
+        hijriOffsetDays: Int = 0
     ): Map<PrayerKey, String> {
         val year = calendar.get(Calendar.YEAR)
         val month = calendar.get(Calendar.MONTH) + 1
         val day = calendar.get(Calendar.DAY_OF_MONTH)
-        val tzOffsetHours = TimeZone.getDefault().getOffset(calendar.timeInMillis) / 3_600_000.0
+        val tzOffsetHours = calendar.timeZone.getOffset(calendar.timeInMillis) / 3_600_000.0
 
         val jd = julianDate(year, month, day) - longitude / (15.0 * 24.0)
         val params = paramsForMethod(methodId)
+        val shadowFactor = if (asrSchool == 1) 2.0 else 1.0
+        val effectiveIshaFixedMinutes = if (methodId == 4 && isRamadan(calendar.timeInMillis, hijriOffsetDays)) {
+            120
+        } else {
+            params.ishaFixedMinutesAfterMaghrib
+        }
 
         var fajr = 5.0
         var sunrise = 6.0
@@ -65,18 +78,46 @@ object OfflinePrayerCalculator {
         var asr = 15.5
         var maghrib = 18.0
         var isha = 19.5
+        var fajrOutOfRange = false
+        var ishaOutOfRange = false
 
         // Two refinement passes using fractional day offsets
         repeat(2) {
-            fajr = sunAngleTime(jd + fajr / 24.0, latitude, params.fajrAngle, ccw = true)
+            val fajrRes = sunAngleTimeWithStatus(jd + fajr / 24.0, latitude, params.fajrAngle, ccw = true)
+            fajr = fajrRes.timeHours
+            fajrOutOfRange = fajrRes.outOfRange
+
             sunrise = sunAngleTime(jd + sunrise / 24.0, latitude, 0.833, ccw = true)
             dhuhr = midDay(jd + dhuhr / 24.0)
-            asr = asrTime(jd + asr / 24.0, latitude, shadowFactor = 1.0)
+            asr = asrTime(jd + asr / 24.0, latitude, shadowFactor = shadowFactor)
             maghrib = sunAngleTime(jd + maghrib / 24.0, latitude, 0.833, ccw = false)
-            isha = if (params.ishaFixedMinutesAfterMaghrib != null) {
-                maghrib + params.ishaFixedMinutesAfterMaghrib / 60.0
+            if (effectiveIshaFixedMinutes != null) {
+                isha = maghrib + effectiveIshaFixedMinutes / 60.0
+                ishaOutOfRange = false
             } else {
-                sunAngleTime(jd + isha / 24.0, latitude, params.ishaAngle, ccw = false)
+                val ishaRes = sunAngleTimeWithStatus(jd + isha / 24.0, latitude, params.ishaAngle, ccw = false)
+                isha = ishaRes.timeHours
+                ishaOutOfRange = ishaRes.outOfRange
+            }
+        }
+
+        // High-latitude angle-based adjustment (latitude > 48 deg or sun never reaches Fajr/Isha angle)
+        val isHighLatitude = abs(latitude) > 48.0
+        if (isHighLatitude || fajrOutOfRange || (effectiveIshaFixedMinutes == null && ishaOutOfRange)) {
+            val nightDuration = fixHour(sunrise - maghrib)
+            if (isHighLatitude || fajrOutOfRange) {
+                val maxFajrLead = (params.fajrAngle / 60.0) * nightDuration
+                val currentFajrLead = sunrise - fajr
+                if (fajrOutOfRange || currentFajrLead < 0.0 || currentFajrLead > maxFajrLead) {
+                    fajr = sunrise - maxFajrLead
+                }
+            }
+            if (effectiveIshaFixedMinutes == null && (isHighLatitude || ishaOutOfRange)) {
+                val maxIshaLag = (params.ishaAngle / 60.0) * nightDuration
+                val currentIshaLag = isha - maghrib
+                if (ishaOutOfRange || currentIshaLag < 0.0 || currentIshaLag > maxIshaLag) {
+                    isha = maghrib + maxIshaLag
+                }
             }
         }
 
@@ -89,6 +130,18 @@ object OfflinePrayerCalculator {
             PrayerKey.MAGHRIB to formatHour(maghrib + shift),
             PrayerKey.ISHA to formatHour(isha + shift)
         )
+    }
+
+    private fun isRamadan(timeMillis: Long, hijriOffsetDays: Int): Boolean {
+        return runCatching {
+            val safeOffset = hijriOffsetDays.coerceIn(-2, 2)
+            val islamic = IslamicCalendar(Date(timeMillis)).apply {
+                if (safeOffset != 0) {
+                    add(android.icu.util.Calendar.DAY_OF_MONTH, safeOffset)
+                }
+            }
+            islamic.get(android.icu.util.Calendar.MONTH) == IslamicCalendar.RAMADAN
+        }.getOrDefault(false)
     }
 
     private fun julianDate(year: Int, month: Int, day: Int): Double {
@@ -121,19 +174,33 @@ object OfflinePrayerCalculator {
     }
 
     private fun sunAngleTime(jd: Double, lat: Double, angle: Double, ccw: Boolean): Double {
+        return sunAngleTimeWithStatus(jd, lat, angle, ccw).timeHours
+    }
+
+    private fun sunAngleTimeWithStatus(
+        jd: Double,
+        lat: Double,
+        angle: Double,
+        ccw: Boolean
+    ): SunAngleResult {
         val (decl, _) = sunPosition(jd)
         val noon = midDay(jd)
         val num = -sinDeg(angle) - sinDeg(decl) * sinDeg(lat)
         val den = cosDeg(decl) * cosDeg(lat)
-        val ratio = (num / den).coerceIn(-0.999, 0.999)
+        val rawRatio = if (abs(den) < 1e-9) 2.0 else num / den
+        val outOfRange = rawRatio <= -1.0 || rawRatio >= 1.0
+        val ratio = rawRatio.coerceIn(-0.999, 0.999)
         val t = acos(ratio) * 180.0 / PI / 15.0
-        return noon + if (ccw) -t else t
+        return SunAngleResult(
+            timeHours = noon + if (ccw) -t else t,
+            outOfRange = outOfRange
+        )
     }
 
     private fun asrTime(jd: Double, lat: Double, shadowFactor: Double): Double {
         val (decl, _) = sunPosition(jd)
-        val angle = -atan(1.0 / (shadowFactor + tan(Math.toRadians(kotlin.math.abs(lat - decl))))) * 180.0 / PI
-        return sunAngleTime(jd, lat, -angle, ccw = false)
+        val angle = -Math.toDegrees(atan(1.0 / (shadowFactor + tan(Math.toRadians(abs(lat - decl))))))
+        return sunAngleTime(jd, lat, angle, false)
     }
 
     private fun sinDeg(deg: Double): Double = sin(Math.toRadians(deg))
@@ -162,9 +229,20 @@ object OfflinePrayerCalculator {
         "رمضان", "شوال", "ذو القعدة", "ذو الحجة"
     )
 
-    fun calculateTodayHijri(nowMillis: Long = System.currentTimeMillis()): HijriDateInfo {
+    private fun normalizeArabicMonth(name: String): String =
+        name.replace(Regex("[\u064B-\u065F\u0670\u0640]"), "").trim()
+
+    fun calculateTodayHijri(
+        nowMillis: Long = System.currentTimeMillis(),
+        hijriOffsetDays: Int = 0
+    ): HijriDateInfo {
         return runCatching {
-            val islamic = IslamicCalendar(Date(nowMillis))
+            val safeOffset = hijriOffsetDays.coerceIn(-2, 2)
+            val islamic = IslamicCalendar(Date(nowMillis)).apply {
+                if (safeOffset != 0) {
+                    add(android.icu.util.Calendar.DAY_OF_MONTH, safeOffset)
+                }
+            }
             val day = islamic.get(android.icu.util.Calendar.DAY_OF_MONTH).toString()
             val monthIndex = islamic.get(android.icu.util.Calendar.MONTH).coerceIn(0, 11)
             val year = islamic.get(android.icu.util.Calendar.YEAR).toString()
@@ -173,8 +251,57 @@ object OfflinePrayerCalculator {
                 day = day,
                 monthAr = hijriMonthsAr[monthIndex],
                 year = year,
-                weekdayAr = weekday
+                weekdayAr = weekday,
+                monthNumber = monthIndex + 1
             )
         }.getOrElse { HijriDateInfo() }
+    }
+
+    fun adjustHijriDate(
+        raw: HijriDateInfo,
+        hijriOffsetDays: Int,
+        fallbackNowMillis: Long = System.currentTimeMillis()
+    ): HijriDateInfo {
+        val safeOffset = hijriOffsetDays.coerceIn(-2, 2)
+        if (safeOffset == 0) return raw
+
+        val dayInt = raw.day.trim().toIntOrNull()
+        val yearInt = raw.year.trim().toIntOrNull()
+        val monthIdx = when {
+            raw.monthNumber in 1..12 -> raw.monthNumber - 1
+            raw.monthAr.isNotBlank() -> {
+                val normalized = normalizeArabicMonth(raw.monthAr)
+                hijriMonthsAr.indexOfFirst { normalizeArabicMonth(it) == normalized }
+            }
+            else -> -1
+        }
+
+        if (dayInt != null && yearInt != null && monthIdx in 0..11) {
+            return runCatching {
+                val cal = IslamicCalendar().apply {
+                    set(android.icu.util.Calendar.YEAR, yearInt)
+                    set(android.icu.util.Calendar.MONTH, monthIdx)
+                    set(android.icu.util.Calendar.DAY_OF_MONTH, dayInt)
+                    set(android.icu.util.Calendar.HOUR_OF_DAY, 12)
+                    set(android.icu.util.Calendar.MINUTE, 0)
+                    set(android.icu.util.Calendar.SECOND, 0)
+                    set(android.icu.util.Calendar.MILLISECOND, 0)
+                    add(android.icu.util.Calendar.DAY_OF_MONTH, safeOffset)
+                }
+                val newDay = cal.get(android.icu.util.Calendar.DAY_OF_MONTH).toString()
+                val newMonthIdx = cal.get(android.icu.util.Calendar.MONTH).coerceIn(0, 11)
+                val newYear = cal.get(android.icu.util.Calendar.YEAR).toString()
+                HijriDateInfo(
+                    day = newDay,
+                    monthAr = hijriMonthsAr[newMonthIdx],
+                    year = newYear,
+                    weekdayAr = raw.weekdayAr.ifBlank {
+                        SimpleDateFormat("EEEE", Locale("ar")).format(Date(fallbackNowMillis))
+                    },
+                    monthNumber = newMonthIdx + 1
+                )
+            }.getOrElse { calculateTodayHijri(fallbackNowMillis, safeOffset) }
+        }
+        return calculateTodayHijri(fallbackNowMillis, safeOffset)
     }
 }

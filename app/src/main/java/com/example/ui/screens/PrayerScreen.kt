@@ -118,8 +118,8 @@ fun PrayerScreen(
     val currentMuezzin = NusukCatalog.muezzins.firstOrNull { it.id == state.settings.muezzinId }
         ?: NusukCatalog.muezzins.first()
     val verseOfToday = remember { IslamicEventsCatalog.verseOfToday() }
-    val occasions = remember(state.hijriDate.day, state.hijriDate.monthAr) {
-        IslamicEventsCatalog.upcomingOccasions()
+    val occasions = remember(state.hijriDate.day, state.hijriDate.monthAr, state.settings.hijriOffsetDays) {
+        IslamicEventsCatalog.upcomingOccasions(hijriOffsetDays = state.settings.hijriOffsetDays)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {

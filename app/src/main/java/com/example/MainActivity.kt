@@ -115,9 +115,7 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.RequestMultiplePermissions()
             ) {
                 viewModel.refreshPermissionAudit()
-                if (viewModel.uiState.value.permissionAudit.locationGranted) {
-                    viewModel.requestGpsLocation()
-                }
+                viewModel.requestGpsLocation()
             }
 
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -146,6 +144,7 @@ class MainActivity : ComponentActivity() {
                     when (event) {
                         Lifecycle.Event.ON_RESUME -> {
                             viewModel.refreshPermissionAudit()
+                            viewModel.restorePendingAdhkarBubbleIfNeeded()
                             if (viewModel.uiState.value.currentTab == NusukTab.QIBLA) {
                                 viewModel.setCompassActive(true)
                             }
@@ -344,6 +343,8 @@ class MainActivity : ComponentActivity() {
                                             onSelectMuezzin = viewModel::selectMuezzin,
                                             onToggleMuezzinPreview = { id -> viewModel.toggleMuezzinPreview(id) },
                                             onSelectCalculationMethod = viewModel::selectCalculationMethod,
+                                            onSelectAsrSchool = viewModel::setAsrSchool,
+                                            onSetHijriOffsetDays = viewModel::setHijriOffsetDays,
                                             onSelectMushafEdition = viewModel::selectMushafEdition,
                                             onSelectQari = viewModel::selectQari,
                                             onOpenBatteryOptimization = {

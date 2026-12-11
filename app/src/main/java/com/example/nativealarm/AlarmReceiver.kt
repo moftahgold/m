@@ -1,10 +1,13 @@
 package com.example.nativealarm
 
+import android.app.ActivityOptions
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
@@ -21,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -87,66 +91,87 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 
     private fun handleDailyRefreshAsync(context: Context) {
-        val pendingResult = goAsync()
+        val pendingResult: PendingResult? = goAsync()
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = runCatching {
             pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZadAlMuslim:DailyRefreshLock").apply {
                 setReferenceCounted(false)
-                acquire(20_000L)
+                acquire(12_000L)
             }
         }.getOrNull()
 
         val appCtx = context.applicationContext
+        PermissionHelper.ensureNotificationChannels(appCtx)
+        // Always reschedule immediately using offline astronomical timings first so alarms
+        // are never missed even if goAsync() or network is constrained in Doze.
+        AlarmScheduler.rescheduleAll(
+            context = appCtx,
+            justFiredDailyRefresh = true
+        )
+
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                PermissionHelper.ensureNotificationChannels(appCtx)
                 val prefs = NusukPreferences(appCtx)
                 val settings = prefs.load()
                 var freshTimings: Map<PrayerKey, String>? = null
 
                 if (AdhanAudioCache.isNetworkConnected(appCtx)) {
-                    runCatching {
-                        val res = IslamicRepository.fetchPrayerTimes(
-                            latitude = settings.latitude,
-                            longitude = settings.longitude,
-                            methodId = settings.methodId
-                        )
-                        freshTimings = res.timings
-                        prefs.saveCachedTimings(
-                            timings = res.timings,
-                            hijriDay = res.hijriDate.day,
-                            hijriMonth = res.hijriDate.monthAr,
-                            hijriYear = res.hijriDate.year,
-                            weekdayAr = res.hijriDate.weekdayAr,
-                            gregorianDate = res.gregorianDate
-                        )
-                    }
-
-                    val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
-                    if (muezzin?.audioUrl != null) {
+                    withTimeoutOrNull(6500L) {
                         runCatching {
-                            AdhanAudioCache.prefetchMuezzin(appCtx, muezzin.id, muezzin.audioUrl)
+                            val res = IslamicRepository.fetchPrayerTimes(
+                                latitude = settings.latitude,
+                                longitude = settings.longitude,
+                                methodId = settings.methodId,
+                                asrSchool = settings.asrSchool,
+                                hijriOffsetDays = settings.hijriOffsetDays
+                            )
+                            freshTimings = res.timings
+                            prefs.saveCachedTimings(
+                                timings = res.timings,
+                                hijriDay = res.rawHijriDate.day,
+                                hijriMonth = res.rawHijriDate.monthAr,
+                                hijriYear = res.rawHijriDate.year,
+                                weekdayAr = res.rawHijriDate.weekdayAr,
+                                gregorianDate = res.gregorianDate,
+                                hijriMonthNumber = res.rawHijriDate.monthNumber,
+                                methodId = settings.methodId,
+                                asrSchool = settings.asrSchool,
+                                latitude = settings.latitude,
+                                longitude = settings.longitude
+                            )
+                        }
+
+                        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
+                        if (muezzin?.audioUrl != null) {
+                            runCatching {
+                                AdhanAudioCache.prefetchMuezzin(appCtx, muezzin.id, muezzin.audioUrl)
+                            }
                         }
                     }
                 }
 
-                AlarmScheduler.rescheduleAll(
-                    context = appCtx,
-                    explicitTimings = freshTimings,
-                    justFiredDailyRefresh = true
-                )
+                if (!freshTimings.isNullOrEmpty()) {
+                    AlarmScheduler.rescheduleAll(
+                        context = appCtx,
+                        explicitTimings = freshTimings,
+                        justFiredDailyRefresh = true
+                    )
+                }
                 NusukPrayerWidgetProvider.requestUpdate(appCtx)
             } finally {
                 runCatching {
                     if (wakeLock?.isHeld == true) wakeLock.release()
                 }
-                pendingResult.finish()
+                runCatching { pendingResult?.finish() }
             }
         }
     }
 
     private fun triggerAdhanAlarm(context: Context, prayerKey: PrayerKey) {
         val settings = NusukPreferences(context).load()
+        if (!settings.autoAdhanEnabled || !settings.isPrayerAdhanEnabled(prayerKey)) {
+            return
+        }
         val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
             ?: NusukCatalog.muezzins.first()
 
@@ -161,7 +186,14 @@ class AlarmReceiver : BroadcastReceiver() {
             ContextCompat.startForegroundService(context, serviceIntent)
         }.isSuccess
 
-        if (!serviceStarted) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val canFullScreen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching { nm.canUseFullScreenIntent() }.getOrDefault(true)
+        } else {
+            true
+        }
+
+        if (!serviceStarted || !canFullScreen) {
             val alarmIntent = Intent(context, AdhanAlarmActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -172,18 +204,43 @@ class AlarmReceiver : BroadcastReceiver() {
                 putExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID, muezzin.id)
                 putExtra(AdhanAlarmActivity.EXTRA_CITY_NAME, settings.cityNameAr)
                 putExtra(AdhanAlarmActivity.EXTRA_IS_TEST, false)
-                putExtra(AdhanAlarmActivity.EXTRA_MANAGED_BY_SERVICE, false)
+                putExtra(AdhanAlarmActivity.EXTRA_MANAGED_BY_SERVICE, serviceStarted)
             }
 
-            val fullScreenPending = PendingIntent.getActivity(
-                context,
-                3000 + prayerKey.ordinal,
-                alarmIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val fullScreenPending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val creatorOpts = ActivityOptions.makeBasic()
+                    .setPendingIntentCreatorBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                PendingIntent.getActivity(
+                    context,
+                    3000 + prayerKey.ordinal,
+                    alarmIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    creatorOpts.toBundle()
+                )
+            } else {
+                PendingIntent.getActivity(
+                    context,
+                    3000 + prayerKey.ordinal,
+                    alarmIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
 
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val notification = NotificationCompat.Builder(context, PermissionHelper.CHANNEL_ADHAN_FALLBACK)
+            val fallbackId = if (serviceStarted) {
+                AdhanAlarmActivity.ADHAN_NOTIFICATION_ID + 10
+            } else {
+                AdhanAlarmActivity.ADHAN_NOTIFICATION_ID
+            }
+
+            val fallbackChannel = if (serviceStarted) {
+                PermissionHelper.CHANNEL_ADHAN_ALARM
+            } else {
+                PermissionHelper.CHANNEL_ADHAN_FALLBACK
+            }
+
+            val notification = NotificationCompat.Builder(context, fallbackChannel)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("حان الآن موعد أذان ${prayerKey.nameAr}")
                 .setContentText("${muezzin.nameAr} • ${settings.cityNameAr}")
@@ -195,12 +252,33 @@ class AlarmReceiver : BroadcastReceiver() {
                 .setContentIntent(fullScreenPending)
                 .build()
 
-            nm.notify(AdhanAlarmActivity.ADHAN_NOTIFICATION_ID, notification)
-            runCatching { context.startActivity(alarmIntent) }
+            nm.notify(fallbackId, notification)
+
+            if (!serviceStarted) {
+                val sent = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        val senderOpts = ActivityOptions.makeBasic()
+                            .setPendingIntentBackgroundActivityStartMode(
+                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                            )
+                        fullScreenPending.send(context, 0, null, null, null, null, senderOpts.toBundle())
+                    } else {
+                        fullScreenPending.send()
+                    }
+                }.isSuccess
+                if (!sent) {
+                    runCatching { context.startActivity(alarmIntent) }
+                }
+            }
         }
     }
 
     private fun triggerPrePrayerReminder(context: Context, prayerKey: PrayerKey, minutes: Int) {
+        val settings = NusukPreferences(context).load()
+        if (settings.prayerPreReminderMinutes <= 0 || !settings.isPrayerAdhanEnabled(prayerKey)) {
+            return
+        }
+        val effectiveMinutes = settings.prayerPreReminderMinutes.takeIf { it > 0 } ?: minutes
         val openIntent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
@@ -214,8 +292,9 @@ class AlarmReceiver : BroadcastReceiver() {
         val notification = NotificationCompat.Builder(context, PermissionHelper.CHANNEL_ADHKAR_REMINDERS)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("اقترب موعد صلاة ${prayerKey.nameAr}")
-            .setContentText("متبقي $minutes دقائق على دخول وقت الصلاة — تهيأ للوضوء")
+            .setContentText("متبقي $effectiveMinutes دقائق على دخول وقت الصلاة — تهيأ للوضوء")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
@@ -246,6 +325,14 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 
     private fun triggerAdhkarBubble(context: Context, category: String) {
+        // Persist pending bubble so even if device is locked/asleep at dawn,
+        // unlocking the phone or reopening the app will immediately present it.
+        NusukPreferences(context).setPendingAdhkarBubble(category, System.currentTimeMillis())
+
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isLockedOrScreenOff = (km?.isKeyguardLocked == true) || (pm?.isInteractive == false)
+
         val startedOverlayService = if (Settings.canDrawOverlays(context)) {
             runCatching {
                 val serviceIntent = Intent(context, FloatingBubbleService::class.java).apply {
@@ -257,7 +344,7 @@ class AlarmReceiver : BroadcastReceiver() {
             false
         }
 
-        if (!startedOverlayService) {
+        if (!startedOverlayService || isLockedOrScreenOff) {
             postAdhkarFallbackNotification(context, category)
         }
     }

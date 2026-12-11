@@ -80,6 +80,8 @@ fun SettingsScreen(
     onSelectMuezzin: (String) -> Unit,
     onToggleMuezzinPreview: (String) -> Unit,
     onSelectCalculationMethod: (Int) -> Unit,
+    onSelectAsrSchool: (Int) -> Unit,
+    onSetHijriOffsetDays: (Int) -> Unit,
     onSelectMushafEdition: (MushafEdition) -> Unit,
     onSelectQari: (String) -> Unit,
     onOpenBatteryOptimization: () -> Unit,
@@ -505,6 +507,60 @@ fun SettingsScreen(
                             testTag = "settings_method_${method.id}",
                             onClick = { onSelectCalculationMethod(method.id) }
                         )
+                    }
+
+                    Text(
+                        text = "مذهب العصر",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    SelectableOptionRow(
+                        title = "الجمهور (شافعي/مالكي/حنبلي)",
+                        subtitle = null,
+                        selected = state.settings.asrSchool == 0,
+                        testTag = "settings_asr_school_0",
+                        onClick = { onSelectAsrSchool(0) }
+                    )
+                    SelectableOptionRow(
+                        title = "حنفي",
+                        subtitle = null,
+                        selected = state.settings.asrSchool == 1,
+                        testTag = "settings_asr_school_1",
+                        onClick = { onSelectAsrSchool(1) }
+                    )
+
+                    Text(
+                        text = "تعديل التاريخ الهجري",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            -2 to "\u2066-2\u2069",
+                            -1 to "\u2066-1\u2069",
+                            0 to "0",
+                            1 to "\u2066+1\u2069",
+                            2 to "\u2066+2\u2069"
+                        ).forEach { (offset, label) ->
+                            FilterChip(
+                                selected = state.settings.hijriOffsetDays == offset,
+                                onClick = { onSetHijriOffsetDays(offset) },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_hijri_offset_$offset")
+                            )
+                        }
                     }
                 }
             }

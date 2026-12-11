@@ -113,12 +113,14 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     init {
         PermissionHelper.ensureNotificationChannels(appContext)
         val initialSettings = prefs.load()
-        val cached = prefs.loadCachedTimings()
-        rawTimings = cached?.takeIf { it.isToday }?.timings?.takeIf { it.isNotEmpty() }
+        val cached = prefs.loadCachedTimings()?.takeIf { it.matches(initialSettings) }
+        rawTimings = cached?.timings?.takeIf { it.isNotEmpty() }
             ?: OfflinePrayerCalculator.calculateToday(
                 latitude = initialSettings.latitude,
                 longitude = initialSettings.longitude,
-                methodId = initialSettings.methodId
+                methodId = initialSettings.methodId,
+                asrSchool = initialSettings.asrSchool,
+                hijriOffsetDays = initialSettings.hijriOffsetDays
             )
 
         val initialAdhkarMap = buildMap {
@@ -128,16 +130,25 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         val qiblaDeg = QiblaMath.calculateQiblaBearing(initialSettings.latitude, initialSettings.longitude)
         val distanceKm = QiblaMath.calculateDistanceKm(initialSettings.latitude, initialSettings.longitude)
         val audit = PermissionHelper.auditPermissions(appContext)
-        val initialHijri = if (cached != null && cached.isToday && cached.hijriDay.isNotBlank()) {
-            HijriDateInfo(cached.hijriDay, cached.hijriMonth, cached.hijriYear, cached.weekdayAr)
+        val initialHijri = if (cached != null && cached.hijriDay.isNotBlank()) {
+            OfflinePrayerCalculator.adjustHijriDate(
+                HijriDateInfo(
+                    day = cached.hijriDay,
+                    monthAr = cached.hijriMonth,
+                    year = cached.hijriYear,
+                    weekdayAr = cached.weekdayAr,
+                    monthNumber = cached.hijriMonthNumber
+                ),
+                initialSettings.hijriOffsetDays
+            )
         } else {
-            OfflinePrayerCalculator.calculateTodayHijri()
+            OfflinePrayerCalculator.calculateTodayHijri(hijriOffsetDays = initialSettings.hijriOffsetDays)
         }
 
         _uiState.value = NusukUiState(
             settings = initialSettings,
             hijriDate = initialHijri,
-            gregorianDate = cached?.takeIf { it.isToday }?.gregorianDate?.takeIf { it.isNotBlank() }
+            gregorianDate = cached?.gregorianDate?.takeIf { it.isNotBlank() }
                 ?: SimpleDateFormat("EEEE d MMMM yyyy", Locale("ar")).format(Date()),
             qiblaBearingDeg = qiblaDeg,
             distanceToKaabaKm = distanceKm,
@@ -233,6 +244,9 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: NusukTab) {
+        if (tab == NusukTab.ADHKAR) {
+            clearPendingBubbleAndNotifications()
+        }
         _uiState.update {
             it.copy(
                 currentTab = tab,
@@ -268,6 +282,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     fun handleIncomingAdhkarIntent(categoryExtra: String?) {
         if (categoryExtra.isNullOrBlank()) return
+        clearPendingBubbleAndNotifications()
         val category = if (categoryExtra == "evening") AdhkarCategory.EVENING else AdhkarCategory.MORNING
         _uiState.update {
             it.copy(
@@ -275,6 +290,23 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 selectedAdhkarCategory = category
             )
         }
+    }
+
+    fun restorePendingAdhkarBubbleIfNeeded() {
+        if (_uiState.value.currentTab == NusukTab.ADHKAR) return
+        val pendingCategory = prefs.getPendingAdhkarBubbleCategory() ?: return
+        if (Settings.canDrawOverlays(appContext)) {
+            val intent = Intent(appContext, FloatingBubbleService::class.java).apply {
+                putExtra(FloatingBubbleService.EXTRA_CATEGORY, pendingCategory)
+            }
+            runCatching { ContextCompat.startForegroundService(appContext, intent) }
+        }
+    }
+
+    private fun clearPendingBubbleAndNotifications() {
+        prefs.clearPendingAdhkarBubble()
+        FloatingBubbleService.cancelAdhkarReminderNotifications(appContext)
+        runCatching { appContext.stopService(Intent(appContext, FloatingBubbleService::class.java)) }
     }
 
     fun handleIncomingMushafIntent(pageExtra: Int) {
@@ -297,33 +329,45 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                     IslamicRepository.fetchPrayerTimes(
                         latitude = settings.latitude,
                         longitude = settings.longitude,
-                        methodId = settings.methodId
+                        methodId = settings.methodId,
+                        asrSchool = settings.asrSchool,
+                        hijriOffsetDays = settings.hijriOffsetDays
                     )
                 }
             }.onSuccess { result ->
+                val latestSettings = _uiState.value.settings
+                val adjustedHijri = OfflinePrayerCalculator.adjustHijriDate(
+                    result.rawHijriDate,
+                    latestSettings.hijriOffsetDays
+                )
                 rawTimings = result.timings
                 prefs.saveCachedTimings(
                     timings = result.timings,
-                    hijriDay = result.hijriDate.day,
-                    hijriMonth = result.hijriDate.monthAr,
-                    hijriYear = result.hijriDate.year,
-                    weekdayAr = result.hijriDate.weekdayAr,
-                    gregorianDate = result.gregorianDate
+                    hijriDay = result.rawHijriDate.day,
+                    hijriMonth = result.rawHijriDate.monthAr,
+                    hijriYear = result.rawHijriDate.year,
+                    weekdayAr = result.rawHijriDate.weekdayAr,
+                    gregorianDate = result.gregorianDate,
+                    hijriMonthNumber = result.rawHijriDate.monthNumber,
+                    methodId = latestSettings.methodId,
+                    asrSchool = latestSettings.asrSchool,
+                    latitude = latestSettings.latitude,
+                    longitude = latestSettings.longitude
                 )
                 AlarmScheduler.rescheduleAll(appContext, result.timings)
                 NusukPrayerWidgetProvider.requestUpdate(appContext)
-                prefetchSelectedMuezzinAudio(settings.muezzinId)
+                prefetchSelectedMuezzinAudio(latestSettings.muezzinId)
                 val computed = PrayerTimeFormatter.computeSchedule(
                     result.timings,
                     System.currentTimeMillis(),
-                    settings.use24HourFormat,
-                    settings.prayerTimeOffsets
+                    latestSettings.use24HourFormat,
+                    latestSettings.prayerTimeOffsets
                 )
                 _uiState.update {
                     it.copy(
                         isLoadingPrayers = false,
                         prayerError = null,
-                        hijriDate = result.hijriDate,
+                        hijriDate = adjustedHijri,
                         gregorianDate = result.gregorianDate,
                         prayerItems = computed.items,
                         nextPrayerNameAr = computed.nextPrayerNameAr,
@@ -331,11 +375,14 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }.onFailure {
+                val latestSettings = _uiState.value.settings
                 if (rawTimings.isEmpty()) {
                     rawTimings = OfflinePrayerCalculator.calculateToday(
-                        latitude = settings.latitude,
-                        longitude = settings.longitude,
-                        methodId = settings.methodId
+                        latitude = latestSettings.latitude,
+                        longitude = latestSettings.longitude,
+                        methodId = latestSettings.methodId,
+                        asrSchool = latestSettings.asrSchool,
+                        hijriOffsetDays = latestSettings.hijriOffsetDays
                     )
                     recomputeScheduleAndReschedule()
                 }
@@ -357,6 +404,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectCity(city: CityPreset) {
+        prefs.clearCachedTimings()
         updateSettings {
             it.copy(
                 cityId = city.id,
@@ -367,16 +415,79 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 isGpsActive = false
             )
         }
+        val updated = _uiState.value.settings
         recomputeQibla(city.latitude, city.longitude)
-        rawTimings = OfflinePrayerCalculator.calculateToday(city.latitude, city.longitude, city.methodId)
+        rawTimings = OfflinePrayerCalculator.calculateToday(
+            latitude = city.latitude,
+            longitude = city.longitude,
+            methodId = city.methodId,
+            asrSchool = updated.asrSchool,
+            hijriOffsetDays = updated.hijriOffsetDays
+        )
         recomputeScheduleAndReschedule()
         refreshPrayerTimes()
     }
 
     fun selectCalculationMethod(methodId: Int) {
+        prefs.clearCachedTimings()
         updateSettings { it.copy(methodId = methodId) }
-        val settings = _uiState.value.settings
-        rawTimings = OfflinePrayerCalculator.calculateToday(settings.latitude, settings.longitude, methodId)
+        val updated = _uiState.value.settings
+        rawTimings = OfflinePrayerCalculator.calculateToday(
+            latitude = updated.latitude,
+            longitude = updated.longitude,
+            methodId = methodId,
+            asrSchool = updated.asrSchool,
+            hijriOffsetDays = updated.hijriOffsetDays
+        )
+        recomputeScheduleAndReschedule()
+        refreshPrayerTimes()
+    }
+
+    fun setAsrSchool(asrSchool: Int) {
+        val safeSchool = asrSchool.coerceIn(0, 1)
+        prefs.clearCachedTimings()
+        updateSettings { it.copy(asrSchool = safeSchool) }
+        val updated = _uiState.value.settings
+        rawTimings = OfflinePrayerCalculator.calculateToday(
+            latitude = updated.latitude,
+            longitude = updated.longitude,
+            methodId = updated.methodId,
+            asrSchool = safeSchool,
+            hijriOffsetDays = updated.hijriOffsetDays
+        )
+        recomputeScheduleAndReschedule()
+        refreshPrayerTimes()
+    }
+
+    fun setHijriOffsetDays(offsetDays: Int) {
+        val safeOffset = offsetDays.coerceIn(-2, 2)
+        updateSettings { it.copy(hijriOffsetDays = safeOffset) }
+        val updated = _uiState.value.settings
+        val cached = prefs.loadCachedTimings()?.takeIf { it.matches(updated) }
+        val updatedHijri = if (cached != null && cached.hijriDay.isNotBlank()) {
+            OfflinePrayerCalculator.adjustHijriDate(
+                HijriDateInfo(
+                    day = cached.hijriDay,
+                    monthAr = cached.hijriMonth,
+                    year = cached.hijriYear,
+                    weekdayAr = cached.weekdayAr,
+                    monthNumber = cached.hijriMonthNumber
+                ),
+                safeOffset
+            )
+        } else {
+            OfflinePrayerCalculator.calculateTodayHijri(hijriOffsetDays = safeOffset)
+        }
+        if (cached == null || cached.timings.isEmpty()) {
+            rawTimings = OfflinePrayerCalculator.calculateToday(
+                latitude = updated.latitude,
+                longitude = updated.longitude,
+                methodId = updated.methodId,
+                asrSchool = updated.asrSchool,
+                hijriOffsetDays = safeOffset
+            )
+        }
+        _uiState.update { it.copy(hijriDate = updatedHijri) }
         recomputeScheduleAndReschedule()
         refreshPrayerTimes()
     }
@@ -528,6 +639,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 }.getOrNull()
             } ?: "موقعي الحالي (${(location.latitude * 100).roundToInt() / 100.0})"
 
+            prefs.clearCachedTimings()
             updateSettings {
                 it.copy(
                     cityId = "gps",
@@ -537,7 +649,16 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                     isGpsActive = true
                 )
             }
+            val updated = _uiState.value.settings
             recomputeQibla(location.latitude, location.longitude)
+            rawTimings = OfflinePrayerCalculator.calculateToday(
+                latitude = location.latitude,
+                longitude = location.longitude,
+                methodId = updated.methodId,
+                asrSchool = updated.asrSchool,
+                hijriOffsetDays = updated.hijriOffsetDays
+            )
+            recomputeScheduleAndReschedule()
             _uiState.update {
                 it.copy(
                     isFetchingGps = false,

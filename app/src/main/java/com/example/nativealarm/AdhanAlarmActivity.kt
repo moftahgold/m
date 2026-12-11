@@ -115,6 +115,7 @@ class AdhanAlarmActivity : ComponentActivity() {
     private var managedByService: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var prepareTimeoutRunnable: Runnable? = null
+    private var isAsyncMediaPrepared: Boolean = false
 
     private val adhanStoppedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -149,16 +150,30 @@ class AdhanAlarmActivity : ComponentActivity() {
         val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == muezzinId }
             ?: NusukCatalog.muezzins.first()
 
-        // Apply saved Adhan volume percent to STREAM_ALARM
-        val targetVol = ((settings.adhanVolumePercent / 100f) * maxAlarmVolume).roundToInt()
-            .coerceIn(0, maxAlarmVolume)
-        runCatching {
-            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, targetVol, 0)
+        val inVoiceCall = audioManager.mode == AudioManager.MODE_IN_CALL ||
+            audioManager.mode == AudioManager.MODE_IN_COMMUNICATION ||
+            audioManager.mode == AudioManager.MODE_RINGTONE
+
+        // Preserve service-configured alarm volume (e.g. gentle in-call alert) when managed by service
+        val targetVol = if (managedByService) {
+            runCatching {
+                audioManager.getStreamVolume(AudioManager.STREAM_ALARM).coerceIn(0, maxAlarmVolume)
+            }.getOrDefault(((settings.adhanVolumePercent / 100f) * maxAlarmVolume).roundToInt().coerceIn(0, maxAlarmVolume))
+        } else {
+            val computed = when {
+                settings.adhanVolumePercent <= 0 -> 0
+                inVoiceCall -> 1
+                else -> ((settings.adhanVolumePercent / 100f) * maxAlarmVolume).roundToInt().coerceIn(1, maxAlarmVolume)
+            }
+            runCatching {
+                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, computed, 0)
+            }
+            computed
         }
 
         if (!managedByService) {
             AdhanAlarmService.stop(this)
-            startAdhanAudio(muezzin.id, muezzin.audioUrl)
+            startAdhanAudio(muezzin.id, muezzin.audioUrl, muted = settings.adhanVolumePercent <= 0)
         }
 
         setContent {
@@ -224,9 +239,11 @@ class AdhanAlarmActivity : ComponentActivity() {
         }
     }
 
-    private fun startAdhanAudio(muezzinId: String, audioUrl: String?) {
+    private fun startAdhanAudio(muezzinId: String, audioUrl: String?, muted: Boolean = false) {
         stopAudioOnly()
         cancelPrepareTimeout()
+        isAsyncMediaPrepared = false
+        val playerVol = if (muted) 0f else 1.0f
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -238,10 +255,12 @@ class AdhanAlarmActivity : ComponentActivity() {
                 val mp = MediaPlayer().apply {
                     setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                     setAudioAttributes(attrs)
+                    setVolume(playerVol, playerVol)
                     setDataSource(cachedFile.absolutePath)
                     setOnErrorListener { errored, _, _ ->
                         if (mediaPlayer === errored) {
-                            playFallbackAlarmTone(attrs)
+                            AdhanAudioCache.deleteCachedFile(applicationContext, muezzinId)
+                            playFallbackAlarmTone(attrs, playerVol)
                         }
                         true
                     }
@@ -249,16 +268,19 @@ class AdhanAlarmActivity : ComponentActivity() {
                     start()
                 }
                 mediaPlayer = mp
+                isAsyncMediaPrepared = true
             }.isSuccess
             if (startedLocal) return
+            AdhanAudioCache.deleteCachedFile(applicationContext, muezzinId)
         }
 
         if (!audioUrl.isNullOrBlank() && AdhanAudioCache.isNetworkConnected(this)) {
             val mp = MediaPlayer()
             mediaPlayer = mp
             val timeout = Runnable {
-                if (mediaPlayer === mp && !mp.isPlaying) {
-                    playFallbackAlarmTone(attrs)
+                val playing = isAsyncMediaPrepared && runCatching { mp.isPlaying }.getOrDefault(false)
+                if (mediaPlayer === mp && !playing) {
+                    playFallbackAlarmTone(attrs, playerVol)
                 }
             }
             prepareTimeoutRunnable = timeout
@@ -267,31 +289,34 @@ class AdhanAlarmActivity : ComponentActivity() {
             runCatching {
                 mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                 mp.setAudioAttributes(attrs)
+                mp.setVolume(playerVol, playerVol)
                 mp.setDataSource(audioUrl)
                 mp.setOnPreparedListener { prepared ->
                     if (mediaPlayer !== prepared) return@setOnPreparedListener
+                    isAsyncMediaPrepared = true
                     cancelPrepareTimeout()
-                    prepared.start()
+                    runCatching { prepared.start() }
+                        .onFailure { playFallbackAlarmTone(attrs, playerVol) }
                 }
                 mp.setOnCompletionListener { /* Finished Adhan cleanly */ }
                 mp.setOnErrorListener { errored, _, _ ->
                     if (mediaPlayer === errored) {
                         cancelPrepareTimeout()
-                        playFallbackAlarmTone(attrs)
+                        playFallbackAlarmTone(attrs, playerVol)
                     }
                     true
                 }
                 mp.prepareAsync()
             }.onFailure {
                 cancelPrepareTimeout()
-                playFallbackAlarmTone(attrs)
+                playFallbackAlarmTone(attrs, playerVol)
             }
         } else {
-            playFallbackAlarmTone(attrs)
+            playFallbackAlarmTone(attrs, playerVol)
         }
     }
 
-    private fun playFallbackAlarmTone(attrs: AudioAttributes) {
+    private fun playFallbackAlarmTone(attrs: AudioAttributes, playerVol: Float = 1.0f) {
         stopAudioOnly()
         cancelPrepareTimeout()
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
@@ -300,16 +325,19 @@ class AdhanAlarmActivity : ComponentActivity() {
         runCatching {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(attrs)
+                setVolume(playerVol, playerVol)
                 setDataSource(this@AdhanAlarmActivity, uri)
                 isLooping = true
                 prepare()
                 start()
             }
             mediaPlayer = mp
+            isAsyncMediaPrepared = true
         }
     }
 
     private fun stopAudioOnly() {
+        isAsyncMediaPrepared = false
         cancelPrepareTimeout()
         val current = mediaPlayer
         mediaPlayer = null
@@ -334,6 +362,7 @@ class AdhanAlarmActivity : ComponentActivity() {
         AdhanAlarmService.stop(this)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(ADHAN_NOTIFICATION_ID)
+        nm.cancel(ADHAN_NOTIFICATION_ID + 10)
         finish()
     }
 

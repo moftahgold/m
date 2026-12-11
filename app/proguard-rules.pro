@@ -19,3 +19,40 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Preserve generic signatures, annotations, and nested classes for Retrofit / Moshi / Gson
+-keepattributes Signature
+-keepattributes InnerClasses,EnclosingMethod
+-keepattributes *Annotation*
+
+# Preserve all network DTOs, data models, and catalog classes
+-keep class com.example.network.** { *; }
+-keep class com.example.model.** { *; }
+-keep class com.example.data.** { *; }
+-keep class ly.zadalmuslim.app.network.** { *; }
+-keep class ly.zadalmuslim.app.model.** { *; }
+-keep class ly.zadalmuslim.app.data.** { *; }
+
+# Moshi codegen & reflection
+-keep @com.squareup.moshi.JsonClass class * { *; }
+-keepclassmembers class * {
+    @com.squareup.moshi.Json <fields>;
+}
+-keepclassmembers class *JsonAdapter {
+    public <init>(com.squareup.moshi.Moshi);
+}
+
+# Gson reflection safety rules
+-keepclassmembers,allowobfuscation class * {
+    @com.google.gson.annotations.SerializedName <fields>;
+}
+
+# Retrofit service interfaces
+-keepclasseswithmembers,allowshrinking interface * {
+    @retrofit2.http.* <methods>;
+}
+-dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement
+-dontwarn javax.annotation.**
+-dontwarn kotlin.Unit
+-dontwarn retrofit2.Platform$Java8
+

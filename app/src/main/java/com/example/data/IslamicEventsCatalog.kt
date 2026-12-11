@@ -158,19 +158,26 @@ object IslamicEventsCatalog {
         OccasionDef("mid_shaban", "ليلة النصف من شعبان", "ليلة مباركة ترفع فيها الأعمال وتعم المغفرة", 7, 15, "شعبان"),
         OccasionDef("ramadan_start", "غرة شهر رمضان المبارك", "شهر الصيام والقرآن والرحمة والعتق من النار", 8, 1, "رمضان"),
         OccasionDef("badr", "ذكرى غزوة بدر الكبرى", "يوم الفرقان والنصر المبين للمسلمين", 8, 17, "رمضان"),
-        OccasionDef("laylat_al_qadr", "ليلة القدر المباركة (٢٧ رمضان)", "خير من ألف شهر — التمسوها في العشر الأواخر", 8, 27, "رمضان"),
+        OccasionDef("laylat_al_qadr", "ليلة ٢٧ رمضان — من ليالي القدر المرجوّة", "خير من ألف شهر — التمسوها في العشر الأواخر", 8, 27, "رمضان"),
         OccasionDef("eid_fitr", "عيد الفطر المبارك", "أيام فرح وصلة رحم وإخراج زكاة الفطر", 9, 1, "شوال"),
         OccasionDef("arafah", "يوم عرفة", "أفضل أيام العام — صيامه يكفر سنتين لغير الحاج", 11, 9, "ذو الحجة"),
         OccasionDef("eid_adha", "عيد الأضحى المبارك", "أيام التكبير والنحر وصلة الأرحام", 11, 10, "ذو الحجة")
     )
 
-    fun upcomingOccasions(nowMillis: Long = System.currentTimeMillis()): List<ReligiousOccasionItem> {
+    fun upcomingOccasions(
+        nowMillis: Long = System.currentTimeMillis(),
+        hijriOffsetDays: Int = 0
+    ): List<ReligiousOccasionItem> {
         return runCatching {
+            val safeOffset = hijriOffsetDays.coerceIn(-2, 2)
             val todayCal = IslamicCalendar(Date(nowMillis)).apply {
                 set(android.icu.util.Calendar.HOUR_OF_DAY, 0)
                 set(android.icu.util.Calendar.MINUTE, 0)
                 set(android.icu.util.Calendar.SECOND, 0)
                 set(android.icu.util.Calendar.MILLISECOND, 0)
+                if (safeOffset != 0) {
+                    add(android.icu.util.Calendar.DAY_OF_MONTH, safeOffset)
+                }
             }
             val currentHijriYear = todayCal.get(android.icu.util.Calendar.YEAR)
             val dateFormat = SimpleDateFormat("d MMMM yyyy", Locale("ar"))
@@ -191,13 +198,14 @@ object IslamicEventsCatalog {
                 val diffDays = (((target.timeInMillis - todayCal.timeInMillis) + 43_200_000L) / 86_400_000L)
                     .toInt()
                     .coerceAtLeast(0)
+                val adjustedGregorianDate = Date(target.timeInMillis - safeOffset * 86_400_000L)
 
                 ReligiousOccasionItem(
                     id = def.id,
                     titleAr = def.titleAr,
                     subtitleAr = def.subtitleAr,
                     hijriDateLabel = "${def.dayOfMonth} ${def.monthNameAr}",
-                    gregorianDateLabel = dateFormat.format(target.time),
+                    gregorianDateLabel = dateFormat.format(adjustedGregorianDate),
                     daysRemaining = diffDays
                 )
             }.sortedBy { it.daysRemaining }

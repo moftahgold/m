@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -251,15 +253,40 @@ fun QiblaScreen(
 
         FilledTonalButton(
             onClick = onRefreshGps,
+            enabled = !state.isFetchingGps,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
                 .testTag("qibla_refresh_gps_btn"),
             shape = RoundedCornerShape(16.dp)
         ) {
-            Icon(Icons.Rounded.MyLocation, contentDescription = null)
-            Spacer(modifier = Modifier.size(8.dp))
-            Text("تحديث الموقع لحساب أدق اتجاه")
+            if (state.isFetchingGps) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("جارٍ تحديد الموقع...")
+            } else {
+                Icon(Icons.Rounded.MyLocation, contentDescription = null)
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("تحديث الموقع لحساب أدق اتجاه")
+            }
+        }
+
+        AnimatedVisibility(visible = !state.gpsStatusMessage.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+            ) {
+                Text(
+                    text = state.gpsStatusMessage.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
         }
     }
 }
