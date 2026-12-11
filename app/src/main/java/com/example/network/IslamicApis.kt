@@ -7,12 +7,17 @@ import com.example.model.PrayerKey
 import com.example.model.SurahIndexItem
 import com.example.util.OfflinePrayerCalculator
 import com.squareup.moshi.JsonClass
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Path
 import retrofit2.http.Query
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -124,6 +129,13 @@ data class PrayerFetchResult(
     val gregorianDate: String
 )
 
+data class GlobalPlaceResult(
+    val nameAr: String,
+    val subtitleAr: String,
+    val latitude: Double,
+    val longitude: Double
+)
+
 object IslamicRepository {
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -222,6 +234,67 @@ object IslamicRepository {
                 surahNameAr = dto.surah?.name.orEmpty(),
                 text = dto.text
             )
+        }
+    }
+
+    fun parseCoordinates(raw: String): Pair<Double, Double>? {
+        val normalized = raw.trim()
+            .replace('،', ',')
+            .replace(';', ',')
+        val parts = normalized.split(Regex("[,\\s]+")).filter { it.isNotBlank() }
+        if (parts.size != 2) return null
+        val lat = parts[0].toDoubleOrNull() ?: return null
+        val lon = parts[1].toDoubleOrNull() ?: return null
+        if (lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) return null
+        return lat to lon
+    }
+
+    suspend fun searchPlacesOnline(query: String): List<GlobalPlaceResult> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return@withContext emptyList()
+        val encoded = URLEncoder.encode(trimmed, "UTF-8")
+        val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=ar&addressdetails=1&limit=8&q=$encoded"
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "ZadAlMuslimAndroid/1.0.1")
+            .build()
+
+        okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@withContext emptyList()
+            val body = response.body?.string() ?: return@withContext emptyList()
+            val array = JSONArray(body)
+            val results = mutableListOf<GlobalPlaceResult>()
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                val lon = obj.optString("lon").toDoubleOrNull() ?: continue
+                val displayName = obj.optString("display_name").trim()
+                val address = obj.optJSONObject("address")
+                val shortName = obj.optString("name").trim().ifBlank {
+                    address?.optString("city")?.takeIf { it.isNotBlank() }
+                        ?: address?.optString("town")?.takeIf { it.isNotBlank() }
+                        ?: address?.optString("village")?.takeIf { it.isNotBlank() }
+                        ?: displayName.substringBefore(",").trim()
+                }
+                val country = address?.optString("country").orEmpty().trim()
+                val state = address?.optString("state").orEmpty().trim()
+                val subtitle = listOf(state, country)
+                    .filter { it.isNotBlank() && it != shortName }
+                    .distinct()
+                    .joinToString(" • ")
+                    .ifBlank { displayName }
+                if (shortName.isNotBlank()) {
+                    results.add(
+                        GlobalPlaceResult(
+                            nameAr = shortName,
+                            subtitleAr = subtitle,
+                            latitude = lat,
+                            longitude = lon
+                        )
+                    )
+                }
+            }
+            results
         }
     }
 }

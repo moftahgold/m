@@ -90,6 +90,7 @@ import com.example.model.NusukCatalog
 import com.example.model.PrayerKey
 import com.example.model.PrayerUiItem
 import com.example.ui.components.IslamicPatternCanvas
+import com.example.ui.components.LocationPickerDialog
 import com.example.ui.theme.AmiriFontFamily
 import com.example.viewmodel.NusukUiState
 
@@ -97,6 +98,8 @@ import com.example.viewmodel.NusukUiState
 fun PrayerScreen(
     state: NusukUiState,
     onSelectCity: (CityPreset) -> Unit,
+    onSearchLocationQuery: (String) -> Unit,
+    onSelectCustomLocation: (nameAr: String, latitude: Double, longitude: Double) -> Unit,
     onRequestGps: () -> Unit,
     onToggleTimeFormat: () -> Unit,
     onRefresh: () -> Unit,
@@ -722,82 +725,13 @@ fun PrayerScreen(
     }
 
     if (showCityDialog) {
-        AlertDialog(
-            onDismissRequest = { showCityDialog = false },
-            title = { Text("اختر المدينة أو الموقع") },
-            text = {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(360.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    item {
-                        Button(
-                            onClick = {
-                                showCityDialog = false
-                                onRequestGps()
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("city_dialog_gps_btn")
-                        ) {
-                            Icon(Icons.Rounded.MyLocation, contentDescription = null)
-                            Spacer(modifier = Modifier.size(8.dp))
-                            Text("تحديد موقعي تلقائياً (GPS)")
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                    }
-                    items(NusukCatalog.cities, key = { it.id }) { city ->
-                        val selected = city.id == state.settings.cityId
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    onSelectCity(city)
-                                    showCityDialog = false
-                                }
-                                .testTag("city_option_${city.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(
-                                        text = city.nameAr,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                    Text(
-                                        text = city.countryAr,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "مختار",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showCityDialog = false }) { Text("إغلاق") }
-            }
+        LocationPickerDialog(
+            state = state,
+            onDismiss = { showCityDialog = false },
+            onRequestGps = onRequestGps,
+            onSelectCity = onSelectCity,
+            onSearchQueryChange = onSearchLocationQuery,
+            onSelectCustomLocation = onSelectCustomLocation
         )
     }
 

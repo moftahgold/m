@@ -255,6 +255,8 @@ class MainActivity : ComponentActivity() {
                                         NusukTab.PRAYER -> PrayerScreen(
                                             state = state,
                                             onSelectCity = viewModel::selectCity,
+                                            onSearchLocationQuery = viewModel::updateLocationSearchQuery,
+                                            onSelectCustomLocation = viewModel::selectCustomLocation,
                                             onRequestGps = {
                                                 if (!state.permissionAudit.locationGranted) {
                                                     locationPermissionLauncher.launch(
@@ -306,7 +308,10 @@ class MainActivity : ComponentActivity() {
                                                 } else {
                                                     viewModel.requestGpsLocation()
                                                 }
-                                            }
+                                            },
+                                            onSelectCity = viewModel::selectCity,
+                                            onSearchLocationQuery = viewModel::updateLocationSearchQuery,
+                                            onSelectCustomLocation = viewModel::selectCustomLocation
                                         )
 
                                         NusukTab.ADHKAR -> AdhkarScreen(

@@ -23,14 +23,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -43,14 +49,22 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.model.CityPreset
+import com.example.ui.components.LocationPickerDialog
 import com.example.viewmodel.NusukUiState
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
 fun QiblaScreen(
     state: NusukUiState,
-    onRefreshGps: () -> Unit
+    onRefreshGps: () -> Unit,
+    onSelectCity: (CityPreset) -> Unit,
+    onSearchLocationQuery: (String) -> Unit,
+    onSelectCustomLocation: (nameAr: String, latitude: Double, longitude: Double) -> Unit
 ) {
+    var showLocationDialog by remember { mutableStateOf(false) }
+
     val heading = state.compassAzimuthDeg ?: 0f
     val dialRotation by animateFloatAsState(
         targetValue = -heading,
@@ -73,7 +87,7 @@ fun QiblaScreen(
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp)
             .widthIn(max = 560.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
             text = "اتجاه القبلة المشرفة",
@@ -112,11 +126,37 @@ fun QiblaScreen(
             }
         }
 
+        AnimatedVisibility(visible = state.compassNeedsCalibration && state.hasCompassSensor) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                modifier = Modifier.testTag("qibla_calibration_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "دقة البوصلة منخفضة — حرّك الهاتف على شكل ∞ بعيداً عن المعادن للمعايرة",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+        }
+
         // Animated Compass Dial
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.82f)
-                .widthIn(max = 310.dp)
+                .fillMaxWidth(0.80f)
+                .widthIn(max = 300.dp)
                 .aspectRatio(1f),
             contentAlignment = Alignment.Center
         ) {
@@ -137,7 +177,7 @@ fun QiblaScreen(
                     center = center
                 )
 
-                // Rotating dial + Qibla needle
+                // Rotating dial + Qibla needle (already compensated to True Geographic North)
                 rotate(degrees = dialRotation, pivot = center) {
                     // Degree ticks
                     for (deg in 0 until 360 step 15) {
@@ -216,8 +256,15 @@ fun QiblaScreen(
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary
                     )
+                    val declAbs = abs(state.magneticDeclinationDeg).roundToInt()
+                    val declText = if (declAbs > 0) {
+                        val dir = if (state.magneticDeclinationDeg >= 0f) "شرقاً" else "غرباً"
+                        "الشمال الحقيقي (تصحيح $declAbs° $dir)"
+                    } else {
+                        "من الشمال الحقيقي"
+                    }
                     Text(
-                        text = "من الشمال الجغرافي",
+                        text = declText,
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -274,6 +321,19 @@ fun QiblaScreen(
             }
         }
 
+        OutlinedButton(
+            onClick = { showLocationDialog = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("qibla_pick_location_btn"),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Icon(Icons.Rounded.TravelExplore, contentDescription = null)
+            Spacer(modifier = Modifier.size(8.dp))
+            Text("بحث عن مدينة أو موقع آخر / خرائط")
+        }
+
         AnimatedVisibility(visible = !state.gpsStatusMessage.isNullOrBlank()) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
@@ -288,5 +348,16 @@ fun QiblaScreen(
                 )
             }
         }
+    }
+
+    if (showLocationDialog) {
+        LocationPickerDialog(
+            state = state,
+            onDismiss = { showLocationDialog = false },
+            onRequestGps = onRefreshGps,
+            onSelectCity = onSelectCity,
+            onSearchQueryChange = onSearchLocationQuery,
+            onSelectCustomLocation = onSelectCustomLocation
+        )
     }
 }

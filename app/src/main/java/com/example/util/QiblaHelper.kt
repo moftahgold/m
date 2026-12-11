@@ -1,6 +1,7 @@
 package com.example.util
 
 import android.content.Context
+import android.hardware.GeomagneticField
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -39,6 +40,25 @@ object QiblaMath {
         return earthRadiusKm * c
     }
 
+    fun calculateMagneticDeclinationDeg(
+        latitude: Double,
+        longitude: Double,
+        timeMillis: Long = System.currentTimeMillis()
+    ): Float {
+        return runCatching {
+            GeomagneticField(
+                latitude.toFloat(),
+                longitude.toFloat(),
+                0f,
+                timeMillis
+            ).declination
+        }.getOrDefault(0f)
+    }
+
+    fun magneticToTrueNorth(magneticDeg: Float, declinationDeg: Float): Float {
+        return ((magneticDeg + declinationDeg) % 360f + 360f) % 360f
+    }
+
     fun shortestAngleDiff(a: Double, b: Double): Double {
         val diff = ((a - b + 540.0) % 360.0) - 180.0
         return kotlin.math.abs(diff)
@@ -54,6 +74,9 @@ class CompassSensorMonitor(context: Context) : SensorEventListener {
     private val _azimuthDegrees = MutableStateFlow<Float?>(null)
     val azimuthDegrees: StateFlow<Float?> = _azimuthDegrees.asStateFlow()
 
+    private val _needsCalibration = MutableStateFlow(false)
+    val needsCalibration: StateFlow<Boolean> = _needsCalibration.asStateFlow()
+
     val hasCompassSensor: Boolean
         get() = rotationSensor != null || (accelSensor != null && magSensor != null)
 
@@ -62,6 +85,12 @@ class CompassSensorMonitor(context: Context) : SensorEventListener {
     private var hasGravity = false
     private var hasMag = false
     private var smoothedAzimuth: Float? = null
+    @Volatile
+    private var declinationDeg: Float = 0f
+
+    fun updateLocation(latitude: Double, longitude: Double) {
+        declinationDeg = QiblaMath.calculateMagneticDeclinationDeg(latitude, longitude)
+    }
 
     fun start() {
         runCatching {
@@ -87,8 +116,8 @@ class CompassSensorMonitor(context: Context) : SensorEventListener {
                     val values = if (event.values.size > 4) event.values.copyOf(4) else event.values
                     SensorManager.getRotationMatrixFromVector(rotationMatrix, values)
                     SensorManager.getOrientation(rotationMatrix, orientation)
-                    val deg = ((Math.toDegrees(orientation[0].toDouble()).toFloat()) + 360f) % 360f
-                    publishSmoothed(deg)
+                    val magDeg = ((Math.toDegrees(orientation[0].toDouble()).toFloat()) + 360f) % 360f
+                    publishSmoothed(magDeg)
                 }
             }
             Sensor.TYPE_ACCELEROMETER -> {
@@ -115,22 +144,28 @@ class CompassSensorMonitor(context: Context) : SensorEventListener {
         if (SensorManager.getRotationMatrix(r, i, gravity, geomagnetic)) {
             val orientation = FloatArray(3)
             SensorManager.getOrientation(r, orientation)
-            val deg = ((Math.toDegrees(orientation[0].toDouble()).toFloat()) + 360f) % 360f
-            publishSmoothed(deg)
+            val magDeg = ((Math.toDegrees(orientation[0].toDouble()).toFloat()) + 360f) % 360f
+            publishSmoothed(magDeg)
         }
     }
 
-    private fun publishSmoothed(rawDeg: Float) {
+    private fun publishSmoothed(rawMagneticDeg: Float) {
+        val trueNorthDeg = QiblaMath.magneticToTrueNorth(rawMagneticDeg, declinationDeg)
         val prev = smoothedAzimuth
         val next = if (prev == null) {
-            rawDeg
+            trueNorthDeg
         } else {
-            val delta = (((rawDeg - prev + 540f) % 360f) - 180f)
+            val delta = (((trueNorthDeg - prev + 540f) % 360f) - 180f)
             (prev + delta * 0.18f + 360f) % 360f
         }
         smoothedAzimuth = next
         _azimuthDegrees.value = next
     }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+        if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD || sensor?.type == Sensor.TYPE_ROTATION_VECTOR) {
+            _needsCalibration.value = accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE ||
+                accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW
+        }
+    }
 }

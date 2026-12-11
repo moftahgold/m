@@ -17,6 +17,8 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.PowerManager
 import android.os.Vibrator
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
@@ -28,9 +30,12 @@ import com.example.nativealarm.AlarmReceiver
 import com.example.nativealarm.AlarmScheduler
 import com.example.nativealarm.BootReceiver
 import com.example.nativealarm.PermissionHelper
+import com.example.network.IslamicRepository
 import com.example.util.AdhanAudioCache
+import com.example.util.CompassSensorMonitor
 import com.example.util.OfflinePrayerCalculator
 import com.example.util.PrayerTimeFormatter
+import com.example.util.QiblaMath
 import com.example.viewmodel.NusukViewModel
 import com.example.widget.NusukPrayerWidgetProvider
 import org.junit.After
@@ -712,5 +717,64 @@ class AdhanAndPhoneStatesSuiteTest {
         assertTrue(updatedState.settings.isGpsActive)
         assertEquals(24.7136, updatedState.settings.latitude, 0.001)
         assertTrue(updatedState.gpsStatusMessage?.contains("تم تحديث الموقع") == true)
+    }
+
+    @Test
+    fun `compass applies geomagnetic declination for true north and tracks low accuracy calibration`() {
+        // Check magnetic-to-true-north wraparound math and real GeomagneticField declination
+        val nyDeclination = QiblaMath.calculateMagneticDeclinationDeg(40.7128, -74.0060)
+        assertTrue("New York declination should be noticeably negative (~ -12 to -14 deg)", nyDeclination < -5f)
+        val trueNorth = QiblaMath.magneticToTrueNorth(355f, 10f)
+        assertEquals(5f, trueNorth, 0.01f)
+
+        // Check low-accuracy sensor callback triggers needsCalibration = true, high accuracy clears it
+        val sm = appContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val shadowSm = shadowOf(sm)
+        val magSensor = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+            ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        if (magSensor != null) {
+            val monitor = CompassSensorMonitor(appContext)
+            monitor.onAccuracyChanged(magSensor, SensorManager.SENSOR_STATUS_ACCURACY_LOW)
+            assertTrue("Low sensor accuracy must trigger calibration alert", monitor.needsCalibration.value)
+
+            monitor.onAccuracyChanged(magSensor, SensorManager.SENSOR_STATUS_ACCURACY_HIGH)
+            assertFalse("High sensor accuracy must dismiss calibration alert", monitor.needsCalibration.value)
+        }
+        assertNotNull(shadowSm)
+    }
+
+    @Test
+    fun `location search parses pasted coordinates, filters cities offline, and updates qibla plus alarms`() {
+        setupNetworkState(connected = false)
+        val parsed = IslamicRepository.parseCoordinates("35.6762، 139.6503")
+        assertNotNull(parsed)
+        assertEquals(35.6762, parsed!!.first, 0.0001)
+        assertEquals(139.6503, parsed.second, 0.0001)
+        assertNull(IslamicRepository.parseCoordinates("95.0, 10.0")) // invalid latitude
+
+        val vm = NusukViewModel(appContext)
+        ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS)
+
+        // Search offline by Arabic city name
+        vm.updateLocationSearchQuery("طرابلس")
+        assertTrue(vm.uiState.value.locationSearchResults.any { it.nameAr.contains("طرابلس") })
+
+        // Search offline by pasted coordinates (e.g. from Maps)
+        vm.updateLocationSearchQuery("35.6762, 139.6503")
+        val coordResult = vm.uiState.value.locationSearchResults.firstOrNull()
+        assertNotNull(coordResult)
+        assertEquals(35.6762, coordResult!!.latitude, 0.001)
+
+        // Apply custom city/coordinates -> updates city name, declination, Qibla bearing, and reschedules alarms
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        shadowOf(alarmManager).scheduledAlarms.clear()
+
+        vm.selectCustomLocation("طوكيو", 35.6762, 139.6503)
+        val state = vm.uiState.value
+        assertEquals("طوكيو", state.settings.cityNameAr)
+        assertEquals(35.6762, state.settings.latitude, 0.001)
+        assertEquals(139.6503, state.settings.longitude, 0.001)
+        assertEquals(QiblaMath.calculateQiblaBearing(35.6762, 139.6503), state.qiblaBearingDeg, 0.01)
+        assertTrue("Alarms must immediately reschedule for custom location", shadowOf(alarmManager).scheduledAlarms.isNotEmpty())
     }
 }

@@ -33,6 +33,7 @@ import com.example.nativealarm.AdhanAlarmActivity
 import com.example.nativealarm.AlarmScheduler
 import com.example.nativealarm.FloatingBubbleService
 import com.example.nativealarm.PermissionHelper
+import com.example.network.GlobalPlaceResult
 import com.example.network.IslamicRepository
 import com.example.util.AdhanAudioCache
 import com.example.util.AdhanPreviewPlayer
@@ -49,6 +50,7 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,6 +63,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class NusukUiState(
@@ -88,9 +91,15 @@ data class NusukUiState(
     val distanceToKaabaKm: Double = 2850.0,
     val compassAzimuthDeg: Float? = null,
     val hasCompassSensor: Boolean = false,
+    val compassNeedsCalibration: Boolean = false,
+    val magneticDeclinationDeg: Float = 0f,
     val isQiblaAligned: Boolean = false,
     val isFetchingGps: Boolean = false,
     val gpsStatusMessage: String? = null,
+    val locationSearchQuery: String = "",
+    val locationSearchResults: List<GlobalPlaceResult> = emptyList(),
+    val isSearchingLocation: Boolean = false,
+    val locationSearchError: String? = null,
     val selectedAdhkarCategory: AdhkarCategory = AdhkarCategory.MORNING,
     val adhkarRemainingMap: Map<String, Int> = emptyMap(),
     val permissionAudit: PermissionAuditState = PermissionAuditState(),
@@ -106,6 +115,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     private val compassMonitor = CompassSensorMonitor(appContext)
 
     private var rawTimings: Map<PrayerKey, String> = emptyMap()
+    private var locationSearchJob: Job? = null
 
     private val _uiState = MutableStateFlow(NusukUiState())
     val uiState: StateFlow<NusukUiState> = _uiState.asStateFlow()
@@ -145,6 +155,12 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             OfflinePrayerCalculator.calculateTodayHijri(hijriOffsetDays = initialSettings.hijriOffsetDays)
         }
 
+        compassMonitor.updateLocation(initialSettings.latitude, initialSettings.longitude)
+        val initialDeclination = QiblaMath.calculateMagneticDeclinationDeg(
+            initialSettings.latitude,
+            initialSettings.longitude
+        )
+
         _uiState.value = NusukUiState(
             settings = initialSettings,
             hijriDate = initialHijri,
@@ -153,6 +169,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             qiblaBearingDeg = qiblaDeg,
             distanceToKaabaKm = distanceKm,
             hasCompassSensor = compassMonitor.hasCompassSensor,
+            magneticDeclinationDeg = initialDeclination,
             adhkarRemainingMap = initialAdhkarMap,
             permissionAudit = audit
         )
@@ -206,6 +223,11 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                         isQiblaAligned = aligned
                     )
                 }
+            }
+        }
+        viewModelScope.launch {
+            compassMonitor.needsCalibration.collect { needsCal ->
+                _uiState.update { it.copy(compassNeedsCalibration = needsCal) }
             }
         }
     }
@@ -670,14 +692,171 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun recomputeQibla(lat: Double, lon: Double) {
+        compassMonitor.updateLocation(lat, lon)
         val qiblaDeg = QiblaMath.calculateQiblaBearing(lat, lon)
         val distKm = QiblaMath.calculateDistanceKm(lat, lon)
+        val declination = QiblaMath.calculateMagneticDeclinationDeg(lat, lon)
         _uiState.update {
             it.copy(
                 qiblaBearingDeg = qiblaDeg,
-                distanceToKaabaKm = distKm
+                distanceToKaabaKm = distKm,
+                magneticDeclinationDeg = declination
             )
         }
+    }
+
+    fun updateLocationSearchQuery(query: String) {
+        val trimmed = query.trim()
+        locationSearchJob?.cancel()
+
+        if (trimmed.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    locationSearchQuery = query,
+                    locationSearchResults = emptyList(),
+                    isSearchingLocation = false,
+                    locationSearchError = null
+                )
+            }
+            return
+        }
+
+        // Instant local matches + direct coordinate parsing even while offline
+        val localMatches = NusukCatalog.cities.filter {
+            it.nameAr.contains(trimmed, ignoreCase = true) ||
+                it.countryAr.contains(trimmed, ignoreCase = true)
+        }.map {
+            GlobalPlaceResult(
+                nameAr = it.nameAr,
+                subtitleAr = "${it.countryAr} • قائمة مدن التطبيق",
+                latitude = it.latitude,
+                longitude = it.longitude
+            )
+        }
+
+        val parsedCoords = IslamicRepository.parseCoordinates(trimmed)?.let { (lat, lon) ->
+            GlobalPlaceResult(
+                nameAr = "موقع مخصص (${(lat * 1000).roundToInt() / 1000.0}, ${(lon * 1000).roundToInt() / 1000.0})",
+                subtitleAr = "إحداثيات مباشرة — اضغط للتطبيق",
+                latitude = lat,
+                longitude = lon
+            )
+        }
+
+        val immediate = buildList {
+            if (parsedCoords != null) add(parsedCoords)
+            addAll(localMatches)
+        }
+
+        _uiState.update {
+            it.copy(
+                locationSearchQuery = query,
+                locationSearchResults = immediate,
+                isSearchingLocation = trimmed.length >= 2 && parsedCoords == null,
+                locationSearchError = null
+            )
+        }
+
+        if (trimmed.length < 2 || parsedCoords != null) return
+
+        locationSearchJob = viewModelScope.launch {
+            delay(380L)
+            if (!AdhanAudioCache.isNetworkConnected(appContext)) {
+                _uiState.update {
+                    it.copy(
+                        isSearchingLocation = false,
+                        locationSearchError = if (immediate.isEmpty()) {
+                            "أنت غير متصل بالإنترنت — يمكنك اختيار مدينة من القائمة أو إدخال الإحداثيات يدوياً"
+                        } else null
+                    )
+                }
+                return@launch
+            }
+
+            val remote = runCatching { IslamicRepository.searchPlacesOnline(trimmed) }.getOrNull().orEmpty()
+            val finalRemote = if (remote.isNotEmpty()) {
+                remote
+            } else {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        Geocoder(appContext, Locale("ar"))
+                            .getFromLocationName(trimmed, 8)
+                            .orEmpty()
+                            .mapNotNull { addr ->
+                                val label = addr.locality ?: addr.subAdminArea ?: addr.adminArea ?: addr.featureName
+                                    ?: return@mapNotNull null
+                                val sub = listOfNotNull(addr.adminArea, addr.countryName)
+                                    .filter { it.isNotBlank() && it != label }
+                                    .distinct()
+                                    .joinToString(" • ")
+                                GlobalPlaceResult(
+                                    nameAr = label,
+                                    subtitleAr = sub.ifBlank { "نتيجة البحث العالمي" },
+                                    latitude = addr.latitude,
+                                    longitude = addr.longitude
+                                )
+                            }
+                    }.getOrDefault(emptyList())
+                }
+            }
+
+            val merged = (immediate + finalRemote).fold(mutableListOf<GlobalPlaceResult>()) { acc, item ->
+                val duplicate = acc.any { existing ->
+                    abs(existing.latitude - item.latitude) < 0.02 &&
+                        abs(existing.longitude - item.longitude) < 0.02 &&
+                        existing.nameAr == item.nameAr
+                }
+                if (!duplicate) acc.add(item)
+                acc
+            }
+
+            _uiState.update {
+                it.copy(
+                    locationSearchResults = merged,
+                    isSearchingLocation = false,
+                    locationSearchError = if (merged.isEmpty()) "لم يتم العثور على نتائج مطابقة — جرّب اسماً آخر أو أدخل الإحداثيات" else null
+                )
+            }
+        }
+    }
+
+    fun selectCustomLocation(nameAr: String, latitude: Double, longitude: Double) {
+        val safeLat = latitude.coerceIn(-89.9, 89.9)
+        val safeLon = longitude.coerceIn(-180.0, 180.0)
+        val cleanName = nameAr.trim().ifBlank {
+            "موقع مخصص (${(safeLat * 100).roundToInt() / 100.0}, ${(safeLon * 100).roundToInt() / 100.0})"
+        }
+        prefs.clearCachedTimings()
+        updateSettings {
+            it.copy(
+                cityId = "custom_${(safeLat * 100).roundToInt()}_${(safeLon * 100).roundToInt()}",
+                cityNameAr = cleanName,
+                latitude = safeLat,
+                longitude = safeLon,
+                isGpsActive = false
+            )
+        }
+        val updated = _uiState.value.settings
+        recomputeQibla(safeLat, safeLon)
+        rawTimings = OfflinePrayerCalculator.calculateToday(
+            latitude = safeLat,
+            longitude = safeLon,
+            methodId = updated.methodId,
+            asrSchool = updated.asrSchool,
+            hijriOffsetDays = updated.hijriOffsetDays
+        )
+        recomputeScheduleAndReschedule()
+        _uiState.update {
+            it.copy(
+                isFetchingGps = false,
+                gpsStatusMessage = "تم تحديد الموقع: $cleanName",
+                locationSearchQuery = "",
+                locationSearchResults = emptyList(),
+                locationSearchError = null
+            )
+        }
+        refreshPrayerTimes()
     }
 
     fun toggle24HourFormat() {
