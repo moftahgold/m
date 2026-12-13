@@ -56,6 +56,7 @@ import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowMediaPlayer
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowNotificationManager
+import org.robolectric.shadows.ShadowSettings
 import org.robolectric.shadows.util.DataSource
 import java.io.File
 import java.util.Calendar
@@ -776,5 +777,76 @@ class AdhanAndPhoneStatesSuiteTest {
         assertEquals(139.6503, state.settings.longitude, 0.001)
         assertEquals(QiblaMath.calculateQiblaBearing(35.6762, 139.6503), state.qiblaBearingDeg, 0.01)
         assertTrue("Alarms must immediately reschedule for custom location", shadowOf(alarmManager).scheduledAlarms.isNotEmpty())
+    }
+
+    @Test
+    fun `diagnostic 5s adhan and bubble system tests schedule via AlarmManager and trigger real receivers`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        ShadowSettings.setCanDrawOverlays(true)
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val shadowAlarm = shadowOf(alarmManager)
+
+        AlarmScheduler.rescheduleAll(appContext)
+        val diag = AlarmScheduler.inspectScheduledAlarms(appContext)
+        assertTrue(diag.canScheduleExactAlarms)
+        assertEquals(5, diag.scheduledAdhanCount)
+        assertEquals(5, diag.scheduledPreReminderCount)
+        assertEquals(2, diag.scheduledBubbleCount)
+
+        // Schedule 5s real Adhan diagnostic test
+        val adhanTestResult = AlarmScheduler.scheduleDiagnosticAdhanTest(appContext, delaySeconds = 5)
+        assertTrue(adhanTestResult.usedExactAlarm)
+        val hasAdhanTestAlarm = shadowAlarm.scheduledAlarms.any { alarm ->
+            shadowOf(alarm.operation).savedIntent.action == AlarmScheduler.ACTION_TEST_ADHAN_ALARM
+        }
+        assertTrue("5s real Adhan test must be scheduled in AlarmManager", hasAdhanTestAlarm)
+
+        // Fire the diagnostic Adhan broadcast and confirm AdhanAlarmService starts with EXTRA_IS_TEST=true
+        AlarmReceiver().onReceive(
+            appContext,
+            Intent(appContext, AlarmReceiver::class.java).apply {
+                action = AlarmScheduler.ACTION_TEST_ADHAN_ALARM
+                putExtra(AlarmScheduler.EXTRA_PRAYER_KEY, PrayerKey.ASR.name)
+            }
+        )
+        val startedAdhan = shadowOf(appContext).nextStartedService
+        assertNotNull(startedAdhan)
+        assertEquals(AdhanAlarmService::class.java.name, startedAdhan.component?.className)
+        assertTrue(startedAdhan.getBooleanExtra(AdhanAlarmActivity.EXTRA_IS_TEST, false))
+
+        // Schedule and fire 5s real Bubble diagnostic test
+        val bubbleTestResult = AlarmScheduler.scheduleDiagnosticBubbleTest(appContext, delaySeconds = 5)
+        assertTrue(bubbleTestResult.usedExactAlarm)
+        AlarmReceiver().onReceive(
+            appContext,
+            Intent(appContext, AlarmReceiver::class.java).apply {
+                action = AlarmScheduler.ACTION_TEST_ADHKAR_BUBBLE
+                putExtra(AlarmScheduler.EXTRA_ADHKAR_CATEGORY, "morning")
+            }
+        )
+        val startedBubble = shadowOf(appContext).nextStartedService
+        assertNotNull(startedBubble)
+        assertEquals(com.example.nativealarm.FloatingBubbleService::class.java.name, startedBubble.component?.className)
+    }
+
+    @Test
+    fun `permission audit reflects blocked alarms when exact alarm or notifications are denied and reschedules when fixed`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        shadowOf(appContext).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        val vm = NusukViewModel(appContext)
+        ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+        assertFalse("criticalAlarmsReady must be false when exact alarm & notifications denied", vm.uiState.value.permissionAudit.criticalAlarmsReady)
+
+        // User grants permissions in Settings and returns to app (ON_RESUME -> refreshPermissionAudit)
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        shadowOf(appContext).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        shadowOf(alarmManager).scheduledAlarms.clear()
+
+        vm.refreshPermissionAudit()
+        assertTrue("criticalAlarmsReady must be true once granted", vm.uiState.value.permissionAudit.criticalAlarmsReady)
+        assertTrue("Alarms must reschedule immediately on resume", shadowOf(alarmManager).scheduledAlarms.isNotEmpty())
+        assertTrue(vm.uiState.value.diagnosticSummaryText.contains("5 أذان"))
     }
 }

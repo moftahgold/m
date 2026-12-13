@@ -64,6 +64,7 @@ class AdhanAlarmService : Service() {
         val prayerName = intent?.getStringExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME) ?: "الفجر"
         val muezzinId = intent?.getStringExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID) ?: settings.muezzinId
         val cityName = intent?.getStringExtra(AdhanAlarmActivity.EXTRA_CITY_NAME) ?: settings.cityNameAr
+        val isTest = intent?.getBooleanExtra(AdhanAlarmActivity.EXTRA_IS_TEST, false) ?: false
         val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == muezzinId }
             ?: NusukCatalog.muezzins.first()
 
@@ -76,7 +77,7 @@ class AdhanAlarmService : Service() {
             putExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME, prayerName)
             putExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID, muezzin.id)
             putExtra(AdhanAlarmActivity.EXTRA_CITY_NAME, cityName)
-            putExtra(AdhanAlarmActivity.EXTRA_IS_TEST, false)
+            putExtra(AdhanAlarmActivity.EXTRA_IS_TEST, isTest)
             putExtra(AdhanAlarmActivity.EXTRA_MANAGED_BY_SERVICE, true)
         }
 

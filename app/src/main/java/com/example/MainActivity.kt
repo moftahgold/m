@@ -279,7 +279,9 @@ class MainActivity : ComponentActivity() {
                                             onOpenSurahAlKahf = viewModel::openSurahAlKahf,
                                             onOpenMushafPage = viewModel::handleIncomingMushafIntent,
                                             onOpenKhatmah = { viewModel.selectTab(NusukTab.MUSHAF) },
-                                            onOpenTasbih = viewModel::openTasbihScreen
+                                            onOpenTasbih = viewModel::openTasbihScreen,
+                                            onOpenPermissionsDialog = viewModel::openPermissionsDialog,
+                                            onOpenAlarmDiagnostics = { viewModel.selectTab(NusukTab.SETTINGS) }
                                         )
 
                                         NusukTab.MUSHAF -> MushafScreen(
@@ -336,6 +338,8 @@ class MainActivity : ComponentActivity() {
                                             onSendPermissionGuides = viewModel::sendPermissionGuideNotificationsNow,
                                             onTestOverlayBubble = viewModel::triggerFloatingBubbleTest,
                                             onTestFullScreenAdhan = viewModel::launchFullScreenAdhanPreview,
+                                            onTestRealAdhan5s = viewModel::scheduleRealSystemAdhanTest5s,
+                                            onTestRealBubble5s = { viewModel.scheduleRealSystemBubbleTest5s("morning") },
                                             onSelectThemePreset = viewModel::selectThemePreset,
                                             onSelectPatternStyle = viewModel::selectPatternStyle,
                                             onSetDarkMode = viewModel::setDarkMode,
@@ -357,6 +361,9 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onOpenOemAutoStart = {
                                                 PermissionHelper.openOemAutoStartSettings(context)
+                                            },
+                                            onOpenXiaomiPopupPermissions = {
+                                                PermissionHelper.openXiaomiBackgroundPopupPermissions(context)
                                             },
                                             onAdjustPrayerOffset = viewModel::adjustPrayerTimeOffset,
                                             onResetSinglePrayerOffset = { key -> viewModel.setPrayerTimeOffset(key, 0) },
@@ -414,6 +421,12 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenBatterySettings = {
                                 PermissionHelper.openBatteryOptimizationSettings(context)
+                            },
+                            onOpenOemAutoStart = {
+                                PermissionHelper.openOemAutoStartSettings(context)
+                            },
+                            onOpenXiaomiPopupPermissions = {
+                                PermissionHelper.openXiaomiBackgroundPopupPermissions(context)
                             },
                             onSendGuideNotifications = viewModel::sendPermissionGuideNotificationsNow,
                             onDismiss = viewModel::dismissPermissionsDialog

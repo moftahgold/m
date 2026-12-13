@@ -153,6 +153,13 @@ object PermissionHelper {
         )
     }
 
+    fun isXiaomiFamily(): Boolean {
+        val m = Build.MANUFACTURER.orEmpty().lowercase()
+        val brand = Build.BRAND.orEmpty().lowercase()
+        return m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") ||
+            brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco")
+    }
+
     fun manufacturerDisplayName(): String {
         val m = Build.MANUFACTURER.orEmpty().trim()
         return if (m.isBlank()) "Android" else m.replaceFirstChar { it.uppercase() }
@@ -162,9 +169,9 @@ object PermissionHelper {
         val m = Build.MANUFACTURER.orEmpty().lowercase()
         return when {
             m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") ->
-                "أجهزة شاومي (MIUI / HyperOS): فعّل «التشغيل التلقائي» واختر «بلا قيود» في موفر البطارية لضمان عمل الأذان."
+                "أجهزة شاومي (MIUI / HyperOS): لضمان الأذان والفقاعات، فعّل 1) التشغيل التلقائي 2) البطارية: لا توجد قيود 3) أذونات أخرى: العرض على شاشة القفل + النوافذ المنبثقة أثناء التشغيل بالخلفية."
             m.contains("huawei") || m.contains("honor") ->
-                "أجهزة هواوي وهونر: أوقف «إدارة التطبيقات تلقائياً» في إعدادات البطارية، وفعّل التشغيل في الخلفية."
+                "أجهزة هواوي وهونر: أوقف «إدارة التطبيقات تلقائياً» في إعدادات البطارية، وفعّل التشغيل في الخلفية والتشغيل التلقائي."
             m.contains("oppo") || m.contains("realme") || m.contains("oneplus") ->
                 "أجهزة أوبو وريلمي وون بلس: فعّل «السماح بالنشاط في الخلفية» و«التشغيل التلقائي» من إدارة البطارية."
             m.contains("vivo") || m.contains("iqoo") ->
@@ -174,7 +181,7 @@ object PermissionHelper {
             m.contains("tecno") || m.contains("infinix") || m.contains("itel") ->
                 "أجهزة تكنو وإنفنكس: فعّل «التشغيل التلقائي» واستثنِ التطبيق من توفير البطارية."
             else ->
-                "لضمان عمل الأذان والويدجت بدقة على جميع الإصدارات، استثنِ التطبيق من تحسينات البطارية."
+                "لضمان عمل الأذان والفقاعات بدقة على جميع الإصدارات، فعّل الإشعارات والمنبهات الدقيقة واستثنِ التطبيق من تحسينات البطارية."
         }
     }
 
@@ -281,11 +288,47 @@ object PermissionHelper {
     }
 
     fun openBatteryOptimizationSettings(context: Context) {
-        safeLaunchIntent(
-            context,
-            batteryOptimizationListIntent(),
+        val candidates = buildList {
+            if (isXiaomiFamily()) {
+                add(
+                    Intent().apply {
+                        component = ComponentName(
+                            "com.miui.powerkeeper",
+                            "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"
+                        )
+                        putExtra("package_name", context.packageName)
+                        putExtra("package_label", context.getString(R.string.app_name))
+                    }
+                )
+            }
+            add(batteryOptimizationListIntent())
+            add(appDetailsSettingsIntent(context))
+        }
+        safeLaunchIntent(context, *candidates.toTypedArray())
+    }
+
+    fun openXiaomiBackgroundPopupPermissions(context: Context) {
+        val candidates = arrayOf(
+            Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+                setClassName(
+                    "com.miui.securitycenter",
+                    "com.miui.permcenter.permissions.PermissionsEditorActivity"
+                )
+                putExtra("extra_pkgname", context.packageName)
+            },
+            Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+                setClassName(
+                    "com.miui.securitycenter",
+                    "com.miui.permcenter.permissions.AppPermissionsEditorActivity"
+                )
+                putExtra("extra_pkgname", context.packageName)
+            },
+            Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+                putExtra("extra_pkgname", context.packageName)
+            },
             appDetailsSettingsIntent(context)
         )
+        safeLaunchIntent(context, *candidates)
     }
 
     fun openOemAutoStartSettings(context: Context) {

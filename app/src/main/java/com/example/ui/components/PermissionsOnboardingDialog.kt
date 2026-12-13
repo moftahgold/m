@@ -20,6 +20,8 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.OpenInNew
 import com.example.nativealarm.PermissionHelper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,6 +49,8 @@ fun PermissionsOnboardingDialog(
     onOpenExactAlarmSettings: () -> Unit,
     onOpenFullScreenIntentSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
+    onOpenOemAutoStart: () -> Unit = {},
+    onOpenXiaomiPopupPermissions: () -> Unit = {},
     onSendGuideNotifications: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -66,7 +70,7 @@ fun PermissionsOnboardingDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "لضمان عمل الأذان في وقته وظهور فقاعة الأذكار العائمة وتحديد القبلة بدقة، يمكنك تفعيل الصلاحيات التالية أو متابعة خطواتها عبر إشعارات الدليل:",
+                    text = "لضمان عمل الأذان في وقته وظهور فقاعة الأذكار العائمة وتحديد القبلة بدقة، فعّل الصلاحيات الأساسية التالية:",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -74,19 +78,28 @@ fun PermissionsOnboardingDialog(
                 PermissionRowItem(
                     icon = Icons.Rounded.Notifications,
                     title = "الإشعارات والتنبيهات",
-                    subtitle = "لتنبيهات الصلاة ودليل تفعيل الصلاحيات",
+                    subtitle = "لتنبيهات قبل الصلاة والأذكار وصوت الأذان",
                     granted = audit.notificationsGranted,
                     testTag = "perm_dialog_notifications_btn",
                     onClick = onRequestNotifications
                 )
 
                 PermissionRowItem(
-                    icon = Icons.Rounded.LocationOn,
-                    title = "الموقع الجغرافي (GPS)",
-                    subtitle = "لحساب مواقيت الصلاة واتجاه القبلة لمدينتك",
-                    granted = audit.locationGranted,
-                    testTag = "perm_dialog_location_btn",
-                    onClick = onRequestLocation
+                    icon = Icons.Rounded.Alarm,
+                    title = "المنبهات والتذكيرات الدقيقة",
+                    subtitle = "أساسي في أندرويد 14+ لتشغيل الأذان في الثانية الدقيقة",
+                    granted = audit.exactAlarmGranted,
+                    testTag = "perm_dialog_exact_alarm_btn",
+                    onClick = onOpenExactAlarmSettings
+                )
+
+                PermissionRowItem(
+                    icon = Icons.Rounded.Fullscreen,
+                    title = "نافذة الأذان بملء الشاشة",
+                    subtitle = "لفتح شاشة الأذان على شاشة القفل تلقائياً",
+                    granted = audit.fullScreenIntentGranted,
+                    testTag = "perm_dialog_fullscreen_btn",
+                    onClick = onOpenFullScreenIntentSettings
                 )
 
                 PermissionRowItem(
@@ -99,31 +112,44 @@ fun PermissionsOnboardingDialog(
                 )
 
                 PermissionRowItem(
-                    icon = Icons.Rounded.Alarm,
-                    title = "المنبهات والتذكيرات الدقيقة",
-                    subtitle = "لتشغيل الأذان في الثانية الدقيقة لدخول الوقت",
-                    granted = audit.exactAlarmGranted,
-                    testTag = "perm_dialog_exact_alarm_btn",
-                    onClick = onOpenExactAlarmSettings
-                )
-
-                PermissionRowItem(
-                    icon = Icons.Rounded.Fullscreen,
-                    title = "نافذة الأذان بملء الشاشة",
-                    subtitle = "لفتح شاشة الأذان والتحكم بالصوت على شاشة القفل",
-                    granted = audit.fullScreenIntentGranted,
-                    testTag = "perm_dialog_fullscreen_btn",
-                    onClick = onOpenFullScreenIntentSettings
+                    icon = Icons.Rounded.LocationOn,
+                    title = "الموقع الجغرافي (GPS)",
+                    subtitle = "لحساب مواقيت الصلاة واتجاه القبلة لمدينتك",
+                    granted = audit.locationGranted,
+                    testTag = "perm_dialog_location_btn",
+                    onClick = onRequestLocation
                 )
 
                 PermissionRowItem(
                     icon = Icons.Rounded.BatterySaver,
                     title = "استثناء البطارية (${PermissionHelper.manufacturerDisplayName()})",
-                    subtitle = PermissionHelper.oemCompatibilityHint(),
+                    subtitle = "اختر «لا توجد قيود / غير مقيد» لمنع إغلاق الأذان في الخلفية",
                     granted = audit.batteryOptimizationExempt,
                     testTag = "perm_dialog_battery_btn",
                     onClick = onOpenBatterySettings
                 )
+
+                PermissionRowItem(
+                    icon = Icons.Rounded.PhoneAndroid,
+                    title = "التشغيل التلقائي (${PermissionHelper.manufacturerDisplayName()})",
+                    subtitle = PermissionHelper.oemCompatibilityHint(),
+                    granted = false,
+                    buttonLabel = "فتح",
+                    testTag = "perm_dialog_autostart_btn",
+                    onClick = onOpenOemAutoStart
+                )
+
+                if (PermissionHelper.isXiaomiFamily()) {
+                    PermissionRowItem(
+                        icon = Icons.Rounded.OpenInNew,
+                        title = "أذونات شاومي الإضافية (مهم)",
+                        subtitle = "فعّل «العرض على شاشة القفل» و«عرض النوافذ المنبثقة أثناء التشغيل بالخلفية»",
+                        granted = false,
+                        buttonLabel = "فتح",
+                        testTag = "perm_dialog_xiaomi_popup_btn",
+                        onClick = onOpenXiaomiPopupPermissions
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(4.dp))
                 FilledTonalButton(
@@ -169,6 +195,7 @@ private fun PermissionRowItem(
     subtitle: String,
     granted: Boolean,
     testTag: String,
+    buttonLabel: String = "تفعيل",
     onClick: () -> Unit
 ) {
     Surface(
@@ -218,7 +245,7 @@ private fun PermissionRowItem(
                         .height(40.dp)
                         .testTag(testTag)
                 ) {
-                    Text("تفعيل", style = MaterialTheme.typography.labelMedium)
+                    Text(buttonLabel, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

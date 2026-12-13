@@ -47,40 +47,59 @@ class AlarmReceiver : BroadcastReceiver() {
                 AlarmScheduler.ACTION_PRAYER_ADHAN -> {
                     val keyName = intent.getStringExtra(AlarmScheduler.EXTRA_PRAYER_KEY)
                     val prayerKey = PrayerKey.entries.firstOrNull { it.name == keyName } ?: PrayerKey.FAJR
-                    triggerAdhanAlarm(context, prayerKey)
-                    AlarmScheduler.rescheduleAll(
-                        context = context,
-                        justFiredPrayerKey = prayerKey
-                    )
-                    NusukPrayerWidgetProvider.requestUpdate(context)
+                    runCatching { triggerAdhanAlarm(context, prayerKey, isTest = false) }
+                    runCatching {
+                        AlarmScheduler.rescheduleAll(
+                            context = context,
+                            justFiredPrayerKey = prayerKey
+                        )
+                    }
+                    runCatching { NusukPrayerWidgetProvider.requestUpdate(context) }
+                }
+
+                AlarmScheduler.ACTION_TEST_ADHAN_ALARM -> {
+                    val keyName = intent.getStringExtra(AlarmScheduler.EXTRA_PRAYER_KEY)
+                    val prayerKey = PrayerKey.entries.firstOrNull { it.name == keyName } ?: PrayerKey.ASR
+                    runCatching { triggerAdhanAlarm(context, prayerKey, isTest = true) }
                 }
 
                 AlarmScheduler.ACTION_PRE_PRAYER_REMINDER -> {
                     val keyName = intent.getStringExtra(AlarmScheduler.EXTRA_PRAYER_KEY)
                     val prayerKey = PrayerKey.entries.firstOrNull { it.name == keyName } ?: PrayerKey.FAJR
                     val minutes = intent.getIntExtra(AlarmScheduler.EXTRA_PRE_REMINDER_MINUTES, 10)
-                    triggerPrePrayerReminder(context, prayerKey, minutes)
-                    AlarmScheduler.rescheduleAll(
-                        context = context,
-                        justFiredPrePrayerKey = prayerKey
-                    )
+                    runCatching { triggerPrePrayerReminder(context, prayerKey, minutes) }
+                    runCatching {
+                        AlarmScheduler.rescheduleAll(
+                            context = context,
+                            justFiredPrePrayerKey = prayerKey
+                        )
+                    }
                 }
 
                 AlarmScheduler.ACTION_ADHKAR_BUBBLE -> {
                     val category = intent.getStringExtra(AlarmScheduler.EXTRA_ADHKAR_CATEGORY) ?: "morning"
-                    triggerAdhkarBubble(context, category)
-                    AlarmScheduler.rescheduleAll(
-                        context = context,
-                        justFiredAdhkarCategory = category
-                    )
+                    runCatching { triggerAdhkarBubble(context, category) }
+                    runCatching {
+                        AlarmScheduler.rescheduleAll(
+                            context = context,
+                            justFiredAdhkarCategory = category
+                        )
+                    }
+                }
+
+                AlarmScheduler.ACTION_TEST_ADHKAR_BUBBLE -> {
+                    val category = intent.getStringExtra(AlarmScheduler.EXTRA_ADHKAR_CATEGORY) ?: "morning"
+                    runCatching { triggerAdhkarBubble(context, category) }
                 }
 
                 AlarmScheduler.ACTION_FRIDAY_KAHF -> {
-                    triggerFridayKahfReminder(context)
-                    AlarmScheduler.rescheduleAll(
-                        context = context,
-                        justFiredKahf = true
-                    )
+                    runCatching { triggerFridayKahfReminder(context) }
+                    runCatching {
+                        AlarmScheduler.rescheduleAll(
+                            context = context,
+                            justFiredKahf = true
+                        )
+                    }
                 }
             }
         } finally {
@@ -167,9 +186,9 @@ class AlarmReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun triggerAdhanAlarm(context: Context, prayerKey: PrayerKey) {
+    private fun triggerAdhanAlarm(context: Context, prayerKey: PrayerKey, isTest: Boolean = false) {
         val settings = NusukPreferences(context).load()
-        if (!settings.autoAdhanEnabled || !settings.isPrayerAdhanEnabled(prayerKey)) {
+        if (!isTest && (!settings.autoAdhanEnabled || !settings.isPrayerAdhanEnabled(prayerKey))) {
             return
         }
         val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
@@ -180,6 +199,7 @@ class AlarmReceiver : BroadcastReceiver() {
             putExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME, prayerKey.nameAr)
             putExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID, muezzin.id)
             putExtra(AdhanAlarmActivity.EXTRA_CITY_NAME, settings.cityNameAr)
+            putExtra(AdhanAlarmActivity.EXTRA_IS_TEST, isTest)
         }
 
         val serviceStarted = runCatching {
@@ -192,8 +212,13 @@ class AlarmReceiver : BroadcastReceiver() {
         } else {
             true
         }
+        val canExact = AlarmScheduler.canUseExactAlarms(context)
+        val batteryExempt = runCatching {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        }.getOrDefault(false)
 
-        if (!serviceStarted || !canFullScreen) {
+        if (!serviceStarted || !canFullScreen || (!canExact && !batteryExempt)) {
             val alarmIntent = Intent(context, AdhanAlarmActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -203,7 +228,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 putExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME, prayerKey.nameAr)
                 putExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID, muezzin.id)
                 putExtra(AdhanAlarmActivity.EXTRA_CITY_NAME, settings.cityNameAr)
-                putExtra(AdhanAlarmActivity.EXTRA_IS_TEST, false)
+                putExtra(AdhanAlarmActivity.EXTRA_IS_TEST, isTest)
                 putExtra(AdhanAlarmActivity.EXTRA_MANAGED_BY_SERVICE, serviceStarted)
             }
 
@@ -242,7 +267,9 @@ class AlarmReceiver : BroadcastReceiver() {
 
             val notification = NotificationCompat.Builder(context, fallbackChannel)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("حان الآن موعد أذان ${prayerKey.nameAr}")
+                .setContentTitle(
+                    if (isTest) "اختبار منبه الأذان (${prayerKey.nameAr})" else "حان الآن موعد أذان ${prayerKey.nameAr}"
+                )
                 .setContentText("${muezzin.nameAr} • ${settings.cityNameAr}")
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -252,7 +279,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 .setContentIntent(fullScreenPending)
                 .build()
 
-            nm.notify(fallbackId, notification)
+            runCatching { nm.notify(fallbackId, notification) }
 
             if (!serviceStarted) {
                 val sent = runCatching {
@@ -298,7 +325,7 @@ class AlarmReceiver : BroadcastReceiver() {
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
-        nm.notify(3500 + prayerKey.ordinal, notification)
+        runCatching { nm.notify(3500 + prayerKey.ordinal, notification) }
     }
 
     private fun triggerFridayKahfReminder(context: Context) {
@@ -321,7 +348,7 @@ class AlarmReceiver : BroadcastReceiver() {
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
-        nm.notify(4050, notification)
+        runCatching { nm.notify(4050, notification) }
     }
 
     private fun triggerAdhkarBubble(context: Context, category: String) {
@@ -332,6 +359,10 @@ class AlarmReceiver : BroadcastReceiver() {
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isLockedOrScreenOff = (km?.isKeyguardLocked == true) || (pm?.isInteractive == false)
+        val batteryExempt = runCatching {
+            pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+        }.getOrDefault(false)
+        val canExact = AlarmScheduler.canUseExactAlarms(context)
 
         val startedOverlayService = if (Settings.canDrawOverlays(context)) {
             runCatching {
@@ -344,7 +375,7 @@ class AlarmReceiver : BroadcastReceiver() {
             false
         }
 
-        if (!startedOverlayService || isLockedOrScreenOff) {
+        if (!startedOverlayService || isLockedOrScreenOff || (!canExact && !batteryExempt)) {
             postAdhkarFallbackNotification(context, category)
         }
     }
@@ -377,7 +408,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 .setContentIntent(pi)
                 .addAction(0, "فتح الأذكار", pi)
                 .build()
-            nm.notify(notifId, n)
+            runCatching { nm.notify(notifId, n) }
         }
     }
 }

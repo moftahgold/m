@@ -186,6 +186,13 @@ data class PermissionAuditState(
     val allGranted: Boolean
         get() = notificationsGranted && locationGranted && overlayGranted &&
             exactAlarmGranted && fullScreenIntentGranted
+
+    val criticalAlarmsReady: Boolean
+        get() = notificationsGranted && exactAlarmGranted
+
+    val fullBackgroundReady: Boolean
+        get() = notificationsGranted && exactAlarmGranted &&
+            fullScreenIntentGranted && batteryOptimizationExempt
 }
 
 object NusukCatalog {

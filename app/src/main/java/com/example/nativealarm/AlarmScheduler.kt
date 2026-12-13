@@ -17,9 +17,24 @@ object AlarmScheduler {
     const val ACTION_ADHKAR_BUBBLE = "com.example.nusuk.ACTION_ADHKAR_BUBBLE"
     const val ACTION_FRIDAY_KAHF = "com.example.nusuk.ACTION_FRIDAY_KAHF"
     const val ACTION_DAILY_REFRESH = "com.example.nusuk.ACTION_DAILY_REFRESH"
+    const val ACTION_TEST_ADHAN_ALARM = "com.example.nusuk.ACTION_TEST_ADHAN_ALARM"
+    const val ACTION_TEST_ADHKAR_BUBBLE = "com.example.nusuk.ACTION_TEST_ADHKAR_BUBBLE"
     const val EXTRA_PRAYER_KEY = "extra_prayer_key"
     const val EXTRA_PRE_REMINDER_MINUTES = "extra_pre_reminder_minutes"
     const val EXTRA_ADHKAR_CATEGORY = "extra_adhkar_category"
+
+    data class DiagnosticAlarmScheduleResult(
+        val scheduledAtMillis: Long,
+        val usedExactAlarm: Boolean
+    )
+
+    data class AlarmDiagnosticSummary(
+        val canScheduleExactAlarms: Boolean,
+        val scheduledAdhanCount: Int,
+        val scheduledPreReminderCount: Int,
+        val scheduledBubbleCount: Int,
+        val summaryLineAr: String
+    )
 
     private fun prayerRequestCode(key: PrayerKey): Int = 100 + key.ordinal
     private fun preReminderRequestCode(key: PrayerKey): Int = 150 + key.ordinal
@@ -27,6 +42,122 @@ object AlarmScheduler {
     private const val REQ_EVENING_ADHKAR = 202
     private const val REQ_FRIDAY_KAHF = 205
     private const val REQ_DAILY_REFRESH = 210
+    private const val REQ_DIAGNOSTIC_ADHAN = 221
+    private const val REQ_DIAGNOSTIC_BUBBLE = 222
+
+    fun canUseExactAlarms(context: Context): Boolean {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+    }
+
+    fun scheduleDiagnosticAdhanTest(
+        context: Context,
+        prayerKey: PrayerKey = PrayerKey.ASR,
+        delaySeconds: Int = 5
+    ): DiagnosticAlarmScheduleResult {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val canExact = canUseExactAlarms(context)
+        val triggerMillis = System.currentTimeMillis() + (delaySeconds.coerceIn(2, 60) * 1000L)
+        val op = PendingIntent.getBroadcast(
+            context,
+            REQ_DIAGNOSTIC_ADHAN,
+            Intent(context, AlarmReceiver::class.java).apply {
+                action = ACTION_TEST_ADHAN_ALARM
+                putExtra(EXTRA_PRAYER_KEY, prayerKey.name)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleExactOrFallback(
+            context = context,
+            alarmManager = alarmManager,
+            triggerMillis = triggerMillis,
+            requestCode = REQ_DIAGNOSTIC_ADHAN,
+            operation = op,
+            canExact = canExact
+        )
+        return DiagnosticAlarmScheduleResult(triggerMillis, canExact)
+    }
+
+    fun scheduleDiagnosticBubbleTest(
+        context: Context,
+        category: String = "morning",
+        delaySeconds: Int = 5
+    ): DiagnosticAlarmScheduleResult {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val canExact = canUseExactAlarms(context)
+        val triggerMillis = System.currentTimeMillis() + (delaySeconds.coerceIn(2, 60) * 1000L)
+        val op = PendingIntent.getBroadcast(
+            context,
+            REQ_DIAGNOSTIC_BUBBLE,
+            Intent(context, AlarmReceiver::class.java).apply {
+                action = ACTION_TEST_ADHKAR_BUBBLE
+                putExtra(EXTRA_ADHKAR_CATEGORY, category)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleExactOrFallback(
+            context = context,
+            alarmManager = alarmManager,
+            triggerMillis = triggerMillis,
+            requestCode = REQ_DIAGNOSTIC_BUBBLE,
+            operation = op,
+            canExact = canExact
+        )
+        return DiagnosticAlarmScheduleResult(triggerMillis, canExact)
+    }
+
+    fun inspectScheduledAlarms(context: Context): AlarmDiagnosticSummary {
+        val canExact = canUseExactAlarms(context)
+        val adhanCount = PrayerKey.entries.filter { it.hasAdhan }.count { key ->
+            PendingIntent.getBroadcast(
+                context,
+                prayerRequestCode(key),
+                Intent(context, AlarmReceiver::class.java).apply {
+                    action = ACTION_PRAYER_ADHAN
+                    putExtra(EXTRA_PRAYER_KEY, key.name)
+                },
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            ) != null
+        }
+        val preCount = PrayerKey.entries.filter { it.hasAdhan }.count { key ->
+            PendingIntent.getBroadcast(
+                context,
+                preReminderRequestCode(key),
+                Intent(context, AlarmReceiver::class.java).apply {
+                    action = ACTION_PRE_PRAYER_REMINDER
+                    putExtra(EXTRA_PRAYER_KEY, key.name)
+                },
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            ) != null
+        }
+        val bubbleCount = listOf(
+            REQ_MORNING_ADHKAR to "morning",
+            REQ_EVENING_ADHKAR to "evening"
+        ).count { (reqCode, cat) ->
+            PendingIntent.getBroadcast(
+                context,
+                reqCode,
+                Intent(context, AlarmReceiver::class.java).apply {
+                    action = ACTION_ADHKAR_BUBBLE
+                    putExtra(EXTRA_ADHKAR_CATEGORY, cat)
+                },
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            ) != null
+        }
+        val modeText = if (canExact) "دقيق (AlarmClock)" else "مقيّد (منبه غير دقيق لغياب الإذن)"
+        val summaryLine = "مجدول: $adhanCount أذان • $preCount تنبيه مسبق • $bubbleCount فقاعة ($modeText)"
+        return AlarmDiagnosticSummary(
+            canScheduleExactAlarms = canExact,
+            scheduledAdhanCount = adhanCount,
+            scheduledPreReminderCount = preCount,
+            scheduledBubbleCount = bubbleCount,
+            summaryLineAr = summaryLine
+        )
+    }
 
     fun ensureDailyRefreshScheduled(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager

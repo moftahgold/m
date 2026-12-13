@@ -25,13 +25,18 @@
 -keepattributes InnerClasses,EnclosingMethod
 -keepattributes *Annotation*
 
-# Preserve all network DTOs, data models, and catalog classes
+# Preserve all network DTOs, data models, catalog, alarm receivers, services, and widget classes
 -keep class com.example.network.** { *; }
 -keep class com.example.model.** { *; }
 -keep class com.example.data.** { *; }
+-keep class com.example.nativealarm.** { *; }
+-keep class com.example.widget.** { *; }
 -keep class ly.zadalmuslim.app.network.** { *; }
 -keep class ly.zadalmuslim.app.model.** { *; }
 -keep class ly.zadalmuslim.app.data.** { *; }
+-keep class * extends android.content.BroadcastReceiver
+-keep class * extends android.app.Service
+-keep class * extends android.appwidget.AppWidgetProvider
 
 # Moshi codegen & reflection
 -keep @com.squareup.moshi.JsonClass class * { *; }

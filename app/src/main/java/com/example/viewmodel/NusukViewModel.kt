@@ -103,6 +103,7 @@ data class NusukUiState(
     val selectedAdhkarCategory: AdhkarCategory = AdhkarCategory.MORNING,
     val adhkarRemainingMap: Map<String, Int> = emptyMap(),
     val permissionAudit: PermissionAuditState = PermissionAuditState(),
+    val diagnosticSummaryText: String = "",
     val showPermissionsOnboardingDialog: Boolean = false,
     val snackbarMessage: String? = null
 )
@@ -176,6 +177,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
         // Immediately schedule prayer alarms + Kahf + Adhkar on launch (works even offline on first launch)
         AlarmScheduler.rescheduleAll(appContext, rawTimings)
+        updateAlarmDiagnostics()
         prefetchSelectedMuezzinAudio(initialSettings.muezzinId)
 
         observeAudioFlows()
@@ -377,6 +379,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                     longitude = latestSettings.longitude
                 )
                 AlarmScheduler.rescheduleAll(appContext, result.timings)
+                updateAlarmDiagnostics()
                 NusukPrayerWidgetProvider.requestUpdate(appContext)
                 prefetchSelectedMuezzinAudio(latestSettings.muezzinId)
                 val computed = PrayerTimeFormatter.computeSchedule(
@@ -877,6 +880,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings { it.copy(muezzinId = muezzinId) }
         prefetchSelectedMuezzinAudio(muezzinId)
         AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
+        updateAlarmDiagnostics()
     }
 
     fun toggleMuezzinPreview(muezzinId: String? = null) {
@@ -894,6 +898,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoAdhanEnabled(enabled: Boolean) {
         updateSettings { it.copy(autoAdhanEnabled = enabled) }
         AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
+        updateAlarmDiagnostics()
     }
 
     fun setPrayerAdhanEnabled(key: PrayerKey, enabled: Boolean) {
@@ -904,11 +909,13 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             snapshot.copy(prayerAdhanEnabledMap = updatedMap)
         }
         AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
+        updateAlarmDiagnostics()
     }
 
     fun setPrayerPreReminderMinutes(minutes: Int) {
         updateSettings { it.copy(prayerPreReminderMinutes = minutes.coerceIn(0, 30)) }
         AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
+        updateAlarmDiagnostics()
     }
 
     fun adjustPrayerTimeOffset(key: PrayerKey, deltaMinutes: Int) {
@@ -952,12 +959,14 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
+        updateAlarmDiagnostics()
         NusukPrayerWidgetProvider.requestUpdate(appContext)
     }
 
     fun setFridayKahfReminderEnabled(enabled: Boolean) {
         updateSettings { it.copy(fridayKahfReminderEnabled = enabled) }
         AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
+        updateAlarmDiagnostics()
     }
 
     fun togglePrayerCompletedToday(key: PrayerKey) {
@@ -972,6 +981,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     fun setAdhankrBubbleEnabled(enabled: Boolean) {
         updateSettings { it.copy(adhkarBubbleEnabled = enabled) }
         AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
+        updateAlarmDiagnostics()
     }
 
     fun launchFullScreenAdhanPreview() {
@@ -985,6 +995,38 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             putExtra(AdhanAlarmActivity.EXTRA_IS_TEST, true)
         }
         appContext.startActivity(intent)
+    }
+
+    fun scheduleRealSystemAdhanTest5s() {
+        val audit = PermissionHelper.auditPermissions(appContext)
+        _uiState.update { it.copy(permissionAudit = audit) }
+        val result = AlarmScheduler.scheduleDiagnosticAdhanTest(appContext, delaySeconds = 5)
+        updateAlarmDiagnostics()
+        val msg = when {
+            !audit.notificationsGranted || !audit.exactAlarmGranted ->
+                "تمت جدولة اختبار بعد 5 ثوانٍ بوضع مقيّد — يرجى تفعيل «الإشعارات» و«المنبهات الدقيقة» أولاً لضمان العمل في الخلفية"
+            !result.usedExactAlarm ->
+                "تمت جدولة الاختبار (5 ث) بوضع غير دقيق — فعّل إذن المنبهات الدقيقة من الإعدادات"
+            else ->
+                "سيعمل الأذان الحقيقي خلال 5 ثوانٍ عبر منبه النظام — اقفل الشاشة أو اخرج من التطبيق الآن للمعاينة الفعلية"
+        }
+        _uiState.update { it.copy(snackbarMessage = msg) }
+    }
+
+    fun scheduleRealSystemBubbleTest5s(category: String = "morning") {
+        val audit = PermissionHelper.auditPermissions(appContext)
+        _uiState.update { it.copy(permissionAudit = audit) }
+        val result = AlarmScheduler.scheduleDiagnosticBubbleTest(appContext, category = category, delaySeconds = 5)
+        updateAlarmDiagnostics()
+        val msg = when {
+            !audit.overlayGranted ->
+                "تمت جدولة تذكير الأذكار بعد 5 ثوانٍ (سيصل كإشعار لأن صلاحية «الظهور فوق التطبيقات» غير مفعلة)"
+            !result.usedExactAlarm ->
+                "تمت جدولة اختبار الفقاعة بعد 5 ثوانٍ بوضع غير دقيق — فعّل المنبهات الدقيقة لضمان التوقيت"
+            else ->
+                "ستظهر فقاعة الأذكار خلال 5 ثوانٍ عبر النظام — يمكنك الخروج للشاشة الرئيسية الآن للتأكد"
+        }
+        _uiState.update { it.copy(snackbarMessage = msg) }
     }
 
     fun triggerFloatingBubbleTest(category: String) {
@@ -1224,14 +1266,20 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     // Permissions onboarding & audit
     fun refreshPermissionAudit() {
-        val previous = _uiState.value.permissionAudit
         val audit = PermissionHelper.auditPermissions(appContext)
-        if ((!previous.exactAlarmGranted && audit.exactAlarmGranted) ||
-            (!previous.notificationsGranted && audit.notificationsGranted)
-        ) {
-            AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
+        AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
+        val diag = AlarmScheduler.inspectScheduledAlarms(appContext).summaryLineAr
+        _uiState.update {
+            it.copy(
+                permissionAudit = audit,
+                diagnosticSummaryText = diag
+            )
         }
-        _uiState.update { it.copy(permissionAudit = audit) }
+    }
+
+    private fun updateAlarmDiagnostics() {
+        val diag = AlarmScheduler.inspectScheduledAlarms(appContext).summaryLineAr
+        _uiState.update { it.copy(diagnosticSummaryText = diag) }
     }
 
     fun onFirstLaunchRuntimePermissionsHandled() {

@@ -68,6 +68,8 @@ fun SettingsScreen(
     onSendPermissionGuides: () -> Unit,
     onTestOverlayBubble: (String) -> Unit,
     onTestFullScreenAdhan: () -> Unit,
+    onTestRealAdhan5s: () -> Unit = {},
+    onTestRealBubble5s: () -> Unit = {},
     onSelectThemePreset: (AppThemePreset) -> Unit,
     onSelectPatternStyle: (IslamicPatternStyle) -> Unit,
     onSetDarkMode: (Boolean) -> Unit,
@@ -86,6 +88,7 @@ fun SettingsScreen(
     onSelectQari: (String) -> Unit,
     onOpenBatteryOptimization: () -> Unit,
     onOpenOemAutoStart: () -> Unit,
+    onOpenXiaomiPopupPermissions: () -> Unit = {},
     onAdjustPrayerOffset: (PrayerKey, Int) -> Unit,
     onResetSinglePrayerOffset: (PrayerKey) -> Unit,
     onResetAllPrayerOffsets: () -> Unit
@@ -124,8 +127,41 @@ fun SettingsScreen(
                     Text(
                         text = "الصلاحيات المفعلة: $grantedCount من 5",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary
+                        color = if (state.permissionAudit.criticalAlarmsReady) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        }
                     )
+
+                    val diagLines = listOf(
+                        "الإشعارات" to state.permissionAudit.notificationsGranted,
+                        "المنبهات الدقيقة" to state.permissionAudit.exactAlarmGranted,
+                        "شاشة القفل" to state.permissionAudit.fullScreenIntentGranted,
+                        "الفقاعات فوق الشاشة" to state.permissionAudit.overlayGranted,
+                        "استثناء البطارية" to state.permissionAudit.batteryOptimizationExempt
+                    ).joinToString(" • ") { (name, ok) -> if (ok) "✓ $name" else "✕ $name" }
+
+                    Text(
+                        text = diagLines,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (state.diagnosticSummaryText.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = state.diagnosticSummaryText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -169,7 +205,7 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
-                            Text("تجربة فقاعة الشاشة")
+                            Text("تجربة الفقاعة")
                         }
 
                         FilledTonalButton(
@@ -182,7 +218,39 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
-                            Text("تجربة الأذان")
+                            Text("معاينة الأذان")
+                        }
+                    }
+
+                    Text(
+                        text = "اختبار فعلي عبر منبه النظام (للتأكد من العمل عند قفل الشاشة):",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onTestRealAdhan5s,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_real_adhan_5s_btn"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("أذان حقيقي (5 ث)")
+                        }
+                        FilledTonalButton(
+                            onClick = onTestRealBubble5s,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_real_bubble_5s_btn"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("فقاعة حقيقية (5 ث)")
                         }
                     }
                 }
@@ -281,6 +349,19 @@ fun SettingsScreen(
                             Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
                             Text("التشغيل التلقائي")
+                        }
+                    }
+
+                    if (PermissionHelper.isXiaomiFamily()) {
+                        FilledTonalButton(
+                            onClick = onOpenXiaomiPopupPermissions,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_xiaomi_popup_perm_btn"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("أذونات شاومي: النوافذ المنبثقة بالخلفية وشاشة القفل")
                         }
                     }
                 }
