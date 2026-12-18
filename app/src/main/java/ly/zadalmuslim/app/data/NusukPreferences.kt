@@ -543,11 +543,52 @@ class NusukPreferences(context: Context) {
         }
     }
 
+    fun saveDiagnosticAdhanTestState(state: DiagnosticAdhanTestState) {
+        prefs.edit()
+            .putBoolean("diag_test_enabled", state.testEnabled)
+            .putBoolean("diag_test_mode_enabled", state.diagnosticModeEnabled)
+            .putLong("diag_test_start_time", state.testStartTime)
+            .putInt("diag_test_next_prayer_index", state.nextPrayerIndex.coerceAtLeast(0))
+            .putInt("diag_test_remaining_prayers", state.remainingTestPrayers.coerceAtLeast(0))
+            .putLong("diag_test_interval_millis", state.testIntervalMillis.coerceAtLeast(0L))
+            .commit()
+    }
+
+    fun loadDiagnosticAdhanTestState(): DiagnosticAdhanTestState =
+        DiagnosticAdhanTestState(
+            testEnabled = prefs.getBoolean("diag_test_enabled", false),
+            testStartTime = prefs.getLong("diag_test_start_time", 0L),
+            nextPrayerIndex = prefs.getInt("diag_test_next_prayer_index", 0),
+            remainingTestPrayers = prefs.getInt("diag_test_remaining_prayers", 0),
+            testIntervalMillis = prefs.getLong("diag_test_interval_millis", 2L * 60_000L),
+            diagnosticModeEnabled = prefs.getBoolean("diag_test_mode_enabled", false)
+        )
+
+    fun clearDiagnosticAdhanTestState() {
+        prefs.edit()
+            .remove("diag_test_enabled")
+            .remove("diag_test_mode_enabled")
+            .remove("diag_test_start_time")
+            .remove("diag_test_next_prayer_index")
+            .remove("diag_test_remaining_prayers")
+            .remove("diag_test_interval_millis")
+            .commit()
+    }
+
     companion object {
         private val LOG_LOCK = Any()
         private val DEDUP_LOCK = Any()
     }
 }
+
+data class DiagnosticAdhanTestState(
+    val testEnabled: Boolean = false,
+    val testStartTime: Long = 0L,
+    val nextPrayerIndex: Int = 0,
+    val remainingTestPrayers: Int = 0,
+    val testIntervalMillis: Long = 2L * 60_000L,
+    val diagnosticModeEnabled: Boolean = false
+)
 
 data class CachedTimings(
     val timings: Map<PrayerKey, String>,

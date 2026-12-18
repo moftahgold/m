@@ -659,6 +659,7 @@ class AdhanAndPhoneStatesSuiteTest {
         for (action in bootActions) {
             shadowAlarm.scheduledAlarms.clear()
             bootReceiver.onReceive(appContext, Intent(action))
+            assertTrue("BootReceiver background work must finish on $action", BootReceiver.awaitPendingWork())
             assertTrue(
                 "BootReceiver must reschedule Adhan alarms offline on $action",
                 shadowAlarm.scheduledAlarms.isNotEmpty()

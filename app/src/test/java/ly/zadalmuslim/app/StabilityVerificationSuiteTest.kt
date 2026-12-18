@@ -368,11 +368,13 @@ class StabilityVerificationSuiteTest {
         // Manual city keeps its chosen timezone
         prefs.update { it.copy(cityId = "riyadh", timeZoneId = "Asia/Riyadh", isGpsActive = false) }
         BootReceiver().onReceive(appContext, Intent(Intent.ACTION_TIMEZONE_CHANGED))
+        assertTrue(BootReceiver.awaitPendingWork())
         assertEquals("Asia/Riyadh", prefs.load().timeZoneId)
 
         // GPS mode follows new device timezone
         prefs.update { it.copy(cityId = "gps", timeZoneId = "Africa/Tripoli", isGpsActive = true) }
         BootReceiver().onReceive(appContext, Intent(Intent.ACTION_TIMEZONE_CHANGED))
+        assertTrue(BootReceiver.awaitPendingWork())
         assertEquals("Europe/London", prefs.load().timeZoneId)
     }
 

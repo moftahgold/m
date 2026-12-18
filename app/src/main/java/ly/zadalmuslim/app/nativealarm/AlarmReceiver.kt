@@ -69,6 +69,28 @@ class AlarmReceiver : BroadcastReceiver() {
                                 Log.w(TAG, "AlarmReceiver: widget update failed for ${prayerKey.name}", err)
                             }
                     }
+                    if (isTest && logId?.startsWith("batch_") == true) {
+                        val diagState = prefs.loadDiagnosticAdhanTestState()
+                        if (diagState.testEnabled && diagState.diagnosticModeEnabled) {
+                            val prayers = PrayerKey.entries.filter { it.hasAdhan }
+                            val firedIndex = prayers.indexOf(prayerKey)
+                            if (firedIndex >= 0) {
+                                val nextIndex = maxOf(diagState.nextPrayerIndex, firedIndex + 1)
+                                val remaining = (prayers.size - nextIndex).coerceAtLeast(0)
+                                if (remaining <= 0) {
+                                    prefs.clearDiagnosticAdhanTestState()
+                                    Log.i(TAG, "AlarmReceiver: diagnostic test batch completed and cleared")
+                                } else {
+                                    prefs.saveDiagnosticAdhanTestState(
+                                        diagState.copy(
+                                            nextPrayerIndex = nextIndex,
+                                            remainingTestPrayers = remaining
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
                     runCatching {
                         triggerAdhanAlarm(
                             context = context,

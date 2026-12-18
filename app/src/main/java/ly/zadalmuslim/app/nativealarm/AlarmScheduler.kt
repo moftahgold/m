@@ -94,7 +94,8 @@ object AlarmScheduler {
         triggerMillis: Long,
         canExact: Boolean,
         isTest: Boolean,
-        logId: String
+        logId: String,
+        timeZone: TimeZone = TimeZone.getDefault()
     ) {
         val op = PendingIntent.getBroadcast(
             context,
@@ -118,22 +119,42 @@ object AlarmScheduler {
             useAlarmClock = true,
             label = "adhan:${prayerKey.name}(test=$isTest,req=$requestCode)"
         )
-        Log.i(TAG, "Scheduled ${prayerKey.name} req=$requestCode at ${formatDebugTime(triggerMillis)} mode=$mode isTest=$isTest")
+        Log.i(TAG, "Scheduled ${prayerKey.name} req=$requestCode at ${formatDebugTime(triggerMillis, timeZone)} mode=$mode isTest=$isTest")
+    }
+
+    const val DEFAULT_TEST_INTERVAL_MILLIS = 2L * 60_000L
+
+    fun cancelTestBatchAlarms(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val prayers = PrayerKey.entries.filter { it.hasAdhan }
+        prayers.forEachIndexed { index, key ->
+            cancelIfExists(
+                context = context,
+                alarmManager = alarmManager,
+                requestCode = REQ_TEST_BATCH_BASE + index,
+                action = ACTION_PRAYER_ADHAN,
+                prayerKey = key
+            )
+        }
     }
 
     fun scheduleTestAllAdhans(
         context: Context,
-        clock: SchedulerClock = SystemSchedulerClock
+        clock: SchedulerClock = SystemSchedulerClock,
+        intervalMillis: Long = DEFAULT_TEST_INTERVAL_MILLIS,
+        enableDiagnosticRestore: Boolean = false
     ): List<AdhanLogEntry> {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val prefs = NusukPreferences(context)
         val canExact = canUseExactAlarms(context)
         val nowMillis = clock.nowMillis()
+        val safeInterval = intervalMillis.coerceAtLeast(10_000L)
         val prayers = PrayerKey.entries.filter { it.hasAdhan }
 
+        cancelTestBatchAlarms(context)
         val entries = prayers.mapIndexed { index, key ->
             val reqCode = REQ_TEST_BATCH_BASE + index
-            val triggerMillis = nowMillis + (index + 1) * 2L * 60_000L
+            val triggerMillis = nowMillis + (index + 1) * safeInterval
             val logId = "batch_${nowMillis}_${key.name}"
             schedulePrayerAdhanIntent(
                 context = context,
@@ -143,7 +164,8 @@ object AlarmScheduler {
                 triggerMillis = triggerMillis,
                 canExact = canExact,
                 isTest = true,
-                logId = logId
+                logId = logId,
+                timeZone = if (clock === SystemSchedulerClock) prefs.load().resolvedTimeZone() else clock.timeZone()
             )
             AdhanLogEntry(
                 id = logId,
@@ -155,7 +177,112 @@ object AlarmScheduler {
             )
         }
         entries.reversed().forEach { prefs.recordAdhanScheduled(it) }
+        if (enableDiagnosticRestore) {
+            prefs.saveDiagnosticAdhanTestState(
+                ly.zadalmuslim.app.data.DiagnosticAdhanTestState(
+                    testEnabled = true,
+                    testStartTime = nowMillis,
+                    nextPrayerIndex = 0,
+                    remainingTestPrayers = prayers.size,
+                    testIntervalMillis = safeInterval,
+                    diagnosticModeEnabled = true
+                )
+            )
+            Log.i(TAG, "scheduleTestAllAdhans: saved diagnostic restore state start=$nowMillis count=${prayers.size}")
+        } else {
+            // In normal/Release usage, do not auto-restore temporary test batches after reboot.
+            prefs.clearDiagnosticAdhanTestState()
+        }
         return entries
+    }
+
+    /**
+     * Restores remaining "Test all adhans" alarms after reboot ONLY when diagnostic mode
+     * was explicitly enabled and the saved batch has not expired.
+     * Clears stale/disabled test state and cancels stray batch alarms otherwise.
+     */
+    fun restoreDiagnosticAdhanTestIfValid(
+        context: Context,
+        clock: SchedulerClock = SystemSchedulerClock
+    ): List<AdhanLogEntry> {
+        val prefs = NusukPreferences(context)
+        val state = prefs.loadDiagnosticAdhanTestState()
+        val prayers = PrayerKey.entries.filter { it.hasAdhan }
+        if (!state.testEnabled ||
+            !state.diagnosticModeEnabled ||
+            state.testStartTime <= 0L ||
+            state.testIntervalMillis <= 0L ||
+            state.remainingTestPrayers <= 0 ||
+            state.nextPrayerIndex >= prayers.size
+        ) {
+            if (state.testEnabled || state.testStartTime > 0L || state.remainingTestPrayers > 0) {
+                Log.i(TAG, "restoreDiagnosticAdhanTestIfValid: clearing disabled/invalid test state")
+                prefs.clearDiagnosticAdhanTestState()
+                cancelTestBatchAlarms(context)
+            }
+            return emptyList()
+        }
+
+        val nowMillis = clock.nowMillis()
+        val expiresAt = state.testStartTime + (prayers.size * state.testIntervalMillis) + state.testIntervalMillis
+        if (nowMillis >= expiresAt) {
+            Log.i(TAG, "restoreDiagnosticAdhanTestIfValid: diagnostic test expired, clearing state")
+            prefs.clearDiagnosticAdhanTestState()
+            cancelTestBatchAlarms(context)
+            return emptyList()
+        }
+
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val canExact = canUseExactAlarms(context)
+        val startIdx = state.nextPrayerIndex.coerceAtLeast(0)
+        val restored = mutableListOf<AdhanLogEntry>()
+        var firstFutureIndex = -1
+
+        for (index in startIdx until prayers.size) {
+            val key = prayers[index]
+            val reqCode = REQ_TEST_BATCH_BASE + index
+            cancelIfExists(context, alarmManager, reqCode, ACTION_PRAYER_ADHAN, key)
+            val triggerMillis = state.testStartTime + (index + 1) * state.testIntervalMillis
+            if (triggerMillis <= nowMillis + 1500L) continue
+            if (firstFutureIndex == -1) firstFutureIndex = index
+            val logId = "batch_${state.testStartTime}_${key.name}"
+            schedulePrayerAdhanIntent(
+                context = context,
+                alarmManager = alarmManager,
+                prayerKey = key,
+                requestCode = reqCode,
+                triggerMillis = triggerMillis,
+                canExact = canExact,
+                isTest = true,
+                logId = logId,
+                timeZone = if (clock === SystemSchedulerClock) prefs.load().resolvedTimeZone() else clock.timeZone()
+            )
+            restored.add(
+                AdhanLogEntry(
+                    id = logId,
+                    prayerKey = key.name,
+                    prayerNameAr = key.nameAr,
+                    isTest = true,
+                    scheduledAtMillis = triggerMillis,
+                    audioStatus = "تمت الاستعادة بعد إعادة التشغيل (وضع التشخيص)"
+                )
+            )
+        }
+
+        if (restored.isEmpty() || firstFutureIndex == -1) {
+            Log.i(TAG, "restoreDiagnosticAdhanTestIfValid: no future test prayers left, clearing state")
+            prefs.clearDiagnosticAdhanTestState()
+            return emptyList()
+        }
+
+        prefs.saveDiagnosticAdhanTestState(
+            state.copy(
+                nextPrayerIndex = firstFutureIndex,
+                remainingTestPrayers = restored.size
+            )
+        )
+        Log.i(TAG, "restoreDiagnosticAdhanTestIfValid: restored ${restored.size} remaining test prayers from index=$firstFutureIndex")
+        return restored
     }
 
     fun scheduleDiagnosticAdhanTest(
@@ -420,7 +547,8 @@ object AlarmScheduler {
                             triggerMillis = triggerMillis,
                             canExact = canExact,
                             isTest = false,
-                            logId = logId
+                            logId = logId,
+                            timeZone = timeZone
                         )
                         scheduledAdhansTotal++
                         if (triggerMillis < soonestAdhanMillis) {
@@ -688,7 +816,11 @@ object AlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val nowMillis = clock.nowMillis()
-        val timeZone = clock.timeZone()
+        val timeZone = if (clock === SystemSchedulerClock) {
+            NusukPreferences(context).load().resolvedTimeZone()
+        } else {
+            clock.timeZone()
+        }
         val target = Calendar.getInstance(timeZone).apply {
             timeInMillis = nowMillis
             set(Calendar.HOUR_OF_DAY, 0)

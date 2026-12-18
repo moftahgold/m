@@ -268,6 +268,7 @@ class AdhanSchedulingFakeClockTest {
 
         // Simulate BootReceiver receiving ACTION_TIMEZONE_CHANGED + reschedule with new clock
         BootReceiver().onReceive(appContext, Intent(Intent.ACTION_TIMEZONE_CHANGED))
+        assertTrue(BootReceiver.awaitPendingWork())
         AlarmScheduler.rescheduleAll(appContext, clock = clock)
 
         val riyadhAdhans = scheduledAdhanAlarms()

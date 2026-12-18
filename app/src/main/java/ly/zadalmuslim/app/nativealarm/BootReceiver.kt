@@ -4,14 +4,141 @@ import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.PowerManager
+import android.os.UserManager
+import android.provider.Settings
 import android.util.Log
+import androidx.core.content.ContextCompat
+import ly.zadalmuslim.app.data.NusukPreferences
+import ly.zadalmuslim.app.model.NusukCatalog
+import ly.zadalmuslim.app.util.AdhanAudioCache
 import ly.zadalmuslim.app.widget.ZadPrayerWidgetProvider
+import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
-        Log.i("ZadAlarm", "BootReceiver.onReceive: action=$action")
-        when (action) {
+        Log.i(TAG, "BootReceiver.onReceive: action=$action")
+        if (action == null || action !in HANDLED_ACTIONS) {
+            Log.w(TAG, "BootReceiver.onReceive ignored unexpected action=$action")
+            return
+        }
+
+        val appContext = context.applicationContext
+        val pendingResult = goAsync()
+        val latch = CountDownLatch(1)
+        activeTaskCount.incrementAndGet()
+        synchronized(latchLock) { lastLatch = latch }
+
+        val task = Runnable {
+            var wakeLock: PowerManager.WakeLock? = null
+            try {
+                wakeLock = runCatching {
+                    val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZadAlMuslim:BootReceiver")
+                        ?.apply {
+                            setReferenceCounted(false)
+                            acquire(WAKE_LOCK_TIMEOUT_MS)
+                        }
+                }.onFailure { err ->
+                    Log.w(TAG, "BootReceiver: failed acquiring WakeLock for action=$action", err)
+                }.getOrNull()
+
+                handleBroadcast(appContext, action)
+            } catch (err: Throwable) {
+                Log.e(TAG, "BootReceiver.onReceive failed handling action=$action", err)
+            } finally {
+                runCatching {
+                    if (wakeLock?.isHeld == true) wakeLock.release()
+                }.onFailure { err ->
+                    Log.w(TAG, "BootReceiver: failed releasing WakeLock", err)
+                }
+                runCatching {
+                    pendingResult?.finish()
+                }.onFailure { err ->
+                    Log.w(TAG, "BootReceiver: failed finishing PendingResult", err)
+                }
+                activeTaskCount.decrementAndGet()
+                latch.countDown()
+            }
+        }
+
+        runCatching {
+            asyncExecutor.execute(task)
+        }.onFailure { err ->
+            Log.e(TAG, "BootReceiver: failed dispatching background task, running inline fallback", err)
+            task.run()
+        }
+    }
+
+    private fun handleBroadcast(context: Context, action: String?) {
+        val userManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            context.getSystemService(Context.USER_SERVICE) as? UserManager
+        } else {
+            null
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && userManager?.isUserUnlocked == false) {
+            Log.w(TAG, "BootReceiver: user locked (Direct Boot) on action=$action; deferring until ACTION_USER_UNLOCKED")
+            return
+        }
+
+        val prefs = NusukPreferences(context)
+        if (action == Intent.ACTION_TIME_CHANGED || action == Intent.ACTION_TIMEZONE_CHANGED) {
+            Log.i(TAG, "BootReceiver: clearing cached timings due to $action")
+            prefs.clearCachedTimings()
+            if (action == Intent.ACTION_TIMEZONE_CHANGED) {
+                val currentSettings = prefs.load()
+                if (currentSettings.isGpsActive) {
+                    val deviceTz = TimeZone.getDefault().id
+                    prefs.update { it.copy(timeZoneId = deviceTz) }
+                    Log.i(TAG, "BootReceiver: updated GPS timeZoneId to $deviceTz")
+                }
+            }
+        }
+
+        PermissionHelper.ensureNotificationChannels(context)
+        AlarmScheduler.rescheduleAll(context)
+
+        if (action in DIAGNOSTIC_RESTORE_ACTIONS) {
+            AlarmScheduler.restoreDiagnosticAdhanTestIfValid(context)
+        }
+
+        AdhanWorkScheduler.ensurePeriodicSyncAndAudio(context)
+        val settings = prefs.load()
+        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
+        if (muezzin?.audioUrl != null &&
+            AdhanAudioCache.getCachedFile(context, muezzin.id) == null
+        ) {
+            AdhanWorkScheduler.enqueueAudioPrefetch(context, muezzin.id)
+        }
+
+        ZadPrayerWidgetProvider.requestUpdate(context)
+
+        val pendingCat = prefs.getPendingAdhkarBubbleCategory()
+        if (pendingCat != null && Settings.canDrawOverlays(context)) {
+            val bubbleIntent = Intent(context, FloatingBubbleService::class.java).apply {
+                putExtra(FloatingBubbleService.EXTRA_CATEGORY, pendingCat)
+            }
+            runCatching {
+                ContextCompat.startForegroundService(context, bubbleIntent)
+                Log.i(TAG, "BootReceiver: restored pending Adhkar bubble ($pendingCat)")
+            }.onFailure { err ->
+                Log.w(TAG, "BootReceiver: failed restoring FloatingBubbleService ($pendingCat)", err)
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "ZadAlarm"
+        private const val WAKE_LOCK_TIMEOUT_MS = 10_000L
+
+        private val HANDLED_ACTIONS = setOf(
             Intent.ACTION_BOOT_COMPLETED,
             "android.intent.action.QUICKBOOT_POWERON",
             "com.htc.intent.action.QUICKBOOT_POWERON",
@@ -19,52 +146,36 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_USER_UNLOCKED,
-            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
-                runCatching {
-                    val prefs = ly.zadalmuslim.app.data.NusukPreferences(context)
-                    if (action == Intent.ACTION_TIME_CHANGED ||
-                        action == Intent.ACTION_TIMEZONE_CHANGED
-                    ) {
-                        Log.i("ZadAlarm", "BootReceiver: clearing cached timings due to $action")
-                        prefs.clearCachedTimings()
-                        if (action == Intent.ACTION_TIMEZONE_CHANGED) {
-                            val currentSettings = prefs.load()
-                            if (currentSettings.isGpsActive) {
-                                val deviceTz = java.util.TimeZone.getDefault().id
-                                prefs.update { it.copy(timeZoneId = deviceTz) }
-                                Log.i("ZadAlarm", "BootReceiver: updated GPS timeZoneId to $deviceTz")
-                            }
-                        }
-                    }
-                    PermissionHelper.ensureNotificationChannels(context)
-                    AlarmScheduler.rescheduleAll(context)
-                    AdhanWorkScheduler.ensurePeriodicSyncAndAudio(context)
-                    val settings = ly.zadalmuslim.app.data.NusukPreferences(context).load()
-                    val muezzin = ly.zadalmuslim.app.model.NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
-                    if (muezzin?.audioUrl != null &&
-                        ly.zadalmuslim.app.util.AdhanAudioCache.getCachedFile(context, muezzin.id) == null
-                    ) {
-                        AdhanWorkScheduler.enqueueAudioPrefetch(context, muezzin.id)
-                    }
-                    ZadPrayerWidgetProvider.requestUpdate(context)
-                    val pendingCat = ly.zadalmuslim.app.data.NusukPreferences(context).getPendingAdhkarBubbleCategory()
-                    if (pendingCat != null && android.provider.Settings.canDrawOverlays(context)) {
-                        val bubbleIntent = Intent(context, FloatingBubbleService::class.java).apply {
-                            putExtra(FloatingBubbleService.EXTRA_CATEGORY, pendingCat)
-                        }
-                        runCatching {
-                            androidx.core.content.ContextCompat.startForegroundService(context, bubbleIntent)
-                            Log.i("ZadAlarm", "BootReceiver: restored pending Adhkar bubble ($pendingCat)")
-                        }.onFailure { err ->
-                            Log.w("ZadAlarm", "BootReceiver: failed restoring FloatingBubbleService ($pendingCat)", err)
-                        }
-                    }
-                }.onFailure { err ->
-                    Log.e("ZadAlarm", "BootReceiver.onReceive failed handling action=$action", err)
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+        )
+
+        private val DIAGNOSTIC_RESTORE_ACTIONS = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON",
+            Intent.ACTION_USER_UNLOCKED,
+            Intent.ACTION_MY_PACKAGE_REPLACED
+        )
+
+        private val asyncExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "ZadBootReceiver").apply { isDaemon = true }
+        }
+        private val activeTaskCount = AtomicInteger(0)
+        private val latchLock = Any()
+        @Volatile
+        private var lastLatch: CountDownLatch? = null
+
+        internal fun awaitPendingWork(timeoutMs: Long = 5_000L): Boolean {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (true) {
+                val latch = synchronized(latchLock) { lastLatch }
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0L) return activeTaskCount.get() == 0
+                if (latch == null || latch.count == 0L) {
+                    if (activeTaskCount.get() == 0) return true
+                } else {
+                    if (!latch.await(remaining, TimeUnit.MILLISECONDS)) return false
                 }
-            }
-            else -> {
-                Log.w("ZadAlarm", "BootReceiver.onReceive ignored unexpected action=$action")
             }
         }
     }
