@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_nusuk_launcher_1796739183086"
+        android:drawable="@drawable/ic_zad_launcher_foreground"
         android:gravity="center" />
 </layer-list>
