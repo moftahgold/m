@@ -449,3 +449,14 @@ object NusukCatalog {
         SurahIndexItem(114, "سُورَةُ النَّاسِ", "مكية", 6, 604)
     )
 }
+
+data class AdhanLogEntry(
+    val id: String,
+    val prayerKey: String,
+    val prayerNameAr: String,
+    val isTest: Boolean,
+    val scheduledAtMillis: Long,
+    val firedAtMillis: Long? = null,
+    val audioStatus: String? = null,
+    val error: String? = null
+)

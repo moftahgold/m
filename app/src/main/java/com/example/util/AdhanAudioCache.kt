@@ -3,6 +3,7 @@ package com.example.util
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -32,6 +33,8 @@ object AdhanAudioCache {
             val dir = File(context.applicationContext.filesDir, "adhan_audio")
             File(dir, "$muezzinId.mp3").delete()
             File(dir, "$muezzinId.mp3.tmp").delete()
+        }.onFailure { err ->
+            Log.w("ZadAlarm", "AdhanAudioCache.deleteCachedFile failed for $muezzinId", err)
         }
     }
 
@@ -41,6 +44,8 @@ object AdhanAudioCache {
             val network = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(network) ?: return false
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.onFailure { err ->
+            Log.w("ZadAlarm", "AdhanAudioCache.isNetworkConnected check failed", err)
         }.getOrDefault(false)
     }
 
@@ -50,19 +55,30 @@ object AdhanAudioCache {
         audioUrl: String?
     ): File? = withContext(Dispatchers.IO) {
         if (audioUrl.isNullOrBlank() || muezzinId.isBlank()) return@withContext null
-        getCachedFile(context, muezzinId)?.let { return@withContext it }
-        if (!isNetworkConnected(context)) return@withContext null
+        getCachedFile(context, muezzinId)?.let {
+            Log.d("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: already cached $muezzinId (${it.length()}B)")
+            return@withContext it
+        }
+        if (!isNetworkConnected(context)) {
+            Log.i("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: no network for $muezzinId")
+            return@withContext null
+        }
 
         val dir = File(context.applicationContext.filesDir, "adhan_audio").apply { mkdirs() }
         val target = File(dir, "$muezzinId.mp3")
         val temp = File(dir, "$muezzinId.mp3.tmp")
 
         runCatching {
+            Log.i("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: downloading $muezzinId from $audioUrl")
             val request = Request.Builder().url(audioUrl).build()
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use
+                if (!response.isSuccessful) {
+                    Log.w("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: HTTP ${response.code} for $muezzinId")
+                    return@use
+                }
                 val contentType = response.header("Content-Type")?.lowercase().orEmpty()
                 if (contentType.startsWith("text/") || contentType.contains("html") || contentType.contains("json")) {
+                    Log.w("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: unexpected content-type '$contentType' for $muezzinId")
                     return@use
                 }
                 val body = response.body ?: return@use
@@ -71,13 +87,18 @@ object AdhanAudioCache {
                 }
                 if (temp.length() > 8192L) {
                     if (target.exists()) target.delete()
-                    temp.renameTo(target)
+                    val renamed = temp.renameTo(target)
+                    Log.i("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: saved $muezzinId (${target.length()}B, renamed=$renamed)")
                 } else {
+                    Log.w("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: file too small (${temp.length()}B) for $muezzinId")
                     temp.delete()
                 }
             }
-        }.onFailure {
-            runCatching { temp.delete() }
+        }.onFailure { err ->
+            Log.e("ZadAlarm", "AdhanAudioCache.prefetchMuezzin failed for $muezzinId", err)
+            runCatching { temp.delete() }.onFailure { delErr ->
+                Log.w("ZadAlarm", "AdhanAudioCache failed deleting temp file for $muezzinId", delErr)
+            }
         }
 
         target.takeIf { it.exists() && it.length() > 8192L }

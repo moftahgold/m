@@ -20,6 +20,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -104,7 +105,7 @@ class FloatingBubbleService : Service() {
 
         val title = if (currentCategory == "evening") "أذكار المساء" else "أذكار الصباح"
         val notification = NotificationCompat.Builder(this, PermissionHelper.CHANNEL_BUBBLE_FGS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_mosque)
             .setContentTitle("تذكير $title")
             .setContentText("الفقاعة العائمة نشطة على الشاشة حتى تضغط عليها")
             .setOngoing(true)
@@ -122,6 +123,10 @@ class FloatingBubbleService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+        }.onSuccess {
+            Log.i(TAG, "FloatingBubbleService: startForeground succeeded category=$currentCategory")
+        }.onFailure { err ->
+            Log.e(TAG, "FloatingBubbleService: startForeground failed category=$currentCategory", err)
         }.isSuccess
 
         if (!started || !Settings.canDrawOverlays(this)) {
@@ -169,6 +174,8 @@ class FloatingBubbleService : Service() {
                 ContextCompat.RECEIVER_EXPORTED
             )
             unlockReceiverRegistered = true
+        }.onFailure { err ->
+            Log.w(TAG, "FloatingBubbleService: registerUnlockReceiver failed", err)
         }
     }
 
@@ -294,6 +301,7 @@ class FloatingBubbleService : Service() {
                         params.x = initialX + dx
                         params.y = initialY + dy
                         runCatching { windowManager?.updateViewLayout(container, params) }
+                            .onFailure { err -> Log.w(TAG, "FloatingBubbleService: updateViewLayout failed", err) }
                     }
                     true
                 }
@@ -308,7 +316,9 @@ class FloatingBubbleService : Service() {
         }
 
         bubbleView = container
-        val added = runCatching { windowManager?.addView(container, params) }.isSuccess
+        val added = runCatching { windowManager?.addView(container, params) }
+            .onFailure { err -> Log.w(TAG, "FloatingBubbleService: addView failed", err) }
+            .isSuccess
         if (!added) {
             bubbleView = null
         }
@@ -330,6 +340,8 @@ class FloatingBubbleService : Service() {
                 @Suppress("DEPRECATION")
                 vibrator.vibrate(90L)
             }
+        }.onFailure { err ->
+            Log.w(TAG, "FloatingBubbleService: vibrateSubtleNotice failed", err)
         }
     }
 
@@ -359,6 +371,8 @@ class FloatingBubbleService : Service() {
             } else {
                 startActivity(openIntent)
             }
+        }.onFailure { err ->
+            Log.w(TAG, "FloatingBubbleService: openAdhkarAndDismiss failed", err)
         }.isSuccess
         if (!opened) {
             AlarmReceiver.postAdhkarFallbackNotification(this, currentCategory)
@@ -381,6 +395,7 @@ class FloatingBubbleService : Service() {
     private fun removeBubbleViewOnly() {
         bubbleView?.let { view ->
             runCatching { windowManager?.removeView(view) }
+                .onFailure { err -> Log.w(TAG, "FloatingBubbleService: removeView failed", err) }
         }
         bubbleView = null
     }
@@ -388,6 +403,7 @@ class FloatingBubbleService : Service() {
     override fun onDestroy() {
         if (unlockReceiverRegistered) {
             runCatching { unregisterReceiver(unlockReceiver) }
+                .onFailure { err -> Log.w(TAG, "FloatingBubbleService: unregisterReceiver failed", err) }
             unlockReceiverRegistered = false
         }
         removeBubbleViewOnly()
@@ -395,6 +411,7 @@ class FloatingBubbleService : Service() {
     }
 
     companion object {
+        private const val TAG = "ZadAlarm"
         const val EXTRA_CATEGORY = "extra_bubble_category"
         const val NOTIFICATION_ID = 5101
 

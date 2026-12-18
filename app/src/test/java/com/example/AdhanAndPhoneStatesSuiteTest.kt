@@ -789,7 +789,7 @@ class AdhanAndPhoneStatesSuiteTest {
         AlarmScheduler.rescheduleAll(appContext)
         val diag = AlarmScheduler.inspectScheduledAlarms(appContext)
         assertTrue(diag.canScheduleExactAlarms)
-        assertEquals(5, diag.scheduledAdhanCount)
+        assertEquals(35, diag.scheduledAdhanCount)
         assertEquals(5, diag.scheduledPreReminderCount)
         assertEquals(2, diag.scheduledBubbleCount)
 
@@ -847,6 +847,95 @@ class AdhanAndPhoneStatesSuiteTest {
         vm.refreshPermissionAudit()
         assertTrue("criticalAlarmsReady must be true once granted", vm.uiState.value.permissionAudit.criticalAlarmsReady)
         assertTrue("Alarms must reschedule immediately on resume", shadowOf(alarmManager).scheduledAlarms.isNotEmpty())
-        assertTrue(vm.uiState.value.diagnosticSummaryText.contains("5 أذان"))
+        assertTrue(vm.uiState.value.diagnosticSummaryText.contains("35 أذان"))
+    }
+
+    @Test
+    fun `diagnostic schedule and fired telemetry update preferences and nextCriticalPermissionLabel guides setup`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        shadowOf(appContext).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        AlarmScheduler.rescheduleAll(appContext)
+        val prefs = NusukPreferences(appContext)
+        val scheduleNote = prefs.loadLastAlarmScheduleInfo()
+        assertTrue("Schedule info must record soonest Adhan prayer", scheduleNote.contains("الأذان القادم المجدول"))
+
+        AlarmReceiver().onReceive(
+            appContext,
+            Intent(appContext, AlarmReceiver::class.java).apply {
+                action = AlarmScheduler.ACTION_PRAYER_ADHAN
+                putExtra(AlarmScheduler.EXTRA_PRAYER_KEY, PrayerKey.MAGHRIB.name)
+            }
+        )
+        val firedNote = prefs.loadLastAlarmFiredInfo()
+        assertTrue("Fired info must record Maghrib trigger", firedNote.contains("المغرب"))
+
+        val summary = AlarmScheduler.inspectScheduledAlarms(appContext).summaryLineAr
+        assertTrue(summary.contains(scheduleNote))
+        assertTrue(summary.contains("آخر تنفيذ"))
+
+        // Verify 1-tap guided label progresses in exact priority order
+        assertEquals(
+            "تفعيل الإشعارات الآن",
+            PermissionHelper.nextCriticalPermissionLabel(
+                com.example.model.PermissionAuditState(notificationsGranted = false),
+                adhkarBubbleEnabled = true
+            )
+        )
+        assertEquals(
+            "تفعيل المنبهات الدقيقة الآن",
+            PermissionHelper.nextCriticalPermissionLabel(
+                com.example.model.PermissionAuditState(notificationsGranted = true, exactAlarmGranted = false),
+                adhkarBubbleEnabled = true
+            )
+        )
+        assertEquals(
+            "تفعيل شاشة القفل الآن",
+            PermissionHelper.nextCriticalPermissionLabel(
+                com.example.model.PermissionAuditState(
+                    notificationsGranted = true,
+                    exactAlarmGranted = true,
+                    fullScreenIntentGranted = false
+                ),
+                adhkarBubbleEnabled = true
+            )
+        )
+        assertEquals(
+            "استثناء البطارية (لا توجد قيود)",
+            PermissionHelper.nextCriticalPermissionLabel(
+                com.example.model.PermissionAuditState(
+                    notificationsGranted = true,
+                    exactAlarmGranted = true,
+                    fullScreenIntentGranted = true,
+                    batteryOptimizationExempt = false
+                ),
+                adhkarBubbleEnabled = true
+            )
+        )
+        assertEquals(
+            "تفعيل الظهور فوق التطبيقات",
+            PermissionHelper.nextCriticalPermissionLabel(
+                com.example.model.PermissionAuditState(
+                    notificationsGranted = true,
+                    exactAlarmGranted = true,
+                    fullScreenIntentGranted = true,
+                    batteryOptimizationExempt = true,
+                    overlayGranted = false
+                ),
+                adhkarBubbleEnabled = true
+            )
+        )
+        assertNull(
+            PermissionHelper.nextCriticalPermissionLabel(
+                com.example.model.PermissionAuditState(
+                    notificationsGranted = true,
+                    exactAlarmGranted = true,
+                    fullScreenIntentGranted = true,
+                    batteryOptimizationExempt = true,
+                    overlayGranted = false
+                ),
+                adhkarBubbleEnabled = false
+            )
+        )
     }
 }

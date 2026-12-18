@@ -22,6 +22,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.R
@@ -49,10 +50,22 @@ class AdhanAlarmService : Service() {
     private var prepareTimeoutRunnable: Runnable? = null
     private var isAsyncMediaPrepared: Boolean = false
 
+    private data class AdhanLogMeta(
+        val id: String,
+        val prayerKey: String,
+        val prayerNameAr: String,
+        val isTest: Boolean,
+        val scheduledAtMillis: Long
+    )
+
+    private var activeLogMeta: AdhanLogMeta? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Log.i(TAG, "AdhanAlarmService.onStartCommand: action=${intent?.action} flags=$flags startId=$startId")
         if (intent?.action == ACTION_STOP_ADHAN) {
+            Log.i(TAG, "AdhanAlarmService: stopping by ACTION_STOP_ADHAN")
             stopAlarmAndService(notifyActivity = true)
             return START_NOT_STICKY
         }
@@ -60,13 +73,28 @@ class AdhanAlarmService : Service() {
         PermissionHelper.ensureNotificationChannels(this)
         acquireWakeLock()
 
-        val settings = NusukPreferences(this).load()
+        val prefs = NusukPreferences(this)
+        val settings = prefs.load()
         val prayerName = intent?.getStringExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME) ?: "الفجر"
+        val prayerKey = intent?.getStringExtra(AlarmScheduler.EXTRA_PRAYER_KEY) ?: prayerName
         val muezzinId = intent?.getStringExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID) ?: settings.muezzinId
         val cityName = intent?.getStringExtra(AdhanAlarmActivity.EXTRA_CITY_NAME) ?: settings.cityNameAr
         val isTest = intent?.getBooleanExtra(AdhanAlarmActivity.EXTRA_IS_TEST, false) ?: false
+        val nowMillis = System.currentTimeMillis()
+        val scheduledAt = intent?.getLongExtra(AlarmScheduler.EXTRA_SCHEDULED_AT_MILLIS, 0L)
+            ?.takeIf { it > 0L } ?: nowMillis
+        val logId = intent?.getStringExtra(AlarmScheduler.EXTRA_LOG_ID)?.takeIf { it.isNotBlank() }
+            ?: "svc_${prayerKey}_${nowMillis}"
+        activeLogMeta = AdhanLogMeta(
+            id = logId,
+            prayerKey = prayerKey,
+            prayerNameAr = prayerName,
+            isTest = isTest,
+            scheduledAtMillis = scheduledAt
+        )
         val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == muezzinId }
             ?: NusukCatalog.muezzins.first()
+        Log.i(TAG, "AdhanAlarmService: prayer=$prayerKey($prayerName) muezzin=${muezzin.id} vol=${settings.adhanVolumePercent}% isTest=$isTest")
 
         val alarmActivityIntent = Intent(this, AdhanAlarmActivity::class.java).apply {
             addFlags(
@@ -111,13 +139,15 @@ class AdhanAlarmService : Service() {
 
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val canFullScreen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            runCatching { nm.canUseFullScreenIntent() }.getOrDefault(true)
+            runCatching { nm.canUseFullScreenIntent() }
+                .onFailure { err -> Log.w(TAG, "AdhanAlarmService: canUseFullScreenIntent failed", err) }
+                .getOrDefault(true)
         } else {
             true
         }
 
         val primaryNotification = NotificationCompat.Builder(this, PermissionHelper.CHANNEL_ADHAN_ALARM)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_mosque)
             .setContentTitle("حان الآن موعد أذان $prayerName")
             .setContentText("${muezzin.nameAr} • $cityName")
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -131,7 +161,7 @@ class AdhanAlarmService : Service() {
             .addAction(0, "إيقاف الأذان", stopPending)
             .build()
 
-        val foregroundStarted = runCatching {
+        val foregroundResult = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     AdhanAlarmActivity.ADHAN_NOTIFICATION_ID,
@@ -141,12 +171,22 @@ class AdhanAlarmService : Service() {
             } else {
                 startForeground(AdhanAlarmActivity.ADHAN_NOTIFICATION_ID, primaryNotification)
             }
-        }.isSuccess
+        }.onSuccess {
+            Log.i(TAG, "AdhanAlarmService: startForeground succeeded")
+        }.onFailure { err ->
+            Log.e(TAG, "AdhanAlarmService: startForeground failed", err)
+        }
+        val foregroundStarted = foregroundResult.isSuccess
 
         if (!foregroundStarted) {
-            // Post audible fallback notification so user still wakes up if FGS start was restricted
+            val fgErr = foregroundResult.exceptionOrNull()?.let { err ->
+                "تعذر بدء الخدمة الأمامية (${err.javaClass.simpleName}: ${err.message ?: "بدون تفاصيل"})"
+            } ?: "تعذر بدء الخدمة الأمامية"
+            recordAudioOutcome(audioStatus = "إشعار طوارئ فقط", error = fgErr)
+
+            // Post audible fallback notification and exit service immediately so Android never throws ForegroundServiceDidNotStartInTimeException
             val fallbackNotification = NotificationCompat.Builder(this, PermissionHelper.CHANNEL_ADHAN_FALLBACK)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_mosque)
                 .setContentTitle("حان الآن موعد أذان $prayerName")
                 .setContentText("${muezzin.nameAr} • $cityName")
                 .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -157,6 +197,14 @@ class AdhanAlarmService : Service() {
                 .setContentIntent(fullScreenPending)
                 .build()
             runCatching { nm.notify(AdhanAlarmActivity.ADHAN_NOTIFICATION_ID, fallbackNotification) }
+                .onFailure { err -> Log.e(TAG, "AdhanAlarmService: emergency nm.notify failed", err) }
+            wakeScreenBriefly()
+            launchFullScreenAlarmUi(fullScreenPending, alarmActivityIntent.apply {
+                putExtra(AdhanAlarmActivity.EXTRA_MANAGED_BY_SERVICE, false)
+            }, canFullScreen)
+            releaseWakeLock()
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         val alarmAttrs = AudioAttributes.Builder()
@@ -190,10 +238,13 @@ class AdhanAlarmService : Service() {
             } else {
                 fullScreenPending.send()
             }
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAlarmService: fullScreenPending.send failed", err)
         }.isSuccess
 
         if (!launchedViaPending || !canFullScreen) {
             runCatching { startActivity(alarmActivityIntent) }
+                .onFailure { err -> Log.w(TAG, "AdhanAlarmService: startActivity(AdhanAlarmActivity) failed", err) }
         }
     }
 
@@ -212,6 +263,8 @@ class AdhanAlarmService : Service() {
             }
             runCatching {
                 audioManager.setStreamVolume(AudioManager.STREAM_ALARM, targetVol, 0)
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmService: setStreamVolume failed target=$targetVol/$maxVol", err)
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -229,6 +282,8 @@ class AdhanAlarmService : Service() {
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
                 )
             }
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAlarmService: configureVolumeAndFocus failed", err)
         }
     }
 
@@ -258,12 +313,32 @@ class AdhanAlarmService : Service() {
                 @Suppress("DEPRECATION")
                 vibrator.vibrate(pattern, 0)
             }
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAlarmService: triggerAlarmVibration failed", err)
         }
     }
 
     private fun cancelVibration() {
         runCatching { activeVibrator?.cancel() }
+            .onFailure { err -> Log.w(TAG, "AdhanAlarmService: cancelVibration failed", err) }
         activeVibrator = null
+    }
+
+    private fun recordAudioOutcome(audioStatus: String?, error: String? = null) {
+        val meta = activeLogMeta ?: return
+        runCatching {
+            NusukPreferences(this).recordAdhanAudioOutcome(
+                id = meta.id,
+                prayerKey = meta.prayerKey,
+                prayerNameAr = meta.prayerNameAr,
+                isTest = meta.isTest,
+                scheduledAtMillis = meta.scheduledAtMillis,
+                audioStatus = audioStatus,
+                error = error
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAlarmService: recordAudioOutcome failed", err)
+        }
     }
 
     private fun startAdhanPlayback(
@@ -279,7 +354,8 @@ class AdhanAlarmService : Service() {
 
         val cachedFile = AdhanAudioCache.getCachedFile(this, muezzinId)
         if (cachedFile != null) {
-            val startedLocal = runCatching {
+            Log.i(TAG, "AdhanAlarmService: playback path=cached_file ($muezzinId muted=$muted)")
+            val startedResult = runCatching {
                 val mp = MediaPlayer().apply {
                     setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                     setAudioAttributes(attrs)
@@ -290,10 +366,11 @@ class AdhanAlarmService : Service() {
                             stopAlarmAndService(notifyActivity = false)
                         }
                     }
-                    setOnErrorListener { errored, _, _ ->
+                    setOnErrorListener { errored, what, extra ->
+                        Log.w(TAG, "AdhanAlarmService: cached_file playback error $what/$extra")
                         if (mediaPlayer === errored) {
                             AdhanAudioCache.deleteCachedFile(applicationContext, muezzinId)
-                            playFallbackAlarmTone(attrs, muted)
+                            playFallbackAlarmTone(attrs, muted, reason = "خطأ تشغيل الملف المخزّن ($what/$extra)")
                         }
                         true
                     }
@@ -302,12 +379,28 @@ class AdhanAlarmService : Service() {
                 }
                 mediaPlayer = mp
                 isAsyncMediaPrepared = true
-            }.isSuccess
-            if (startedLocal) return
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmService: cached_file prepare/start failed ($muezzinId)", err)
+            }
+            if (startedResult.isSuccess) {
+                recordAudioOutcome(
+                    audioStatus = if (muted) "بدأ الصوت (صامت 0% - ملف مخزّن)" else "بدأ الصوت (ملف مخزّن)",
+                    error = null
+                )
+                return
+            }
             AdhanAudioCache.deleteCachedFile(applicationContext, muezzinId)
+            val cacheErr = startedResult.exceptionOrNull()?.let { "فشل تشغيل الملف المخزّن: ${it.message}" }
+            if (!audioUrl.isNullOrBlank() && AdhanAudioCache.isNetworkConnected(this)) {
+                recordAudioOutcome(audioStatus = "تحويل للبث المباشر", error = cacheErr)
+            } else {
+                playFallbackAlarmTone(attrs, muted, reason = cacheErr)
+                return
+            }
         }
 
         if (!audioUrl.isNullOrBlank() && AdhanAudioCache.isNetworkConnected(this)) {
+            Log.i(TAG, "AdhanAlarmService: playback path=network_stream ($muezzinId url=$audioUrl muted=$muted)")
             serviceScope.launch {
                 AdhanAudioCache.prefetchMuezzin(applicationContext, muezzinId, audioUrl)
             }
@@ -316,13 +409,16 @@ class AdhanAlarmService : Service() {
             mediaPlayer = mp
 
             val timeoutRunnable = Runnable {
-                val alreadyPlaying = isAsyncMediaPrepared && runCatching { mp.isPlaying }.getOrDefault(false)
+                val alreadyPlaying = isAsyncMediaPrepared && runCatching { mp.isPlaying }
+                    .onFailure { err -> Log.w(TAG, "AdhanAlarmService: isPlaying check failed", err) }
+                    .getOrDefault(false)
                 if (mediaPlayer === mp && !alreadyPlaying) {
-                    playFallbackAlarmTone(attrs, muted)
+                    Log.w(TAG, "AdhanAlarmService: network stream timed out after 2.5s, falling back")
+                    playFallbackAlarmTone(attrs, muted, reason = "انتهت مهلة تحميل البث (2.5 ث)")
                 }
             }
             prepareTimeoutRunnable = timeoutRunnable
-            mainHandler.postDelayed(timeoutRunnable, 4500L)
+            mainHandler.postDelayed(timeoutRunnable, 2500L)
 
             runCatching {
                 mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
@@ -334,43 +430,104 @@ class AdhanAlarmService : Service() {
                     isAsyncMediaPrepared = true
                     cancelPrepareTimeout()
                     runCatching { prepared.start() }
-                        .onFailure { playFallbackAlarmTone(attrs, muted) }
+                        .onSuccess {
+                            Log.i(TAG, "AdhanAlarmService: network stream started ($muezzinId)")
+                            recordAudioOutcome(
+                                audioStatus = if (muted) "بدأ الصوت (صامت 0% - بث مباشر)" else "بدأ الصوت (بث مباشر)",
+                                error = null
+                            )
+                        }
+                        .onFailure { err ->
+                            Log.w(TAG, "AdhanAlarmService: network stream start failed", err)
+                            playFallbackAlarmTone(attrs, muted, reason = "فشل بدء البث: ${err.message}")
+                        }
                 }
                 mp.setOnCompletionListener { completed ->
                     if (mediaPlayer === completed) {
                         stopAlarmAndService(notifyActivity = false)
                     }
                 }
-                mp.setOnErrorListener { errored, _, _ ->
+                mp.setOnErrorListener { errored, what, extra ->
+                    Log.w(TAG, "AdhanAlarmService: network stream error $what/$extra")
                     if (mediaPlayer === errored) {
                         cancelPrepareTimeout()
-                        playFallbackAlarmTone(attrs, muted)
+                        playFallbackAlarmTone(attrs, muted, reason = "خطأ البث المباشر ($what/$extra)")
                     }
                     true
                 }
                 mp.prepareAsync()
-            }.onFailure {
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmService: network stream prepareAsync failed", err)
                 cancelPrepareTimeout()
-                playFallbackAlarmTone(attrs, muted)
+                playFallbackAlarmTone(attrs, muted, reason = "تعذر تهيئة البث: ${err.message}")
             }
         } else {
-            playFallbackAlarmTone(attrs, muted)
+            Log.i(TAG, "AdhanAlarmService: playback path=fallback_alarm_tone (no cached file/offline or system_alarm muted=$muted)")
+            playFallbackAlarmTone(attrs, muted, reason = null)
         }
     }
 
-    private fun playFallbackAlarmTone(attrs: AudioAttributes, muted: Boolean = false) {
+    private fun ensureAudibleAlarmStream(muted: Boolean): Pair<Int, Int> {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
+        val inVoiceCall = audioManager.mode == AudioManager.MODE_IN_CALL ||
+            audioManager.mode == AudioManager.MODE_IN_COMMUNICATION ||
+            audioManager.mode == AudioManager.MODE_RINGTONE
+        val currentVol = runCatching {
+            audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAlarmService: getStreamVolume failed", err)
+        }.getOrDefault(0)
+
+        if (!muted && currentVol <= 0) {
+            val safeFallbackVol = if (inVoiceCall) 1 else (maxVol * 0.7f).roundToInt().coerceIn(1, maxVol)
+            runCatching {
+                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, safeFallbackVol, 0)
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmService: ensureAudibleAlarmStream failed vol=$safeFallbackVol", err)
+            }
+            val updated = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_ALARM) }
+                .getOrDefault(safeFallbackVol)
+            Log.i(TAG, "AdhanAlarmService: STREAM_ALARM raised from 0 to $updated/$maxVol (inCall=$inVoiceCall)")
+            return updated to maxVol
+        }
+        return currentVol to maxVol
+    }
+
+    private fun playFallbackAlarmTone(
+        attrs: AudioAttributes,
+        muted: Boolean = false,
+        reason: String? = null
+    ) {
         stopMediaOnly()
         cancelPrepareTimeout()
         val playerVol = if (muted) 0f else 1.0f
-
-        val candidateUris = listOfNotNull(
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val (streamVol, maxVol) = ensureAudibleAlarmStream(muted)
+        Log.i(
+            TAG,
+            "AdhanAlarmService: playFallbackAlarmTone stream=STREAM_ALARM vol=$streamVol/$maxVol muted=$muted reason=$reason"
         )
 
-        for (uri in candidateUris) {
-            val started = runCatching {
+        val candidateUris = buildList {
+            // Optional bundled licensed res/raw/adhan_default file if present in app resources
+            val rawResId = resources.getIdentifier("adhan_default", "raw", packageName)
+            if (rawResId != 0) {
+                add("raw:adhan_default" to android.net.Uri.parse("android.resource://$packageName/$rawResId"))
+            }
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.let {
+                add("system_alarm" to it)
+            }
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)?.let {
+                add("system_ringtone" to it)
+            }
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)?.let {
+                add("system_notification" to it)
+            }
+        }
+
+        var lastUriError: String? = reason
+        for ((sourceLabel, uri) in candidateUris) {
+            val res = runCatching {
                 val mp = MediaPlayer().apply {
                     setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                     setAudioAttributes(attrs)
@@ -385,20 +542,51 @@ class AdhanAlarmService : Service() {
                 val autoStop = Runnable { stopAlarmAndService(notifyActivity = false) }
                 prepareTimeoutRunnable = autoStop
                 mainHandler.postDelayed(autoStop, 90_000L)
-            }.isSuccess
-            if (started) return
+            }
+            if (res.isSuccess) {
+                Log.i(
+                    TAG,
+                    "AdhanAlarmService: fallback tone started source=$sourceLabel stream=STREAM_ALARM vol=$streamVol/$maxVol uri=$uri muted=$muted reason=$reason"
+                )
+                val statusLabel = when {
+                    muted -> "بدأ الصوت (صامت 0% - $sourceLabel)"
+                    sourceLabel == "raw:adhan_default" -> "بدأ الصوت (أذان افتراضي محلي • $streamVol/$maxVol)"
+                    else -> "بدأ الصوت (نغمة المنبه الاحتياطية • $sourceLabel • $streamVol/$maxVol)"
+                }
+                recordAudioOutcome(
+                    audioStatus = statusLabel,
+                    error = reason
+                )
+                return
+            } else {
+                val err = res.exceptionOrNull()
+                Log.w(TAG, "AdhanAlarmService: fallback candidate source=$sourceLabel uri=$uri failed", err)
+                lastUriError = err?.let { "${reason ?: ""} | ${it.message}".trim(' ', '|') }
+                    ?: lastUriError
+            }
         }
 
         // Last-resort guaranteed alarm tone using ToneGenerator on STREAM_ALARM
         if (!muted) {
-            startToneGeneratorFallback()
+            startToneGeneratorFallback(lastUriError, streamVol, maxVol)
+        } else {
+            Log.i(TAG, "AdhanAlarmService: playback path=muted (0%)")
+            recordAudioOutcome(audioStatus = "صامت (مستوى الصوت 0%)", error = lastUriError)
         }
     }
 
-    private fun startToneGeneratorFallback() {
+    private fun startToneGeneratorFallback(
+        priorError: String? = null,
+        streamVol: Int = 1,
+        maxVol: Int = 7
+    ) {
         stopToneGeneratorFallback()
+        Log.i(
+            TAG,
+            "AdhanAlarmService: playback path=tone_generator stream=STREAM_ALARM vol=$streamVol/$maxVol priorError=$priorError"
+        )
         runCatching {
-            val tg = ToneGenerator(AudioManager.STREAM_ALARM, 95)
+            val tg = ToneGenerator(AudioManager.STREAM_ALARM, 100)
             toneGenerator = tg
             var ticks = 0
             val loop = object : Runnable {
@@ -409,12 +597,22 @@ class AdhanAlarmService : Service() {
                     }
                     ticks++
                     runCatching { tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 800) }
+                        .onFailure { err -> Log.w(TAG, "AdhanAlarmService: ToneGenerator.startTone failed", err) }
                     mainHandler.postDelayed(this, 1600L)
                 }
             }
             toneLoopRunnable = loop
             mainHandler.post(loop)
-        }.onFailure {
+            recordAudioOutcome(
+                audioStatus = "بدأ الصوت (نغمة طوارئ STREAM_ALARM • $streamVol/$maxVol)",
+                error = priorError
+            )
+        }.onFailure { err ->
+            Log.e(TAG, "AdhanAlarmService: ToneGenerator fallback failed", err)
+            recordAudioOutcome(
+                audioStatus = "فشل تشغيل الصوت",
+                error = listOfNotNull(priorError, "ToneGenerator: ${err.message}").joinToString(" | ")
+            )
             // Keep service notification & vibration active for 30s before stopping
             val autoStop = Runnable { stopAlarmAndService(notifyActivity = false) }
             prepareTimeoutRunnable = autoStop
@@ -428,6 +626,8 @@ class AdhanAlarmService : Service() {
         runCatching {
             toneGenerator?.stopTone()
             toneGenerator?.release()
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAlarmService: stopToneGeneratorFallback failed", err)
         }
         toneGenerator = null
     }
@@ -458,6 +658,8 @@ class AdhanAlarmService : Service() {
                 @Suppress("DEPRECATION")
                 audioManager.abandonAudioFocus(null)
             }
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAlarmService: abandonAudioFocus failed", err)
         }
     }
 
@@ -469,10 +671,14 @@ class AdhanAlarmService : Service() {
         current?.let { mp ->
             runCatching {
                 if (mp.isPlaying) mp.stop()
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmService: mediaPlayer.stop failed", err)
             }
             runCatching {
                 mp.reset()
                 mp.release()
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmService: mediaPlayer.release failed", err)
             }
         }
     }
@@ -503,16 +709,22 @@ class AdhanAlarmService : Service() {
                 setReferenceCounted(false)
                 acquire(15_000L)
             }
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAlarmService: wakeScreenBriefly failed", err)
         }
     }
 
     private fun releaseWakeLock() {
         runCatching {
             if (screenWakeLock?.isHeld == true) screenWakeLock?.release()
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAlarmService: screenWakeLock release failed", err)
         }
         screenWakeLock = null
         runCatching {
             if (wakeLock?.isHeld == true) wakeLock?.release()
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAlarmService: wakeLock release failed", err)
         }
         wakeLock = null
     }
@@ -528,6 +740,7 @@ class AdhanAlarmService : Service() {
     }
 
     companion object {
+        private const val TAG = "ZadAlarm"
         const val ACTION_START_ADHAN = "com.example.nusuk.ACTION_START_ADHAN"
         const val ACTION_STOP_ADHAN = "com.example.nusuk.ACTION_STOP_ADHAN"
         const val ACTION_ADHAN_STOPPED = "com.example.nusuk.ACTION_ADHAN_STOPPED"
@@ -535,6 +748,8 @@ class AdhanAlarmService : Service() {
         fun stop(context: Context) {
             runCatching {
                 context.stopService(Intent(context, AdhanAlarmService::class.java))
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmService.stop failed", err)
             }
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.cancel(AdhanAlarmActivity.ADHAN_NOTIFICATION_ID)

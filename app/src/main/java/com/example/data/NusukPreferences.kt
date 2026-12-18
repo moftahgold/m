@@ -2,16 +2,19 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.model.AdhanLogEntry
 import com.example.model.AppThemePreset
 import com.example.model.IslamicPatternStyle
 import com.example.model.MushafEdition
 import com.example.model.NusukCatalog
 import com.example.model.PrayerKey
+import org.json.JSONArray
 import org.json.JSONObject
 
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 data class NusukSettingsSnapshot(
     val cityId: String = "tripoli",
@@ -67,8 +70,14 @@ class NusukPreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("nusuk_prefs", Context.MODE_PRIVATE)
 
-    private fun todayKey(): String =
-        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    private fun dateKey(
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        this.timeZone = timeZone
+    }.format(Date(nowMillis))
+
+    private fun todayKey(): String = dateKey()
 
     fun load(): NusukSettingsSnapshot {
         val today = todayKey()
@@ -207,12 +216,15 @@ class NusukPreferences(context: Context) {
         methodId: Int = -1,
         asrSchool: Int = -1,
         latitude: Double = Double.NaN,
-        longitude: Double = Double.NaN
+        longitude: Double = Double.NaN,
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
     ) {
-        val today = todayKey()
+        val today = dateKey(nowMillis, timeZone)
         val json = JSONObject().apply {
             timings.forEach { (k, v) -> put(k.apiKey, v) }
             put("cached_date", today)
+            put("timezone_id", timeZone.id)
             put("hijri_day", hijriDay)
             put("hijri_month", hijriMonth)
             put("hijri_month_number", hijriMonthNumber)
@@ -227,9 +239,12 @@ class NusukPreferences(context: Context) {
         prefs.edit().putString("cached_timings_json", json.toString()).apply()
     }
 
-    fun loadCachedTimings(): CachedTimings? {
+    fun loadCachedTimings(
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): CachedTimings? {
         val raw = prefs.getString("cached_timings_json", null) ?: return null
-        val today = todayKey()
+        val today = dateKey(nowMillis, timeZone)
         return runCatching {
             val json = JSONObject(raw)
             val map = mutableMapOf<PrayerKey, String>()
@@ -242,7 +257,8 @@ class NusukPreferences(context: Context) {
             CachedTimings(
                 timings = map,
                 cachedDate = savedDate,
-                isToday = savedDate == today,
+                timeZoneId = json.optString("timezone_id", ""),
+                isToday = savedDate.isNotBlank() && savedDate == today,
                 hijriDay = json.optString("hijri_day", ""),
                 hijriMonth = json.optString("hijri_month", ""),
                 hijriMonthNumber = json.optInt("hijri_month_number", 0),
@@ -287,11 +303,181 @@ class NusukPreferences(context: Context) {
             .remove("pending_adhkar_bubble_ts")
             .apply()
     }
+
+    fun saveLastAlarmScheduleInfo(summary: String) {
+        prefs.edit().putString("diag_last_schedule_info", summary).apply()
+    }
+
+    fun loadLastAlarmScheduleInfo(): String =
+        prefs.getString("diag_last_schedule_info", "") ?: ""
+
+    fun saveLastAlarmFiredInfo(summary: String) {
+        prefs.edit().putString("diag_last_fired_info", summary).apply()
+    }
+
+    fun loadLastAlarmFiredInfo(): String =
+        prefs.getString("diag_last_fired_info", "") ?: ""
+
+    fun recordAdhanScheduled(entry: AdhanLogEntry) {
+        synchronized(LOG_LOCK) {
+            val current = loadAdhanLogsInternal().toMutableList()
+            val idx = current.indexOfFirst { it.id == entry.id }
+            if (idx >= 0) {
+                val existing = current[idx]
+                current[idx] = existing.copy(
+                    scheduledAtMillis = entry.scheduledAtMillis,
+                    audioStatus = existing.audioStatus ?: entry.audioStatus
+                )
+            } else {
+                current.add(0, entry)
+            }
+            saveAdhanLogsInternal(current)
+        }
+    }
+
+    fun recordAdhanFired(
+        id: String,
+        prayerKey: String,
+        prayerNameAr: String,
+        isTest: Boolean,
+        scheduledAtMillis: Long,
+        firedAtMillis: Long,
+        error: String? = null
+    ) {
+        synchronized(LOG_LOCK) {
+            val current = loadAdhanLogsInternal().toMutableList()
+            val idx = current.indexOfFirst { it.id == id }
+            if (idx >= 0) {
+                val existing = current[idx]
+                current[idx] = existing.copy(
+                    firedAtMillis = firedAtMillis,
+                    error = error ?: existing.error
+                )
+            } else {
+                current.add(
+                    0,
+                    AdhanLogEntry(
+                        id = id,
+                        prayerKey = prayerKey,
+                        prayerNameAr = prayerNameAr,
+                        isTest = isTest,
+                        scheduledAtMillis = scheduledAtMillis,
+                        firedAtMillis = firedAtMillis,
+                        error = error
+                    )
+                )
+            }
+            saveAdhanLogsInternal(current)
+        }
+    }
+
+    fun recordAdhanAudioOutcome(
+        id: String,
+        prayerKey: String,
+        prayerNameAr: String,
+        isTest: Boolean,
+        scheduledAtMillis: Long,
+        audioStatus: String?,
+        error: String?
+    ) {
+        synchronized(LOG_LOCK) {
+            val current = loadAdhanLogsInternal().toMutableList()
+            val idx = current.indexOfFirst { it.id == id }
+            if (idx >= 0) {
+                val existing = current[idx]
+                current[idx] = existing.copy(
+                    audioStatus = audioStatus ?: existing.audioStatus,
+                    error = error ?: existing.error
+                )
+            } else {
+                current.add(
+                    0,
+                    AdhanLogEntry(
+                        id = id,
+                        prayerKey = prayerKey,
+                        prayerNameAr = prayerNameAr,
+                        isTest = isTest,
+                        scheduledAtMillis = scheduledAtMillis,
+                        firedAtMillis = System.currentTimeMillis(),
+                        audioStatus = audioStatus,
+                        error = error
+                    )
+                )
+            }
+            saveAdhanLogsInternal(current)
+        }
+    }
+
+    fun loadAdhanLogs(): List<AdhanLogEntry> = synchronized(LOG_LOCK) {
+        loadAdhanLogsInternal()
+    }
+
+    fun clearAdhanLogs() {
+        synchronized(LOG_LOCK) {
+            prefs.edit().remove("adhan_execution_logs_json").apply()
+        }
+    }
+
+    private fun loadAdhanLogsInternal(): List<AdhanLogEntry> {
+        val raw = prefs.getString("adhan_execution_logs_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "")
+                    if (id.isBlank()) continue
+                    add(
+                        AdhanLogEntry(
+                            id = id,
+                            prayerKey = obj.optString("prayer_key", ""),
+                            prayerNameAr = obj.optString("prayer_name_ar", ""),
+                            isTest = obj.optBoolean("is_test", false),
+                            scheduledAtMillis = obj.optLong("scheduled_at", 0L),
+                            firedAtMillis = obj.optLong("fired_at", 0L).takeIf { it > 0L },
+                            audioStatus = obj.optString("audio_status", "").takeIf { it.isNotBlank() },
+                            error = obj.optString("error", "").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveAdhanLogsInternal(entries: List<AdhanLogEntry>) {
+        val trimmed = entries
+            .sortedWith(
+                compareByDescending<AdhanLogEntry> { it.firedAtMillis ?: 0L }
+                    .thenByDescending { it.scheduledAtMillis }
+            )
+            .take(30)
+        val arr = JSONArray()
+        trimmed.forEach { e ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", e.id)
+                    put("prayer_key", e.prayerKey)
+                    put("prayer_name_ar", e.prayerNameAr)
+                    put("is_test", e.isTest)
+                    put("scheduled_at", e.scheduledAtMillis)
+                    if (e.firedAtMillis != null) put("fired_at", e.firedAtMillis)
+                    if (e.audioStatus != null) put("audio_status", e.audioStatus)
+                    if (e.error != null) put("error", e.error)
+                }
+            )
+        }
+        prefs.edit().putString("adhan_execution_logs_json", arr.toString()).apply()
+    }
+
+    companion object {
+        private val LOG_LOCK = Any()
+    }
 }
 
 data class CachedTimings(
     val timings: Map<PrayerKey, String>,
     val cachedDate: String = "",
+    val timeZoneId: String = "",
     val isToday: Boolean = false,
     val hijriDay: String,
     val hijriMonth: String,
@@ -304,8 +490,14 @@ data class CachedTimings(
     val latitude: Double = Double.NaN,
     val longitude: Double = Double.NaN
 ) {
-    fun matches(settings: NusukSettingsSnapshot): Boolean {
-        if (!isToday) return false
+    fun matches(
+        settings: NusukSettingsSnapshot,
+        currentTimeZoneId: String = TimeZone.getDefault().id,
+        expectedDate: String? = null
+    ): Boolean {
+        if (cachedDate.isBlank() || !isToday) return false
+        if (expectedDate != null && cachedDate != expectedDate) return false
+        if (timeZoneId.isNotBlank() && timeZoneId != currentTimeZoneId) return false
         if (methodId != settings.methodId || asrSchool != settings.asrSchool) return false
         if (!latitude.isNaN() && kotlin.math.abs(latitude - settings.latitude) > 0.01) return false
         if (!longitude.isNaN() && kotlin.math.abs(longitude - settings.longitude) > 0.01) return false

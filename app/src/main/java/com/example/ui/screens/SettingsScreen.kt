@@ -69,6 +69,9 @@ fun SettingsScreen(
     onTestOverlayBubble: (String) -> Unit,
     onTestFullScreenAdhan: () -> Unit,
     onTestRealAdhan5s: () -> Unit = {},
+    onTestAllAdhans: () -> Unit = {},
+    onRefreshAdhanLogs: () -> Unit = {},
+    onClearAdhanLogs: () -> Unit = {},
     onTestRealBubble5s: () -> Unit = {},
     onSelectThemePreset: (AppThemePreset) -> Unit,
     onSelectPatternStyle: (IslamicPatternStyle) -> Unit,
@@ -251,6 +254,123 @@ fun SettingsScreen(
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Text("فقاعة حقيقية (5 ث)")
+                        }
+                    }
+
+                    Button(
+                        onClick = onTestAllAdhans,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_test_all_adhans_btn"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("اختبار جميع الأذانات (كل دقيقتين)")
+                    }
+
+                    // Live Adhan execution log: scheduled time, fired time, audio started or error
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_adhan_log_list")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "سجل تنفيذ الأذان (${state.adhanLogs.size})",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    TextButton(
+                                        onClick = onRefreshAdhanLogs,
+                                        modifier = Modifier.testTag("settings_refresh_adhan_log_btn")
+                                    ) {
+                                        Text("تحديث")
+                                    }
+                                    if (state.adhanLogs.isNotEmpty()) {
+                                        TextButton(
+                                            onClick = onClearAdhanLogs,
+                                            modifier = Modifier.testTag("settings_clear_adhan_log_btn")
+                                        ) {
+                                            Text("مسح")
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (state.adhanLogs.isEmpty()) {
+                                Text(
+                                    text = "لا توجد سجلات بعد — اضغط «اختبار جميع الأذانات (كل دقيقتين)» أو «أذان حقيقي (5 ث)» لعرض وقت الجدولة والتنفيذ وحالة الصوت.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                                state.adhanLogs.take(12).forEach { entry ->
+                                    val schedStr = if (entry.scheduledAtMillis > 0L) {
+                                        fmt.format(java.util.Date(entry.scheduledAtMillis))
+                                    } else {
+                                        "—"
+                                    }
+                                    val firedStr = entry.firedAtMillis?.let {
+                                        fmt.format(java.util.Date(it))
+                                    } ?: "في الانتظار"
+                                    val kindTag = if (entry.isTest) "تجربة" else "حقيقي"
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (entry.error != null) {
+                                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                            }
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "${entry.prayerNameAr} ($kindTag)",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                            Text(
+                                                text = "المجدول: $schedStr • التنفيذ: $firedStr",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (!entry.audioStatus.isNullOrBlank()) {
+                                                Text(
+                                                    text = "الصوت: ${entry.audioStatus}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            if (!entry.error.isNullOrBlank()) {
+                                                Text(
+                                                    text = "خطأ: ${entry.error}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

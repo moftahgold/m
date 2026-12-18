@@ -10,6 +10,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -17,19 +18,14 @@ import com.example.R
 import com.example.data.NusukPreferences
 import com.example.model.NusukCatalog
 import com.example.model.PrayerKey
-import com.example.network.IslamicRepository
-import com.example.util.AdhanAudioCache
 import com.example.widget.NusukPrayerWidgetProvider
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == AlarmScheduler.ACTION_DAILY_REFRESH) {
-            handleDailyRefreshAsync(context)
+        val action = intent.action
+        Log.i(TAG, "AlarmReceiver.onReceive: action=$action")
+        if (action == AlarmScheduler.ACTION_DAILY_REFRESH) {
+            handleDailyRefreshFast(context)
             return
         }
 
@@ -39,158 +35,167 @@ class AlarmReceiver : BroadcastReceiver() {
                 setReferenceCounted(false)
                 acquire(12_000L)
             }
+        }.onFailure { err ->
+            Log.w(TAG, "AlarmReceiver failed acquiring WakeLock", err)
         }.getOrNull()
 
         try {
             PermissionHelper.ensureNotificationChannels(context)
-            when (intent.action) {
+            when (action) {
                 AlarmScheduler.ACTION_PRAYER_ADHAN -> {
                     val keyName = intent.getStringExtra(AlarmScheduler.EXTRA_PRAYER_KEY)
                     val prayerKey = PrayerKey.entries.firstOrNull { it.name == keyName } ?: PrayerKey.FAJR
-                    runCatching { triggerAdhanAlarm(context, prayerKey, isTest = false) }
-                    runCatching {
-                        AlarmScheduler.rescheduleAll(
-                            context = context,
-                            justFiredPrayerKey = prayerKey
-                        )
+                    val isTest = intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_TEST, false)
+                    val scheduledAt = intent.getLongExtra(AlarmScheduler.EXTRA_SCHEDULED_AT_MILLIS, 0L)
+                    val logId = intent.getStringExtra(AlarmScheduler.EXTRA_LOG_ID)
+                    if (!isTest) {
+                        runCatching {
+                            AlarmScheduler.rescheduleAll(
+                                context = context,
+                                justFiredPrayerKey = prayerKey
+                            )
+                        }.onFailure { err ->
+                            Log.e(TAG, "AlarmReceiver: rescheduleAll failed before ${prayerKey.name}", err)
+                        }
+                        runCatching { NusukPrayerWidgetProvider.requestUpdate(context) }
+                            .onFailure { err ->
+                                Log.w(TAG, "AlarmReceiver: widget update failed for ${prayerKey.name}", err)
+                            }
                     }
-                    runCatching { NusukPrayerWidgetProvider.requestUpdate(context) }
+                    runCatching {
+                        triggerAdhanAlarm(
+                            context = context,
+                            prayerKey = prayerKey,
+                            isTest = isTest,
+                            scheduledAtMillis = scheduledAt,
+                            logId = logId
+                        )
+                    }.onFailure { err ->
+                        Log.e(TAG, "AlarmReceiver: triggerAdhanAlarm failed for ${prayerKey.name}", err)
+                    }
                 }
 
                 AlarmScheduler.ACTION_TEST_ADHAN_ALARM -> {
                     val keyName = intent.getStringExtra(AlarmScheduler.EXTRA_PRAYER_KEY)
                     val prayerKey = PrayerKey.entries.firstOrNull { it.name == keyName } ?: PrayerKey.ASR
-                    runCatching { triggerAdhanAlarm(context, prayerKey, isTest = true) }
+                    val scheduledAt = intent.getLongExtra(AlarmScheduler.EXTRA_SCHEDULED_AT_MILLIS, 0L)
+                    val logId = intent.getStringExtra(AlarmScheduler.EXTRA_LOG_ID)
+                    runCatching {
+                        triggerAdhanAlarm(
+                            context = context,
+                            prayerKey = prayerKey,
+                            isTest = true,
+                            scheduledAtMillis = scheduledAt,
+                            logId = logId
+                        )
+                    }.onFailure { err ->
+                        Log.e(TAG, "AlarmReceiver: test triggerAdhanAlarm failed for ${prayerKey.name}", err)
+                    }
                 }
 
                 AlarmScheduler.ACTION_PRE_PRAYER_REMINDER -> {
                     val keyName = intent.getStringExtra(AlarmScheduler.EXTRA_PRAYER_KEY)
                     val prayerKey = PrayerKey.entries.firstOrNull { it.name == keyName } ?: PrayerKey.FAJR
                     val minutes = intent.getIntExtra(AlarmScheduler.EXTRA_PRE_REMINDER_MINUTES, 10)
-                    runCatching { triggerPrePrayerReminder(context, prayerKey, minutes) }
                     runCatching {
                         AlarmScheduler.rescheduleAll(
                             context = context,
                             justFiredPrePrayerKey = prayerKey
                         )
+                    }.onFailure { err ->
+                        Log.e(TAG, "AlarmReceiver: rescheduleAll failed before pre-reminder ${prayerKey.name}", err)
                     }
+                    runCatching { triggerPrePrayerReminder(context, prayerKey, minutes) }
+                        .onFailure { err ->
+                            Log.e(TAG, "AlarmReceiver: triggerPrePrayerReminder failed for ${prayerKey.name}", err)
+                        }
                 }
 
                 AlarmScheduler.ACTION_ADHKAR_BUBBLE -> {
                     val category = intent.getStringExtra(AlarmScheduler.EXTRA_ADHKAR_CATEGORY) ?: "morning"
-                    runCatching { triggerAdhkarBubble(context, category) }
                     runCatching {
                         AlarmScheduler.rescheduleAll(
                             context = context,
                             justFiredAdhkarCategory = category
                         )
+                    }.onFailure { err ->
+                        Log.e(TAG, "AlarmReceiver: rescheduleAll failed before adhkar ($category)", err)
                     }
+                    runCatching { triggerAdhkarBubble(context, category) }
+                        .onFailure { err ->
+                            Log.e(TAG, "AlarmReceiver: triggerAdhkarBubble failed ($category)", err)
+                        }
                 }
 
                 AlarmScheduler.ACTION_TEST_ADHKAR_BUBBLE -> {
                     val category = intent.getStringExtra(AlarmScheduler.EXTRA_ADHKAR_CATEGORY) ?: "morning"
                     runCatching { triggerAdhkarBubble(context, category) }
+                        .onFailure { err ->
+                            Log.e(TAG, "AlarmReceiver: test triggerAdhkarBubble failed ($category)", err)
+                        }
                 }
 
                 AlarmScheduler.ACTION_FRIDAY_KAHF -> {
-                    runCatching { triggerFridayKahfReminder(context) }
                     runCatching {
                         AlarmScheduler.rescheduleAll(
                             context = context,
                             justFiredKahf = true
                         )
+                    }.onFailure { err ->
+                        Log.e(TAG, "AlarmReceiver: rescheduleAll failed before Kahf reminder", err)
                     }
+                    runCatching { triggerFridayKahfReminder(context) }
+                        .onFailure { err ->
+                            Log.e(TAG, "AlarmReceiver: triggerFridayKahfReminder failed", err)
+                        }
+                }
+
+                else -> {
+                    Log.w(TAG, "AlarmReceiver.onReceive: unhandled action=$action")
                 }
             }
         } finally {
             runCatching {
                 if (wakeLock?.isHeld == true) wakeLock.release()
+            }.onFailure { err ->
+                Log.w(TAG, "AlarmReceiver failed releasing WakeLock", err)
             }
         }
     }
 
-    private fun handleDailyRefreshAsync(context: Context) {
-        val pendingResult: PendingResult? = goAsync()
-        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        val wakeLock = runCatching {
-            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZadAlMuslim:DailyRefreshLock").apply {
-                setReferenceCounted(false)
-                acquire(12_000L)
-            }
-        }.getOrNull()
-
+    private fun handleDailyRefreshFast(context: Context) {
         val appCtx = context.applicationContext
-        PermissionHelper.ensureNotificationChannels(appCtx)
-        // Always reschedule immediately using offline astronomical timings first so alarms
-        // are never missed even if goAsync() or network is constrained in Doze.
-        AlarmScheduler.rescheduleAll(
-            context = appCtx,
-            justFiredDailyRefresh = true
-        )
-
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try {
-                val prefs = NusukPreferences(appCtx)
-                val settings = prefs.load()
-                var freshTimings: Map<PrayerKey, String>? = null
-
-                if (AdhanAudioCache.isNetworkConnected(appCtx)) {
-                    withTimeoutOrNull(6500L) {
-                        runCatching {
-                            val res = IslamicRepository.fetchPrayerTimes(
-                                latitude = settings.latitude,
-                                longitude = settings.longitude,
-                                methodId = settings.methodId,
-                                asrSchool = settings.asrSchool,
-                                hijriOffsetDays = settings.hijriOffsetDays
-                            )
-                            freshTimings = res.timings
-                            prefs.saveCachedTimings(
-                                timings = res.timings,
-                                hijriDay = res.rawHijriDate.day,
-                                hijriMonth = res.rawHijriDate.monthAr,
-                                hijriYear = res.rawHijriDate.year,
-                                weekdayAr = res.rawHijriDate.weekdayAr,
-                                gregorianDate = res.gregorianDate,
-                                hijriMonthNumber = res.rawHijriDate.monthNumber,
-                                methodId = settings.methodId,
-                                asrSchool = settings.asrSchool,
-                                latitude = settings.latitude,
-                                longitude = settings.longitude
-                            )
-                        }
-
-                        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
-                        if (muezzin?.audioUrl != null) {
-                            runCatching {
-                                AdhanAudioCache.prefetchMuezzin(appCtx, muezzin.id, muezzin.audioUrl)
-                            }
-                        }
-                    }
-                }
-
-                if (!freshTimings.isNullOrEmpty()) {
-                    AlarmScheduler.rescheduleAll(
-                        context = appCtx,
-                        explicitTimings = freshTimings,
-                        justFiredDailyRefresh = true
-                    )
-                }
-                NusukPrayerWidgetProvider.requestUpdate(appCtx)
-            } finally {
-                runCatching {
-                    if (wakeLock?.isHeld == true) wakeLock.release()
-                }
-                runCatching { pendingResult?.finish() }
-            }
+        Log.i(TAG, "AlarmReceiver.handleDailyRefreshFast: rescheduling offline timings and enqueuing DailySyncWorker")
+        runCatching {
+            PermissionHelper.ensureNotificationChannels(appCtx)
+            AlarmScheduler.rescheduleAll(
+                context = appCtx,
+                justFiredDailyRefresh = true
+            )
+            NusukPrayerWidgetProvider.requestUpdate(appCtx)
+        }.onFailure { err ->
+            Log.e(TAG, "AlarmReceiver.handleDailyRefreshFast: local reschedule failed", err)
         }
+        AdhanWorkScheduler.enqueueImmediateSync(appCtx, syncTimings = true)
     }
 
-    private fun triggerAdhanAlarm(context: Context, prayerKey: PrayerKey, isTest: Boolean = false) {
-        val settings = NusukPreferences(context).load()
+    private fun triggerAdhanAlarm(
+        context: Context,
+        prayerKey: PrayerKey,
+        isTest: Boolean = false,
+        scheduledAtMillis: Long = 0L,
+        logId: String? = null
+    ) {
+        val prefs = NusukPreferences(context)
+        val settings = prefs.load()
         if (!isTest && (!settings.autoAdhanEnabled || !settings.isPrayerAdhanEnabled(prayerKey))) {
             return
         }
+        val firedAtMillis = System.currentTimeMillis()
+        val effectiveScheduledAt = if (scheduledAtMillis > 0L) scheduledAtMillis else firedAtMillis
+        val effectiveLogId = logId?.takeIf { it.isNotBlank() }
+            ?: "fired_${prayerKey.name}_${firedAtMillis}"
+
         val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
             ?: NusukCatalog.muezzins.first()
 
@@ -200,15 +205,42 @@ class AlarmReceiver : BroadcastReceiver() {
             putExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID, muezzin.id)
             putExtra(AdhanAlarmActivity.EXTRA_CITY_NAME, settings.cityNameAr)
             putExtra(AdhanAlarmActivity.EXTRA_IS_TEST, isTest)
+            putExtra(AlarmScheduler.EXTRA_PRAYER_KEY, prayerKey.name)
+            putExtra(AlarmScheduler.EXTRA_SCHEDULED_AT_MILLIS, effectiveScheduledAt)
+            putExtra(AlarmScheduler.EXTRA_LOG_ID, effectiveLogId)
         }
 
-        val serviceStarted = runCatching {
+        val serviceResult = runCatching {
             ContextCompat.startForegroundService(context, serviceIntent)
-        }.isSuccess
+        }.onSuccess {
+            Log.i(TAG, "AlarmReceiver: startForegroundService succeeded for ${prayerKey.name} isTest=$isTest muezzin=${muezzin.id}")
+        }.onFailure { err ->
+            Log.e(TAG, "AlarmReceiver: startForegroundService failed for ${prayerKey.name} isTest=$isTest", err)
+        }
+        val serviceStarted = serviceResult.isSuccess
+        val serviceError = serviceResult.exceptionOrNull()?.let { err ->
+            "حظر بدء خدمة الأذان (${err.javaClass.simpleName}: ${err.message ?: "بدون تفاصيل"})"
+        }
+
+        runCatching {
+            prefs.recordAdhanFired(
+                id = effectiveLogId,
+                prayerKey = prayerKey.name,
+                prayerNameAr = prayerKey.nameAr,
+                isTest = isTest,
+                scheduledAtMillis = effectiveScheduledAt,
+                firedAtMillis = firedAtMillis,
+                error = serviceError
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "AlarmReceiver: recordAdhanFired failed for ${prayerKey.name}", err)
+        }
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val canFullScreen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            runCatching { nm.canUseFullScreenIntent() }.getOrDefault(true)
+            runCatching { nm.canUseFullScreenIntent() }
+                .onFailure { err -> Log.w(TAG, "AlarmReceiver: canUseFullScreenIntent check failed", err) }
+                .getOrDefault(true)
         } else {
             true
         }
@@ -216,7 +248,15 @@ class AlarmReceiver : BroadcastReceiver() {
         val batteryExempt = runCatching {
             val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
             pm.isIgnoringBatteryOptimizations(context.packageName)
+        }.onFailure { err ->
+            Log.w(TAG, "AlarmReceiver: battery exemption check failed", err)
         }.getOrDefault(false)
+
+        val timeFmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(firedAtMillis))
+        val tagLabel = if (isTest) "اختبار ${prayerKey.nameAr}" else "أذان ${prayerKey.nameAr}"
+        val statusMsg = "آخر تنفيذ ($timeFmt): $tagLabel • الخدمة=${if (serviceStarted) "نعم" else "مقيدة"} • دقيق=${if (canExact) "نعم" else "لا"}"
+        runCatching { prefs.saveLastAlarmFiredInfo(statusMsg) }
+            .onFailure { err -> Log.w(TAG, "AlarmReceiver: saveLastAlarmFiredInfo failed", err) }
 
         if (!serviceStarted || !canFullScreen || (!canExact && !batteryExempt)) {
             val alarmIntent = Intent(context, AdhanAlarmActivity::class.java).apply {
@@ -266,7 +306,7 @@ class AlarmReceiver : BroadcastReceiver() {
             }
 
             val notification = NotificationCompat.Builder(context, fallbackChannel)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_mosque)
                 .setContentTitle(
                     if (isTest) "اختبار منبه الأذان (${prayerKey.nameAr})" else "حان الآن موعد أذان ${prayerKey.nameAr}"
                 )
@@ -280,6 +320,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 .build()
 
             runCatching { nm.notify(fallbackId, notification) }
+                .onFailure { err -> Log.e(TAG, "AlarmReceiver: nm.notify fallback failed id=$fallbackId", err) }
 
             if (!serviceStarted) {
                 val sent = runCatching {
@@ -292,9 +333,12 @@ class AlarmReceiver : BroadcastReceiver() {
                     } else {
                         fullScreenPending.send()
                     }
+                }.onFailure { err ->
+                    Log.w(TAG, "AlarmReceiver: fullScreenPending.send failed", err)
                 }.isSuccess
                 if (!sent) {
                     runCatching { context.startActivity(alarmIntent) }
+                        .onFailure { err -> Log.e(TAG, "AlarmReceiver: direct startActivity(AdhanAlarmActivity) failed", err) }
                 }
             }
         }
@@ -317,7 +361,7 @@ class AlarmReceiver : BroadcastReceiver() {
         )
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = NotificationCompat.Builder(context, PermissionHelper.CHANNEL_ADHKAR_REMINDERS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_mosque)
             .setContentTitle("اقترب موعد صلاة ${prayerKey.nameAr}")
             .setContentText("متبقي $effectiveMinutes دقائق على دخول وقت الصلاة — تهيأ للوضوء")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -326,6 +370,15 @@ class AlarmReceiver : BroadcastReceiver() {
             .setContentIntent(pi)
             .build()
         runCatching { nm.notify(3500 + prayerKey.ordinal, notification) }
+            .onFailure { err -> Log.e(TAG, "AlarmReceiver: pre-reminder nm.notify failed", err) }
+        val timeFmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        runCatching {
+            NusukPreferences(context).saveLastAlarmFiredInfo(
+                "آخر تنفيذ ($timeFmt): تنبيه قبل ${prayerKey.nameAr} بـ $effectiveMinutes د"
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "AlarmReceiver: saveLastAlarmFiredInfo pre-reminder failed", err)
+        }
     }
 
     private fun triggerFridayKahfReminder(context: Context) {
@@ -341,7 +394,7 @@ class AlarmReceiver : BroadcastReceiver() {
         )
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = NotificationCompat.Builder(context, PermissionHelper.CHANNEL_ADHKAR_REMINDERS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_mosque)
             .setContentTitle("جمعة مباركة • تذكير سورة الكهف")
             .setContentText("اضغط لفتح سورة الكهف مباشرة في المصحف، وأكثر من الصلاة على النبي ﷺ")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -349,6 +402,7 @@ class AlarmReceiver : BroadcastReceiver() {
             .setContentIntent(pi)
             .build()
         runCatching { nm.notify(4050, notification) }
+            .onFailure { err -> Log.e(TAG, "AlarmReceiver: Friday Kahf nm.notify failed", err) }
     }
 
     private fun triggerAdhkarBubble(context: Context, category: String) {
@@ -361,6 +415,8 @@ class AlarmReceiver : BroadcastReceiver() {
         val isLockedOrScreenOff = (km?.isKeyguardLocked == true) || (pm?.isInteractive == false)
         val batteryExempt = runCatching {
             pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+        }.onFailure { err ->
+            Log.w(TAG, "AlarmReceiver: bubble battery check failed", err)
         }.getOrDefault(false)
         val canExact = AlarmScheduler.canUseExactAlarms(context)
 
@@ -370,9 +426,22 @@ class AlarmReceiver : BroadcastReceiver() {
                     putExtra(FloatingBubbleService.EXTRA_CATEGORY, category)
                 }
                 ContextCompat.startForegroundService(context, serviceIntent)
+                Log.i(TAG, "AlarmReceiver: started FloatingBubbleService ($category)")
+            }.onFailure { err ->
+                Log.e(TAG, "AlarmReceiver: startForegroundService(FloatingBubbleService) failed ($category)", err)
             }.isSuccess
         } else {
             false
+        }
+
+        val timeFmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        val catLabel = if (category == "evening") "أذكار المساء" else "أذكار الصباح"
+        runCatching {
+            NusukPreferences(context).saveLastAlarmFiredInfo(
+                "آخر تنفيذ ($timeFmt): فقاعة $catLabel • عائمة=${if (startedOverlayService) "نعم" else "إشعار بديل"}"
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "AlarmReceiver: saveLastAlarmFiredInfo bubble failed", err)
         }
 
         if (!startedOverlayService || isLockedOrScreenOff || (!canExact && !batteryExempt)) {
@@ -381,6 +450,8 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val TAG = "ZadAlarm"
+
         fun postAdhkarFallbackNotification(context: Context, category: String) {
             PermissionHelper.ensureNotificationChannels(context)
             val isEvening = category == "evening"
@@ -398,7 +469,7 @@ class AlarmReceiver : BroadcastReceiver() {
             )
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val n = NotificationCompat.Builder(context, PermissionHelper.CHANNEL_ADHKAR_REMINDERS)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_mosque)
                 .setContentTitle("تذكير $label")
                 .setContentText("اضغط لقراءة $label وتحصين يومك")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -409,6 +480,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 .addAction(0, "فتح الأذكار", pi)
                 .build()
             runCatching { nm.notify(notifId, n) }
+                .onFailure { err -> Log.e(TAG, "AlarmReceiver: postAdhkarFallbackNotification failed id=$notifId", err) }
         }
     }
 }

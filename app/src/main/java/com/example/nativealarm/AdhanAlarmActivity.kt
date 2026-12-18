@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -158,6 +159,8 @@ class AdhanAlarmActivity : ComponentActivity() {
         val targetVol = if (managedByService) {
             runCatching {
                 audioManager.getStreamVolume(AudioManager.STREAM_ALARM).coerceIn(0, maxAlarmVolume)
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmActivity: getStreamVolume failed", err)
             }.getOrDefault(((settings.adhanVolumePercent / 100f) * maxAlarmVolume).roundToInt().coerceIn(0, maxAlarmVolume))
         } else {
             val computed = when {
@@ -167,6 +170,8 @@ class AdhanAlarmActivity : ComponentActivity() {
             }
             runCatching {
                 audioManager.setStreamVolume(AudioManager.STREAM_ALARM, computed, 0)
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmActivity: setStreamVolume failed computed=$computed", err)
             }
             computed
         }
@@ -193,6 +198,8 @@ class AdhanAlarmActivity : ComponentActivity() {
                             val newVol = (fraction * maxAlarmVolume).roundToInt().coerceIn(0, maxAlarmVolume)
                             runCatching {
                                 audioManager.setStreamVolume(AudioManager.STREAM_ALARM, newVol, 0)
+                            }.onFailure { err ->
+                                Log.w(TAG, "AdhanAlarmActivity: slider setStreamVolume failed newVol=$newVol", err)
                             }
                             prefs.update { it.copy(adhanVolumePercent = (fraction * 100).roundToInt()) }
                         },
@@ -204,6 +211,8 @@ class AdhanAlarmActivity : ComponentActivity() {
                                 runCatching {
                                     val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
                                     keyguardManager.requestDismissKeyguard(this, null)
+                                }.onFailure { err ->
+                                    Log.w(TAG, "AdhanAlarmActivity: requestDismissKeyguard failed", err)
                                 }
                             }
                             stopAndFinish()
@@ -251,13 +260,15 @@ class AdhanAlarmActivity : ComponentActivity() {
 
         val cachedFile = AdhanAudioCache.getCachedFile(this, muezzinId)
         if (cachedFile != null) {
+            Log.i(TAG, "AdhanAlarmActivity: playback path=cached_file ($muezzinId muted=$muted)")
             val startedLocal = runCatching {
                 val mp = MediaPlayer().apply {
                     setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                     setAudioAttributes(attrs)
                     setVolume(playerVol, playerVol)
                     setDataSource(cachedFile.absolutePath)
-                    setOnErrorListener { errored, _, _ ->
+                    setOnErrorListener { errored, what, extra ->
+                        Log.w(TAG, "AdhanAlarmActivity: cached_file playback error $what/$extra")
                         if (mediaPlayer === errored) {
                             AdhanAudioCache.deleteCachedFile(applicationContext, muezzinId)
                             playFallbackAlarmTone(attrs, playerVol)
@@ -269,17 +280,23 @@ class AdhanAlarmActivity : ComponentActivity() {
                 }
                 mediaPlayer = mp
                 isAsyncMediaPrepared = true
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmActivity: cached_file start failed ($muezzinId)", err)
             }.isSuccess
             if (startedLocal) return
             AdhanAudioCache.deleteCachedFile(applicationContext, muezzinId)
         }
 
         if (!audioUrl.isNullOrBlank() && AdhanAudioCache.isNetworkConnected(this)) {
+            Log.i(TAG, "AdhanAlarmActivity: playback path=network_stream ($muezzinId muted=$muted)")
             val mp = MediaPlayer()
             mediaPlayer = mp
             val timeout = Runnable {
-                val playing = isAsyncMediaPrepared && runCatching { mp.isPlaying }.getOrDefault(false)
+                val playing = isAsyncMediaPrepared && runCatching { mp.isPlaying }
+                    .onFailure { err -> Log.w(TAG, "AdhanAlarmActivity: isPlaying check failed", err) }
+                    .getOrDefault(false)
                 if (mediaPlayer === mp && !playing) {
+                    Log.w(TAG, "AdhanAlarmActivity: network stream timed out, falling back")
                     playFallbackAlarmTone(attrs, playerVol)
                 }
             }
@@ -296,10 +313,14 @@ class AdhanAlarmActivity : ComponentActivity() {
                     isAsyncMediaPrepared = true
                     cancelPrepareTimeout()
                     runCatching { prepared.start() }
-                        .onFailure { playFallbackAlarmTone(attrs, playerVol) }
+                        .onFailure { err ->
+                            Log.w(TAG, "AdhanAlarmActivity: prepared.start failed", err)
+                            playFallbackAlarmTone(attrs, playerVol)
+                        }
                 }
                 mp.setOnCompletionListener { /* Finished Adhan cleanly */ }
-                mp.setOnErrorListener { errored, _, _ ->
+                mp.setOnErrorListener { errored, what, extra ->
+                    Log.w(TAG, "AdhanAlarmActivity: network stream error $what/$extra")
                     if (mediaPlayer === errored) {
                         cancelPrepareTimeout()
                         playFallbackAlarmTone(attrs, playerVol)
@@ -307,11 +328,13 @@ class AdhanAlarmActivity : ComponentActivity() {
                     true
                 }
                 mp.prepareAsync()
-            }.onFailure {
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmActivity: prepareAsync failed", err)
                 cancelPrepareTimeout()
                 playFallbackAlarmTone(attrs, playerVol)
             }
         } else {
+            Log.i(TAG, "AdhanAlarmActivity: playback path=fallback_alarm_tone (muted=$muted)")
             playFallbackAlarmTone(attrs, playerVol)
         }
     }
@@ -319,21 +342,43 @@ class AdhanAlarmActivity : ComponentActivity() {
     private fun playFallbackAlarmTone(attrs: AudioAttributes, playerVol: Float = 1.0f) {
         stopAudioOnly()
         cancelPrepareTimeout()
-        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            ?: return
-        runCatching {
-            val mp = MediaPlayer().apply {
-                setAudioAttributes(attrs)
-                setVolume(playerVol, playerVol)
-                setDataSource(this@AdhanAlarmActivity, uri)
-                isLooping = true
-                prepare()
-                start()
+        val currentVol = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_ALARM) }
+            .getOrDefault(0)
+        if (playerVol > 0f && currentVol <= 0) {
+            runCatching {
+                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, 1.coerceAtMost(maxAlarmVolume), 0)
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmActivity: raising STREAM_ALARM failed", err)
             }
-            mediaPlayer = mp
-            isAsyncMediaPrepared = true
         }
+        val candidates = buildList {
+            val rawResId = resources.getIdentifier("adhan_default", "raw", packageName)
+            if (rawResId != 0) {
+                add("raw:adhan_default" to android.net.Uri.parse("android.resource://$packageName/$rawResId"))
+            }
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.let { add("system_alarm" to it) }
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)?.let { add("system_ringtone" to it) }
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)?.let { add("system_notification" to it) }
+        }
+        for ((label, uri) in candidates) {
+            val ok = runCatching {
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(attrs)
+                    setVolume(playerVol, playerVol)
+                    setDataSource(this@AdhanAlarmActivity, uri)
+                    isLooping = true
+                    prepare()
+                    start()
+                }
+                mediaPlayer = mp
+                isAsyncMediaPrepared = true
+                Log.i(TAG, "AdhanAlarmActivity: fallback started source=$label stream=STREAM_ALARM vol=$currentVol/$maxAlarmVolume")
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmActivity: fallback candidate $label ($uri) failed", err)
+            }.isSuccess
+            if (ok) return
+        }
+        Log.e(TAG, "AdhanAlarmActivity: all fallback alarm ringtone candidates failed")
     }
 
     private fun stopAudioOnly() {
@@ -344,10 +389,14 @@ class AdhanAlarmActivity : ComponentActivity() {
         current?.let { mp ->
             runCatching {
                 if (mp.isPlaying) mp.stop()
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmActivity: mp.stop failed", err)
             }
             runCatching {
                 mp.reset()
                 mp.release()
+            }.onFailure { err ->
+                Log.w(TAG, "AdhanAlarmActivity: mp.release failed", err)
             }
         }
     }
@@ -368,11 +417,13 @@ class AdhanAlarmActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(adhanStoppedReceiver) }
+            .onFailure { err -> Log.w(TAG, "AdhanAlarmActivity: unregisterReceiver failed", err) }
         stopAudioOnly()
         super.onDestroy()
     }
 
     companion object {
+        private const val TAG = "ZadAlarm"
         const val EXTRA_PRAYER_NAME = "extra_prayer_name"
         const val EXTRA_MUEZZIN_ID = "extra_muezzin_id"
         const val EXTRA_CITY_NAME = "extra_city_name"

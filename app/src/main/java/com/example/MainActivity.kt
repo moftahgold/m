@@ -281,6 +281,23 @@ class MainActivity : ComponentActivity() {
                                             onOpenKhatmah = { viewModel.selectTab(NusukTab.MUSHAF) },
                                             onOpenTasbih = viewModel::openTasbihScreen,
                                             onOpenPermissionsDialog = viewModel::openPermissionsDialog,
+                                            onFixNextMissingPermission = {
+                                                val audit = state.permissionAudit
+                                                when {
+                                                    !audit.notificationsGranted -> {
+                                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                        } else {
+                                                            PermissionHelper.openAppNotificationSettings(context)
+                                                        }
+                                                    }
+                                                    !audit.exactAlarmGranted -> PermissionHelper.openExactAlarmSettings(context)
+                                                    !audit.fullScreenIntentGranted -> PermissionHelper.openFullScreenIntentSettings(context)
+                                                    !audit.batteryOptimizationExempt -> PermissionHelper.openBatteryOptimizationSettings(context)
+                                                    state.settings.adhkarBubbleEnabled && !audit.overlayGranted -> PermissionHelper.openOverlaySettings(context)
+                                                    else -> viewModel.openPermissionsDialog()
+                                                }
+                                            },
                                             onOpenAlarmDiagnostics = { viewModel.selectTab(NusukTab.SETTINGS) }
                                         )
 
@@ -339,6 +356,9 @@ class MainActivity : ComponentActivity() {
                                             onTestOverlayBubble = viewModel::triggerFloatingBubbleTest,
                                             onTestFullScreenAdhan = viewModel::launchFullScreenAdhanPreview,
                                             onTestRealAdhan5s = viewModel::scheduleRealSystemAdhanTest5s,
+                                            onTestAllAdhans = viewModel::scheduleTestAllAdhans,
+                                            onRefreshAdhanLogs = viewModel::refreshAdhanLogs,
+                                            onClearAdhanLogs = viewModel::clearAdhanLogs,
                                             onTestRealBubble5s = { viewModel.scheduleRealSystemBubbleTest5s("morning") },
                                             onSelectThemePreset = viewModel::selectThemePreset,
                                             onSelectPatternStyle = viewModel::selectPatternStyle,

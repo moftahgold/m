@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
@@ -35,6 +36,7 @@ class NusukPrayerWidgetProvider : AppWidgetProvider() {
             intent.action == Intent.ACTION_DATE_CHANGED
         ) {
             runCatching { AlarmScheduler.rescheduleAll(context) }
+                .onFailure { err -> Log.w("ZadAlarm", "NusukPrayerWidgetProvider: rescheduleAll failed", err) }
             requestUpdate(context)
         }
     }
@@ -48,6 +50,8 @@ class NusukPrayerWidgetProvider : AppWidgetProvider() {
                 ids.forEach { id ->
                     updateSingleWidget(context, appWidgetManager, id)
                 }
+            }.onFailure { err ->
+                Log.w("ZadAlarm", "NusukPrayerWidgetProvider.requestUpdate failed", err)
             }
         }
 

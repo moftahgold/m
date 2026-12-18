@@ -113,6 +113,7 @@ fun PrayerScreen(
     onOpenKhatmah: () -> Unit,
     onOpenTasbih: () -> Unit,
     onOpenPermissionsDialog: () -> Unit = {},
+    onFixNextMissingPermission: () -> Unit = onOpenPermissionsDialog,
     onOpenAlarmDiagnostics: () -> Unit = {}
 ) {
     var showCityDialog by remember { mutableStateOf(false) }
@@ -231,6 +232,134 @@ fun PrayerScreen(
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Prominent top real-device alert banner when OS permissions or battery restrictions block Adhan/Bubbles
+            val audit = state.permissionAudit
+            val missingCritical = !audit.notificationsGranted || !audit.exactAlarmGranted
+            val missingBackground = !audit.batteryOptimizationExempt ||
+                !audit.fullScreenIntentGranted ||
+                (state.settings.adhkarBubbleEnabled && !audit.overlayGranted)
+            if (missingCritical || missingBackground) {
+                item {
+                    val missingItems = buildList {
+                        if (!audit.notificationsGranted) add("الإشعارات")
+                        if (!audit.exactAlarmGranted) add("المنبهات الدقيقة")
+                        if (!audit.fullScreenIntentGranted) add("شاشة القفل")
+                        if (state.settings.adhkarBubbleEnabled && !audit.overlayGranted) add("الظهور فوق التطبيقات")
+                        if (!audit.batteryOptimizationExempt) add("استثناء البطارية")
+                    }.joinToString(" • ")
+
+                    val nextStepLabel = com.example.nativealarm.PermissionHelper
+                        .nextCriticalPermissionLabel(audit, state.settings.adhkarBubbleEnabled)
+                        ?: "تفعيل الصلاحيات"
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (missingCritical) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (missingCritical) {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("prayer_permission_warning_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (missingCritical) {
+                                        Icons.Rounded.NotificationsOff
+                                    } else {
+                                        Icons.Rounded.NotificationsActive
+                                    },
+                                    contentDescription = null,
+                                    tint = if (missingCritical) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.secondary
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (missingCritical) {
+                                            "تنبيه: الأذان والتنبيهات مقيدة على هذا الهاتف"
+                                        } else {
+                                            "لضمان الأذان والفقاعات عند إقفال الشاشة"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (missingCritical) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        }
+                                    )
+                                    Text(
+                                        text = "غير مفعل: $missingItems",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (missingCritical) {
+                                            MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
+                                        }
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Button(
+                                    onClick = onFixNextMissingPermission,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("prayer_fix_permissions_btn"),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(
+                                        text = nextStepLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TextButton(
+                                    onClick = onOpenPermissionsDialog,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("prayer_all_permissions_btn")
+                                ) {
+                                    Text("الكل")
+                                }
+                                TextButton(
+                                    onClick = onOpenAlarmDiagnostics,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("prayer_open_alarm_test_btn")
+                                ) {
+                                    Text("فحص 5 ث")
                                 }
                             }
                         }
@@ -499,118 +628,6 @@ fun PrayerScreen(
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
-                    }
-                }
-            }
-
-            // Prominent real-device alert banner when OS permissions or battery restrictions block Adhan/Bubbles
-            val audit = state.permissionAudit
-            val missingCritical = !audit.notificationsGranted || !audit.exactAlarmGranted
-            val missingBackground = !audit.batteryOptimizationExempt ||
-                !audit.fullScreenIntentGranted ||
-                (state.settings.adhkarBubbleEnabled && !audit.overlayGranted)
-            if (missingCritical || missingBackground) {
-                item {
-                    val missingItems = buildList {
-                        if (!audit.notificationsGranted) add("الإشعارات")
-                        if (!audit.exactAlarmGranted) add("المنبهات الدقيقة")
-                        if (!audit.fullScreenIntentGranted) add("شاشة القفل")
-                        if (state.settings.adhkarBubbleEnabled && !audit.overlayGranted) add("الظهور فوق التطبيقات")
-                        if (!audit.batteryOptimizationExempt) add("استثناء البطارية")
-                    }.joinToString(" • ")
-
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (missingCritical) {
-                            MaterialTheme.colorScheme.errorContainer
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (missingCritical) {
-                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                            } else {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("prayer_permission_warning_banner")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (missingCritical) {
-                                        Icons.Rounded.NotificationsOff
-                                    } else {
-                                        Icons.Rounded.NotificationsActive
-                                    },
-                                    contentDescription = null,
-                                    tint = if (missingCritical) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.secondary
-                                    },
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (missingCritical) {
-                                            "تنبيه: الأذان والتنبيهات مقيدة على هذا الهاتف"
-                                        } else {
-                                            "لضمان الأذان والفقاعات عند إقفال الشاشة"
-                                        },
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (missingCritical) {
-                                            MaterialTheme.colorScheme.onErrorContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                        }
-                                    )
-                                    Text(
-                                        text = "غير مفعل: $missingItems",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (missingCritical) {
-                                            MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
-                                        } else {
-                                            MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
-                                        }
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Button(
-                                    onClick = onOpenPermissionsDialog,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("prayer_fix_permissions_btn"),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text("تفعيل الصلاحيات")
-                                }
-                                TextButton(
-                                    onClick = onOpenAlarmDiagnostics,
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("prayer_open_alarm_test_btn")
-                                ) {
-                                    Text("فحص 5 ثوانٍ")
-                                }
-                            }
-                        }
                     }
                 }
             }

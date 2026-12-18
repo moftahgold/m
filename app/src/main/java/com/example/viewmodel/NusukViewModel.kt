@@ -14,9 +14,11 @@ import androidx.core.location.LocationManagerCompat
 import androidx.core.os.CancellationSignal
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.content.SharedPreferences
 import com.example.data.AdhkarCatalog
 import com.example.data.NusukPreferences
 import com.example.data.NusukSettingsSnapshot
+import com.example.model.AdhanLogEntry
 import com.example.model.AdhkarCategory
 import com.example.model.AppThemePreset
 import com.example.model.CityPreset
@@ -30,6 +32,7 @@ import com.example.model.PrayerKey
 import com.example.model.PrayerUiItem
 import com.example.model.SurahIndexItem
 import com.example.nativealarm.AdhanAlarmActivity
+import com.example.nativealarm.AdhanWorkScheduler
 import com.example.nativealarm.AlarmScheduler
 import com.example.nativealarm.FloatingBubbleService
 import com.example.nativealarm.PermissionHelper
@@ -104,6 +107,7 @@ data class NusukUiState(
     val adhkarRemainingMap: Map<String, Int> = emptyMap(),
     val permissionAudit: PermissionAuditState = PermissionAuditState(),
     val diagnosticSummaryText: String = "",
+    val adhanLogs: List<AdhanLogEntry> = emptyList(),
     val showPermissionsOnboardingDialog: Boolean = false,
     val snackbarMessage: String? = null
 )
@@ -111,9 +115,17 @@ data class NusukUiState(
 class NusukViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val prefs = NusukPreferences(appContext)
+    private val rawSharedPrefs: SharedPreferences =
+        appContext.getSharedPreferences("nusuk_prefs", Context.MODE_PRIVATE)
     private val adhanPreviewPlayer = AdhanPreviewPlayer(appContext)
     private val mushafAudioPlayer = MushafPageAudioPlayer()
     private val compassMonitor = CompassSensorMonitor(appContext)
+
+    private val logPrefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "adhan_execution_logs_json" || key == "diag_last_fired_info" || key == "diag_last_schedule_info") {
+            updateAlarmDiagnostics()
+        }
+    }
 
     private var rawTimings: Map<PrayerKey, String> = emptyMap()
     private var locationSearchJob: Job? = null
@@ -176,6 +188,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         // Immediately schedule prayer alarms + Kahf + Adhkar on launch (works even offline on first launch)
+        rawSharedPrefs.registerOnSharedPreferenceChangeListener(logPrefListener)
         AlarmScheduler.rescheduleAll(appContext, rawTimings)
         updateAlarmDiagnostics()
         prefetchSelectedMuezzinAudio(initialSettings.muezzinId)
@@ -190,6 +203,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     private fun prefetchSelectedMuezzinAudio(muezzinId: String) {
         val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == muezzinId } ?: return
         val url = muezzin.audioUrl ?: return
+        AdhanWorkScheduler.enqueueAudioPrefetch(appContext, muezzin.id)
         viewModelScope.launch {
             AdhanAudioCache.prefetchMuezzin(appContext, muezzin.id, url)
         }
@@ -1013,6 +1027,28 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(snackbarMessage = msg) }
     }
 
+    fun scheduleTestAllAdhans() {
+        val audit = PermissionHelper.auditPermissions(appContext)
+        val entries = AlarmScheduler.scheduleTestAllAdhans(appContext)
+        updateAlarmDiagnostics()
+        val msg = if (!audit.notificationsGranted || !audit.exactAlarmGranted) {
+            "تمت جدولة الصلوات الخمس (كل دقيقتين) بوضع مقيّد — فعّل «الإشعارات» و«المنبهات الدقيقة» أولاً"
+        } else {
+            "تمت جدولة اختبار الصلوات الخمس (${entries.size} أذانات) بفاصل دقيقتين بين كل أذان — تابع السجل أدناه"
+        }
+        _uiState.update { it.copy(permissionAudit = audit, snackbarMessage = msg) }
+    }
+
+    fun refreshAdhanLogs() {
+        updateAlarmDiagnostics()
+    }
+
+    fun clearAdhanLogs() {
+        prefs.clearAdhanLogs()
+        updateAlarmDiagnostics()
+        _uiState.update { it.copy(snackbarMessage = "تم مسح سجل تنفيذ الأذان") }
+    }
+
     fun scheduleRealSystemBubbleTest5s(category: String = "morning") {
         val audit = PermissionHelper.auditPermissions(appContext)
         _uiState.update { it.copy(permissionAudit = audit) }
@@ -1269,17 +1305,25 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         val audit = PermissionHelper.auditPermissions(appContext)
         AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
         val diag = AlarmScheduler.inspectScheduledAlarms(appContext).summaryLineAr
+        val logs = prefs.loadAdhanLogs()
         _uiState.update {
             it.copy(
                 permissionAudit = audit,
-                diagnosticSummaryText = diag
+                diagnosticSummaryText = diag,
+                adhanLogs = logs
             )
         }
     }
 
     private fun updateAlarmDiagnostics() {
         val diag = AlarmScheduler.inspectScheduledAlarms(appContext).summaryLineAr
-        _uiState.update { it.copy(diagnosticSummaryText = diag) }
+        val logs = prefs.loadAdhanLogs()
+        _uiState.update {
+            it.copy(
+                diagnosticSummaryText = diag,
+                adhanLogs = logs
+            )
+        }
     }
 
     fun onFirstLaunchRuntimePermissionsHandled() {
@@ -1339,6 +1383,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        rawSharedPrefs.unregisterOnSharedPreferenceChangeListener(logPrefListener)
         compassMonitor.stop()
         adhanPreviewPlayer.stop()
         mushafAudioPlayer.stop()

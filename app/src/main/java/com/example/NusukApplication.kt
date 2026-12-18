@@ -1,23 +1,37 @@
 package com.example
 
 import android.app.Application
+import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import com.example.data.NusukPreferences
+import com.example.model.NusukCatalog
+import com.example.nativealarm.AdhanWorkScheduler
 import com.example.nativealarm.AlarmScheduler
 import com.example.nativealarm.PermissionHelper
+import com.example.util.AdhanAudioCache
 import java.io.File
 
 class NusukApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        Log.i("ZadAlarm", "NusukApplication.onCreate: initializing channels, alarms & WorkManager")
         runCatching {
             PermissionHelper.ensureNotificationChannels(this)
             // Keep daily midnight sync & notification channels ready even when app process wakes in background
             AlarmScheduler.ensureDailyRefreshScheduled(this)
+            AdhanWorkScheduler.ensurePeriodicSyncAndAudio(this)
+            val settings = NusukPreferences(this).load()
+            val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
+            if (muezzin?.audioUrl != null && AdhanAudioCache.getCachedFile(this, muezzin.id) == null) {
+                AdhanWorkScheduler.enqueueAudioPrefetch(this, muezzin.id)
+            }
+        }.onFailure { err ->
+            Log.e("ZadAlarm", "NusukApplication.onCreate failed to initialize alarm scheduler", err)
         }
     }
 

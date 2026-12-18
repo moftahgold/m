@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -141,6 +142,8 @@ object PermissionHelper {
         val batteryOptimizationExempt = runCatching {
             val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
             pm.isIgnoringBatteryOptimizations(context.packageName)
+        }.onFailure { err ->
+            Log.w("ZadAlarm", "PermissionHelper.auditPermissions battery exemption check failed", err)
         }.getOrDefault(false)
 
         return PermissionAuditState(
@@ -183,6 +186,15 @@ object PermissionHelper {
             else ->
                 "لضمان عمل الأذان والفقاعات بدقة على جميع الإصدارات، فعّل الإشعارات والمنبهات الدقيقة واستثنِ التطبيق من تحسينات البطارية."
         }
+    }
+
+    fun nextCriticalPermissionLabel(audit: PermissionAuditState, adhkarBubbleEnabled: Boolean): String? = when {
+        !audit.notificationsGranted -> "تفعيل الإشعارات الآن"
+        !audit.exactAlarmGranted -> "تفعيل المنبهات الدقيقة الآن"
+        !audit.fullScreenIntentGranted -> "تفعيل شاشة القفل الآن"
+        !audit.batteryOptimizationExempt -> "استثناء البطارية (لا توجد قيود)"
+        adhkarBubbleEnabled && !audit.overlayGranted -> "تفعيل الظهور فوق التطبيقات"
+        else -> null
     }
 
     fun overlaySettingsIntent(context: Context): Intent {
@@ -242,15 +254,20 @@ object PermissionHelper {
             val launched = runCatching {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
+            }.onFailure { err ->
+                Log.w("ZadAlarm", "PermissionHelper.safeLaunchIntent candidate failed: ${intent.action ?: intent.component}", err)
             }.isSuccess
             if (launched) return
         }
         runCatching { context.startActivity(appDetailsSettingsIntent(context)) }
-            .onFailure {
+            .onFailure { detailsErr ->
+                Log.w("ZadAlarm", "PermissionHelper.safeLaunchIntent appDetails fallback failed", detailsErr)
                 runCatching {
                     context.startActivity(
                         Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
+                }.onFailure { settingsErr ->
+                    Log.e("ZadAlarm", "PermissionHelper.safeLaunchIntent ACTION_SETTINGS fallback failed", settingsErr)
                 }
             }
     }
@@ -407,7 +424,7 @@ object PermissionHelper {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val n = NotificationCompat.Builder(context, CHANNEL_PERMISSIONS_GUIDE)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_mosque)
                 .setContentTitle("تفعيل فقاعة الأذكار العائمة")
                 .setContentText("اضغط هنا للسماح بالظهور فوق التطبيقات الأخرى")
                 .setStyle(
@@ -430,7 +447,7 @@ object PermissionHelper {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val n = NotificationCompat.Builder(context, CHANNEL_PERMISSIONS_GUIDE)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_mosque)
                 .setContentTitle("تفعيل منبه الأذان الدقيق")
                 .setContentText("اضغط هنا للسماح بضبط المنبهات في وقت الصلاة تماماً")
                 .setStyle(
@@ -453,7 +470,7 @@ object PermissionHelper {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val n = NotificationCompat.Builder(context, CHANNEL_PERMISSIONS_GUIDE)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_mosque)
                 .setContentTitle("تفعيل نافذة الأذان بملء الشاشة")
                 .setContentText("اضغط هنا للسماح بفتح شاشة الأذان على شاشة القفل")
                 .setStyle(
@@ -476,7 +493,7 @@ object PermissionHelper {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val n = NotificationCompat.Builder(context, CHANNEL_PERMISSIONS_GUIDE)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_mosque)
                 .setContentTitle("تفعيل صلاحية الموقع للقبلة والمواقيت")
                 .setContentText("اضغط هنا لتفعيل الموقع من إعدادات التطبيق")
                 .setStyle(
