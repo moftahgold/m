@@ -212,13 +212,20 @@ class AdhanAlarmService : Service() {
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
 
-        configureVolumeAndFocus(settings.adhanVolumePercent, alarmAttrs)
-        triggerAlarmVibration(alarmAttrs)
-        startAdhanPlayback(muezzin.id, muezzin.audioUrl, alarmAttrs, muted = settings.adhanVolumePercent <= 0)
+        try {
+            configureVolumeAndFocus(settings.adhanVolumePercent, alarmAttrs)
+            triggerAlarmVibration(alarmAttrs)
+            startAdhanPlayback(muezzin.id, muezzin.audioUrl, alarmAttrs, muted = settings.adhanVolumePercent <= 0)
 
-        // Ensure screen physically turns on and try bringing AdhanAlarmActivity to foreground
-        wakeScreenBriefly()
-        launchFullScreenAlarmUi(fullScreenPending, alarmActivityIntent, canFullScreen)
+            // Ensure screen physically turns on and try bringing AdhanAlarmActivity to foreground
+            wakeScreenBriefly()
+            launchFullScreenAlarmUi(fullScreenPending, alarmActivityIntent, canFullScreen)
+        } catch (err: Exception) {
+            Log.e(TAG, "AdhanAlarmService: unexpected error during alarm start", err)
+            stopMediaOnly()
+            releaseWakeLock()
+            stopSelf()
+        }
 
         return START_NOT_STICKY
     }
@@ -355,8 +362,9 @@ class AdhanAlarmService : Service() {
         val cachedFile = AdhanAudioCache.getCachedFile(this, muezzinId)
         if (cachedFile != null) {
             Log.i(TAG, "AdhanAlarmService: playback path=cached_file ($muezzinId muted=$muted)")
+            var allocatedMp: MediaPlayer? = null
             val startedResult = runCatching {
-                val mp = MediaPlayer().apply {
+                val mp = MediaPlayer().also { allocatedMp = it }.apply {
                     setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                     setAudioAttributes(attrs)
                     setVolume(playerVol, playerVol)
@@ -380,6 +388,10 @@ class AdhanAlarmService : Service() {
                 mediaPlayer = mp
                 isAsyncMediaPrepared = true
             }.onFailure { err ->
+                allocatedMp?.let { failed ->
+                    runCatching { failed.reset() }
+                    runCatching { failed.release() }
+                }
                 Log.w(TAG, "AdhanAlarmService: cached_file prepare/start failed ($muezzinId)", err)
             }
             if (startedResult.isSuccess) {
@@ -400,7 +412,11 @@ class AdhanAlarmService : Service() {
         }
 
         if (!audioUrl.isNullOrBlank() && AdhanAudioCache.isNetworkConnected(this)) {
-            Log.i(TAG, "AdhanAlarmService: playback path=network_stream ($muezzinId url=$audioUrl muted=$muted)")
+            if (ly.zadalmuslim.app.BuildConfig.DEBUG) {
+                Log.d(TAG, "AdhanAlarmService: playback path=network_stream ($muezzinId url=$audioUrl muted=$muted)")
+            } else {
+                Log.i(TAG, "AdhanAlarmService: playback path=network_stream ($muezzinId muted=$muted)")
+            }
             serviceScope.launch {
                 AdhanAudioCache.prefetchMuezzin(applicationContext, muezzinId, audioUrl)
             }
@@ -527,8 +543,9 @@ class AdhanAlarmService : Service() {
 
         var lastUriError: String? = reason
         for ((sourceLabel, uri) in candidateUris) {
+            var allocatedMp: MediaPlayer? = null
             val res = runCatching {
-                val mp = MediaPlayer().apply {
+                val mp = MediaPlayer().also { allocatedMp = it }.apply {
                     setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                     setAudioAttributes(attrs)
                     setVolume(playerVol, playerVol)
@@ -546,7 +563,7 @@ class AdhanAlarmService : Service() {
             if (res.isSuccess) {
                 Log.i(
                     TAG,
-                    "AdhanAlarmService: fallback tone started source=$sourceLabel stream=STREAM_ALARM vol=$streamVol/$maxVol uri=$uri muted=$muted reason=$reason"
+                    "AdhanAlarmService: fallback tone started source=$sourceLabel stream=STREAM_ALARM vol=$streamVol/$maxVol muted=$muted reason=$reason"
                 )
                 val statusLabel = when {
                     muted -> "بدأ الصوت (صامت 0% - $sourceLabel)"
@@ -559,8 +576,12 @@ class AdhanAlarmService : Service() {
                 )
                 return
             } else {
+                allocatedMp?.let { failed ->
+                    runCatching { failed.reset() }
+                    runCatching { failed.release() }
+                }
                 val err = res.exceptionOrNull()
-                Log.w(TAG, "AdhanAlarmService: fallback candidate source=$sourceLabel uri=$uri failed", err)
+                Log.w(TAG, "AdhanAlarmService: fallback candidate source=$sourceLabel failed", err)
                 lastUriError = err?.let { "${reason ?: ""} | ${it.message}".trim(' ', '|') }
                     ?: lastUriError
             }
@@ -689,11 +710,15 @@ class AdhanAlarmService : Service() {
     }
 
     private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZadAlMuslim:AdhanServiceLock").apply {
-            setReferenceCounted(false)
-            acquire(5 * 60 * 1000L)
+        runCatching {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZadAlMuslim:AdhanServiceLock").apply {
+                setReferenceCounted(false)
+                acquire(5 * 60 * 1000L)
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAlarmService: acquireWakeLock failed", err)
         }
     }
 

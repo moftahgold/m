@@ -6,6 +6,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 data class PrayerScheduleComputed(
     val items: List<PrayerUiItem>,
@@ -14,11 +15,17 @@ data class PrayerScheduleComputed(
 )
 
 object PrayerTimeFormatter {
-    fun formatClock(nowMillis: Long, use24Hour: Boolean): String {
+    fun formatClock(
+        nowMillis: Long,
+        use24Hour: Boolean,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): String {
         val pattern = if (use24Hour) "HH:mm:ss" else "hh:mm:ss"
-        val base = SimpleDateFormat(pattern, Locale.US).format(Date(nowMillis))
+        val base = SimpleDateFormat(pattern, Locale.US).apply {
+            this.timeZone = timeZone
+        }.format(Date(nowMillis))
         if (use24Hour) return base
-        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
         val suffix = if (cal.get(Calendar.AM_PM) == Calendar.AM) "ص" else "م"
         return "$base $suffix"
     }
@@ -58,9 +65,10 @@ object PrayerTimeFormatter {
         timings: Map<PrayerKey, String>,
         nowMillis: Long,
         use24Hour: Boolean,
-        offsets: Map<PrayerKey, Int> = emptyMap()
+        offsets: Map<PrayerKey, Int> = emptyMap(),
+        timeZone: TimeZone = TimeZone.getDefault()
     ): PrayerScheduleComputed {
-        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
         val nowSecondsOfDay = cal.get(Calendar.HOUR_OF_DAY) * 3600 +
             cal.get(Calendar.MINUTE) * 60 +
             cal.get(Calendar.SECOND)

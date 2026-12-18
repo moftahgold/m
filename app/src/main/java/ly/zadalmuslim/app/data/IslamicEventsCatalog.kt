@@ -166,11 +166,14 @@ object IslamicEventsCatalog {
 
     fun upcomingOccasions(
         nowMillis: Long = System.currentTimeMillis(),
-        hijriOffsetDays: Int = 0
+        hijriOffsetDays: Int = 0,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
     ): List<ReligiousOccasionItem> {
         return runCatching {
             val safeOffset = hijriOffsetDays.coerceIn(-2, 2)
-            val todayCal = IslamicCalendar(Date(nowMillis)).apply {
+            val icuTz = android.icu.util.TimeZone.getTimeZone(timeZone.id)
+            val todayCal = IslamicCalendar(icuTz).apply {
+                timeInMillis = nowMillis
                 set(android.icu.util.Calendar.HOUR_OF_DAY, 0)
                 set(android.icu.util.Calendar.MINUTE, 0)
                 set(android.icu.util.Calendar.SECOND, 0)
@@ -180,10 +183,12 @@ object IslamicEventsCatalog {
                 }
             }
             val currentHijriYear = todayCal.get(android.icu.util.Calendar.YEAR)
-            val dateFormat = SimpleDateFormat("d MMMM yyyy", Locale("ar"))
+            val dateFormat = SimpleDateFormat("d MMMM yyyy", Locale("ar")).apply {
+                this.timeZone = timeZone
+            }
 
             occasionDefs.map { def ->
-                val target = IslamicCalendar().apply {
+                val target = IslamicCalendar(icuTz).apply {
                     set(android.icu.util.Calendar.YEAR, currentHijriYear)
                     set(android.icu.util.Calendar.MONTH, def.monthZeroBased)
                     set(android.icu.util.Calendar.DAY_OF_MONTH, def.dayOfMonth)

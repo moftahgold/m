@@ -34,6 +34,9 @@
 -keep class * extends android.content.BroadcastReceiver
 -keep class * extends android.app.Service
 -keep class * extends android.appwidget.AppWidgetProvider
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
 
 # Moshi codegen & reflection
 -keep @com.squareup.moshi.JsonClass class * { *; }

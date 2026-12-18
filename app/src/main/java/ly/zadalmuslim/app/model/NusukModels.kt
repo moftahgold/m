@@ -49,7 +49,8 @@ data class CityPreset(
     val countryAr: String,
     val latitude: Double,
     val longitude: Double,
-    val methodId: Int
+    val methodId: Int,
+    val timeZoneId: String = ""
 )
 
 data class CalculationMethodOption(
@@ -197,22 +198,22 @@ data class PermissionAuditState(
 
 object NusukCatalog {
     val cities = listOf(
-        CityPreset("tripoli", "طرابلس", "ليبيا", 32.8872, 13.1913, 5),
-        CityPreset("benghazi", "بنغازي", "ليبيا", 32.1194, 20.0868, 5),
-        CityPreset("misrata", "مصراتة", "ليبيا", 32.3754, 15.0925, 5),
-        CityPreset("makkah", "مكة المكرمة", "السعودية", 21.4225, 39.8262, 4),
-        CityPreset("madinah", "المدينة المنورة", "السعودية", 24.4672, 39.6111, 4),
-        CityPreset("riyadh", "الرياض", "السعودية", 24.7136, 46.6753, 4),
-        CityPreset("cairo", "القاهرة", "مصر", 30.0444, 31.2357, 5),
-        CityPreset("dubai", "دبي", "الإمارات", 25.2048, 55.2708, 8),
-        CityPreset("doha", "الدوحة", "قطر", 25.2854, 51.5310, 10),
-        CityPreset("kuwait", "الكويت", "الكويت", 29.3759, 47.9774, 9),
-        CityPreset("amman", "عمّان", "الأردن", 31.9454, 35.9284, 23),
-        CityPreset("tunis", "تونس", "تونس", 36.8065, 10.1815, 18),
-        CityPreset("algiers", "الجزائر", "الجزائر", 36.7538, 3.0588, 19),
-        CityPreset("rabat", "الرباط", "المغرب", 34.0209, -6.8416, 21),
-        CityPreset("istanbul", "إسطنبول", "تركيا", 41.0082, 28.9784, 13),
-        CityPreset("london", "لندن", "المملكة المتحدة", 51.5072, -0.1276, 15)
+        CityPreset("tripoli", "طرابلس", "ليبيا", 32.8872, 13.1913, 5, "Africa/Tripoli"),
+        CityPreset("benghazi", "بنغازي", "ليبيا", 32.1194, 20.0868, 5, "Africa/Tripoli"),
+        CityPreset("misrata", "مصراتة", "ليبيا", 32.3754, 15.0925, 5, "Africa/Tripoli"),
+        CityPreset("makkah", "مكة المكرمة", "السعودية", 21.4225, 39.8262, 4, "Asia/Riyadh"),
+        CityPreset("madinah", "المدينة المنورة", "السعودية", 24.4672, 39.6111, 4, "Asia/Riyadh"),
+        CityPreset("riyadh", "الرياض", "السعودية", 24.7136, 46.6753, 4, "Asia/Riyadh"),
+        CityPreset("cairo", "القاهرة", "مصر", 30.0444, 31.2357, 5, "Africa/Cairo"),
+        CityPreset("dubai", "دبي", "الإمارات", 25.2048, 55.2708, 8, "Asia/Dubai"),
+        CityPreset("doha", "الدوحة", "قطر", 25.2854, 51.5310, 10, "Asia/Qatar"),
+        CityPreset("kuwait", "الكويت", "الكويت", 29.3759, 47.9774, 9, "Asia/Kuwait"),
+        CityPreset("amman", "عمّان", "الأردن", 31.9454, 35.9284, 23, "Asia/Amman"),
+        CityPreset("tunis", "تونس", "تونس", 36.8065, 10.1815, 18, "Africa/Tunis"),
+        CityPreset("algiers", "الجزائر", "الجزائر", 36.7538, 3.0588, 19, "Africa/Algiers"),
+        CityPreset("rabat", "الرباط", "المغرب", 34.0209, -6.8416, 21, "Africa/Casablanca"),
+        CityPreset("istanbul", "إسطنبول", "تركيا", 41.0082, 28.9784, 13, "Europe/Istanbul"),
+        CityPreset("london", "لندن", "المملكة المتحدة", 51.5072, -0.1276, 15, "Europe/London")
     )
 
     val calculationMethods = listOf(

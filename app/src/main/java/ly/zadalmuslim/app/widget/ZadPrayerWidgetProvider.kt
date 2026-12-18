@@ -62,12 +62,14 @@ class ZadPrayerWidgetProvider : AppWidgetProvider() {
         ) {
             val prefs = NusukPreferences(context)
             val settings = prefs.load()
-            val cached = prefs.loadCachedTimings()
+            val settingsTz = settings.resolvedTimeZone()
+            val nowMillis = System.currentTimeMillis()
+            val cached = prefs.loadCachedTimings(nowMillis = nowMillis, timeZone = settingsTz)
 
             val views = RemoteViews(context.packageName, R.layout.widget_nusuk_prayer)
             views.setTextViewText(R.id.widget_city_text, "زاد المسلم • ${settings.cityNameAr}")
 
-            val matchingCache = cached?.takeIf { it.matches(settings) }
+            val matchingCache = cached?.takeIf { it.matches(settings, settingsTz.id) }
             val hijriText = if (matchingCache != null && matchingCache.hijriDay.isNotBlank()) {
                 val rawHijri = HijriDateInfo(
                     day = matchingCache.hijriDay,
@@ -76,11 +78,17 @@ class ZadPrayerWidgetProvider : AppWidgetProvider() {
                     weekdayAr = matchingCache.weekdayAr,
                     monthNumber = matchingCache.hijriMonthNumber
                 )
-                OfflinePrayerCalculator.adjustHijriDate(rawHijri, settings.hijriOffsetDays)
-                    .formatted.ifBlank { matchingCache.gregorianDate }
+                OfflinePrayerCalculator.adjustHijriDate(
+                    raw = rawHijri,
+                    hijriOffsetDays = settings.hijriOffsetDays,
+                    fallbackNowMillis = nowMillis,
+                    timeZone = settingsTz
+                ).formatted.ifBlank { matchingCache.gregorianDate }
             } else {
                 OfflinePrayerCalculator.calculateTodayHijri(
-                    hijriOffsetDays = settings.hijriOffsetDays
+                    nowMillis = nowMillis,
+                    hijriOffsetDays = settings.hijriOffsetDays,
+                    timeZone = settingsTz
                 ).formatted
             }
             views.setTextViewText(R.id.widget_hijri_text, hijriText)
@@ -90,15 +98,17 @@ class ZadPrayerWidgetProvider : AppWidgetProvider() {
                     latitude = settings.latitude,
                     longitude = settings.longitude,
                     methodId = settings.methodId,
+                    calendar = java.util.Calendar.getInstance(settingsTz).apply { timeInMillis = nowMillis },
                     asrSchool = settings.asrSchool,
                     hijriOffsetDays = settings.hijriOffsetDays
                 )
 
             val computed = PrayerTimeFormatter.computeSchedule(
                 timings = effectiveTimings,
-                nowMillis = System.currentTimeMillis(),
+                nowMillis = nowMillis,
                 use24Hour = settings.use24HourFormat,
-                offsets = settings.prayerTimeOffsets
+                offsets = settings.prayerTimeOffsets,
+                timeZone = settingsTz
             )
             val nextItem = computed.items.firstOrNull { it.isNext }
             views.setTextViewText(

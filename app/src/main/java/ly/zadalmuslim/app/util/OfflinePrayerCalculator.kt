@@ -7,6 +7,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -66,7 +67,9 @@ object OfflinePrayerCalculator {
         val jd = julianDate(year, month, day) - longitude / (15.0 * 24.0)
         val params = paramsForMethod(methodId)
         val shadowFactor = if (asrSchool == 1) 2.0 else 1.0
-        val effectiveIshaFixedMinutes = if (methodId == 4 && isRamadan(calendar.timeInMillis, hijriOffsetDays)) {
+        val effectiveIshaFixedMinutes = if (
+            methodId == 4 && isRamadan(calendar.timeInMillis, hijriOffsetDays, calendar.timeZone)
+        ) {
             120
         } else {
             params.ishaFixedMinutesAfterMaghrib
@@ -132,10 +135,16 @@ object OfflinePrayerCalculator {
         )
     }
 
-    private fun isRamadan(timeMillis: Long, hijriOffsetDays: Int): Boolean {
+    private fun isRamadan(
+        timeMillis: Long,
+        hijriOffsetDays: Int,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Boolean {
         return runCatching {
             val safeOffset = hijriOffsetDays.coerceIn(-2, 2)
-            val islamic = IslamicCalendar(Date(timeMillis)).apply {
+            val icuTz = android.icu.util.TimeZone.getTimeZone(timeZone.id)
+            val islamic = IslamicCalendar(icuTz).apply {
+                timeInMillis = timeMillis
                 if (safeOffset != 0) {
                     add(android.icu.util.Calendar.DAY_OF_MONTH, safeOffset)
                 }
@@ -234,11 +243,14 @@ object OfflinePrayerCalculator {
 
     fun calculateTodayHijri(
         nowMillis: Long = System.currentTimeMillis(),
-        hijriOffsetDays: Int = 0
+        hijriOffsetDays: Int = 0,
+        timeZone: TimeZone = TimeZone.getDefault()
     ): HijriDateInfo {
         return runCatching {
             val safeOffset = hijriOffsetDays.coerceIn(-2, 2)
-            val islamic = IslamicCalendar(Date(nowMillis)).apply {
+            val icuTz = android.icu.util.TimeZone.getTimeZone(timeZone.id)
+            val islamic = IslamicCalendar(icuTz).apply {
+                timeInMillis = nowMillis
                 if (safeOffset != 0) {
                     add(android.icu.util.Calendar.DAY_OF_MONTH, safeOffset)
                 }
@@ -246,7 +258,9 @@ object OfflinePrayerCalculator {
             val day = islamic.get(android.icu.util.Calendar.DAY_OF_MONTH).toString()
             val monthIndex = islamic.get(android.icu.util.Calendar.MONTH).coerceIn(0, 11)
             val year = islamic.get(android.icu.util.Calendar.YEAR).toString()
-            val weekday = SimpleDateFormat("EEEE", Locale("ar")).format(Date(nowMillis))
+            val weekday = SimpleDateFormat("EEEE", Locale("ar")).apply {
+                this.timeZone = timeZone
+            }.format(Date(nowMillis))
             HijriDateInfo(
                 day = day,
                 monthAr = hijriMonthsAr[monthIndex],
@@ -260,7 +274,8 @@ object OfflinePrayerCalculator {
     fun adjustHijriDate(
         raw: HijriDateInfo,
         hijriOffsetDays: Int,
-        fallbackNowMillis: Long = System.currentTimeMillis()
+        fallbackNowMillis: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
     ): HijriDateInfo {
         val safeOffset = hijriOffsetDays.coerceIn(-2, 2)
         if (safeOffset == 0) return raw
@@ -278,7 +293,8 @@ object OfflinePrayerCalculator {
 
         if (dayInt != null && yearInt != null && monthIdx in 0..11) {
             return runCatching {
-                val cal = IslamicCalendar().apply {
+                val icuTz = android.icu.util.TimeZone.getTimeZone(timeZone.id)
+                val cal = IslamicCalendar(icuTz).apply {
                     set(android.icu.util.Calendar.YEAR, yearInt)
                     set(android.icu.util.Calendar.MONTH, monthIdx)
                     set(android.icu.util.Calendar.DAY_OF_MONTH, dayInt)
@@ -296,12 +312,14 @@ object OfflinePrayerCalculator {
                     monthAr = hijriMonthsAr[newMonthIdx],
                     year = newYear,
                     weekdayAr = raw.weekdayAr.ifBlank {
-                        SimpleDateFormat("EEEE", Locale("ar")).format(Date(fallbackNowMillis))
+                        SimpleDateFormat("EEEE", Locale("ar")).apply {
+                            this.timeZone = timeZone
+                        }.format(Date(fallbackNowMillis))
                     },
                     monthNumber = newMonthIdx + 1
                 )
-            }.getOrElse { calculateTodayHijri(fallbackNowMillis, safeOffset) }
+            }.getOrElse { calculateTodayHijri(fallbackNowMillis, safeOffset, timeZone) }
         }
-        return calculateTodayHijri(fallbackNowMillis, safeOffset)
+        return calculateTodayHijri(fallbackNowMillis, safeOffset, timeZone)
     }
 }

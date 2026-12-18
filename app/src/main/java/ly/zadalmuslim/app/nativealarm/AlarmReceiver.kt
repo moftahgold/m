@@ -48,6 +48,13 @@ class AlarmReceiver : BroadcastReceiver() {
                     val isTest = intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_TEST, false)
                     val scheduledAt = intent.getLongExtra(AlarmScheduler.EXTRA_SCHEDULED_AT_MILLIS, 0L)
                     val logId = intent.getStringExtra(AlarmScheduler.EXTRA_LOG_ID)
+                    val prefs = NusukPreferences(context)
+                    val dedupKey = logId?.takeIf { it.isNotBlank() }
+                        ?: "adhan_${prayerKey.name}_${if (isTest) "test" else "real"}_${scheduledAt / 60_000L}"
+                    if (!prefs.tryClaimAlarmDelivery(dedupKey)) {
+                        Log.w(TAG, "AlarmReceiver: skipped duplicate delivery for $dedupKey")
+                        return
+                    }
                     if (!isTest) {
                         runCatching {
                             AlarmScheduler.rescheduleAll(
@@ -80,6 +87,10 @@ class AlarmReceiver : BroadcastReceiver() {
                     val prayerKey = PrayerKey.entries.firstOrNull { it.name == keyName } ?: PrayerKey.ASR
                     val scheduledAt = intent.getLongExtra(AlarmScheduler.EXTRA_SCHEDULED_AT_MILLIS, 0L)
                     val logId = intent.getStringExtra(AlarmScheduler.EXTRA_LOG_ID)
+                    if (!logId.isNullOrBlank() && !NusukPreferences(context).tryClaimAlarmDelivery("test_$logId")) {
+                        Log.w(TAG, "AlarmReceiver: skipped duplicate test delivery for $logId")
+                        return
+                    }
                     runCatching {
                         triggerAdhanAlarm(
                             context = context,
@@ -97,6 +108,11 @@ class AlarmReceiver : BroadcastReceiver() {
                     val keyName = intent.getStringExtra(AlarmScheduler.EXTRA_PRAYER_KEY)
                     val prayerKey = PrayerKey.entries.firstOrNull { it.name == keyName } ?: PrayerKey.FAJR
                     val minutes = intent.getIntExtra(AlarmScheduler.EXTRA_PRE_REMINDER_MINUTES, 10)
+                    val preDedupKey = "pre_${prayerKey.name}_${System.currentTimeMillis() / 60_000L}"
+                    if (!NusukPreferences(context).tryClaimAlarmDelivery(preDedupKey, windowMs = 60_000L)) {
+                        Log.w(TAG, "AlarmReceiver: skipped duplicate pre-reminder for $preDedupKey")
+                        return
+                    }
                     runCatching {
                         AlarmScheduler.rescheduleAll(
                             context = context,
@@ -105,6 +121,10 @@ class AlarmReceiver : BroadcastReceiver() {
                     }.onFailure { err ->
                         Log.e(TAG, "AlarmReceiver: rescheduleAll failed before pre-reminder ${prayerKey.name}", err)
                     }
+                    runCatching { ZadPrayerWidgetProvider.requestUpdate(context) }
+                        .onFailure { err ->
+                            Log.w(TAG, "AlarmReceiver: widget update failed for pre-reminder ${prayerKey.name}", err)
+                        }
                     runCatching { triggerPrePrayerReminder(context, prayerKey, minutes) }
                         .onFailure { err ->
                             Log.e(TAG, "AlarmReceiver: triggerPrePrayerReminder failed for ${prayerKey.name}", err)
@@ -113,6 +133,11 @@ class AlarmReceiver : BroadcastReceiver() {
 
                 AlarmScheduler.ACTION_ADHKAR_BUBBLE -> {
                     val category = intent.getStringExtra(AlarmScheduler.EXTRA_ADHKAR_CATEGORY) ?: "morning"
+                    val adhkarDedupKey = "adhkar_${category}_${System.currentTimeMillis() / 60_000L}"
+                    if (!NusukPreferences(context).tryClaimAlarmDelivery(adhkarDedupKey, windowMs = 60_000L)) {
+                        Log.w(TAG, "AlarmReceiver: skipped duplicate adhkar bubble for $adhkarDedupKey")
+                        return
+                    }
                     runCatching {
                         AlarmScheduler.rescheduleAll(
                             context = context,
@@ -136,6 +161,11 @@ class AlarmReceiver : BroadcastReceiver() {
                 }
 
                 AlarmScheduler.ACTION_FRIDAY_KAHF -> {
+                    val kahfDedupKey = "kahf_${System.currentTimeMillis() / 60_000L}"
+                    if (!NusukPreferences(context).tryClaimAlarmDelivery(kahfDedupKey, windowMs = 60_000L)) {
+                        Log.w(TAG, "AlarmReceiver: skipped duplicate Kahf reminder")
+                        return
+                    }
                     runCatching {
                         AlarmScheduler.rescheduleAll(
                             context = context,
@@ -252,7 +282,9 @@ class AlarmReceiver : BroadcastReceiver() {
             Log.w(TAG, "AlarmReceiver: battery exemption check failed", err)
         }.getOrDefault(false)
 
-        val timeFmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(firedAtMillis))
+        val timeFmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).apply {
+            timeZone = settings.resolvedTimeZone()
+        }.format(java.util.Date(firedAtMillis))
         val tagLabel = if (isTest) "اختبار ${prayerKey.nameAr}" else "أذان ${prayerKey.nameAr}"
         val statusMsg = "آخر تنفيذ ($timeFmt): $tagLabel • الخدمة=${if (serviceStarted) "نعم" else "مقيدة"} • دقيق=${if (canExact) "نعم" else "لا"}"
         runCatching { prefs.saveLastAlarmFiredInfo(statusMsg) }
@@ -371,7 +403,10 @@ class AlarmReceiver : BroadcastReceiver() {
             .build()
         runCatching { nm.notify(3500 + prayerKey.ordinal, notification) }
             .onFailure { err -> Log.e(TAG, "AlarmReceiver: pre-reminder nm.notify failed", err) }
-        val timeFmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        val prefs = NusukPreferences(context)
+        val timeFmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).apply {
+            timeZone = prefs.load().resolvedTimeZone()
+        }.format(java.util.Date())
         runCatching {
             NusukPreferences(context).saveLastAlarmFiredInfo(
                 "آخر تنفيذ ($timeFmt): تنبيه قبل ${prayerKey.nameAr} بـ $effectiveMinutes د"
@@ -434,7 +469,10 @@ class AlarmReceiver : BroadcastReceiver() {
             false
         }
 
-        val timeFmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        val prefs = NusukPreferences(context)
+        val timeFmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).apply {
+            timeZone = prefs.load().resolvedTimeZone()
+        }.format(java.util.Date())
         val catLabel = if (category == "evening") "أذكار المساء" else "أذكار الصباح"
         runCatching {
             NusukPreferences(context).saveLastAlarmFiredInfo(

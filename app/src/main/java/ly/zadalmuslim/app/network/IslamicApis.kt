@@ -17,11 +17,15 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Path
 import retrofit2.http.Query
+import java.io.IOException
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.delay
+import retrofit2.HttpException
 
 @JsonClass(generateAdapter = true)
 data class AladhanResponse(
@@ -30,9 +34,15 @@ data class AladhanResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class AladhanMeta(
+    val timezone: String = ""
+)
+
+@JsonClass(generateAdapter = true)
 data class AladhanData(
     val timings: Map<String, String> = emptyMap(),
-    val date: AladhanDate? = null
+    val date: AladhanDate? = null,
+    val meta: AladhanMeta? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -126,7 +136,8 @@ data class PrayerFetchResult(
     val timings: Map<PrayerKey, String>,
     val hijriDate: HijriDateInfo,
     val rawHijriDate: HijriDateInfo,
-    val gregorianDate: String
+    val gregorianDate: String,
+    val resolvedTimeZoneId: String = ""
 )
 
 data class GlobalPlaceResult(
@@ -162,30 +173,69 @@ object IslamicRepository {
             .create(AlQuranApiService::class.java)
     }
 
+    private val hhMmRegex = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
+
     suspend fun fetchPrayerTimes(
         latitude: Double,
         longitude: Double,
         methodId: Int,
         asrSchool: Int = 0,
-        hijriOffsetDays: Int = 0
+        hijriOffsetDays: Int = 0,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        nowMillis: Long = System.currentTimeMillis()
     ): PrayerFetchResult {
-        val dateStr = SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date())
-        val response = aladhanApi.getTimings(
-            dateDdMmYyyy = dateStr,
-            latitude = latitude,
-            longitude = longitude,
-            method = methodId,
-            school = asrSchool.coerceIn(0, 1),
-            latitudeAdjustmentMethod = 3
-        )
-        val data = response.data ?: throw IllegalStateException("تعذر قراءة مواقيت الصلاة")
+        require(!latitude.isNaN() && latitude in -90.0..90.0) { "إحداثيات خط العرض غير صالحة" }
+        require(!longitude.isNaN() && longitude in -180.0..180.0) { "إحداثيات خط الطول غير صالحة" }
+
+        val dateStr = SimpleDateFormat("dd-MM-yyyy", Locale.US).apply {
+            this.timeZone = timeZone
+        }.format(Date(nowMillis))
+
+        var lastError: Throwable? = null
+        var response: AladhanResponse? = null
+        for (attempt in 0..1) {
+            try {
+                response = aladhanApi.getTimings(
+                    dateDdMmYyyy = dateStr,
+                    latitude = latitude,
+                    longitude = longitude,
+                    method = methodId,
+                    school = asrSchool.coerceIn(0, 1),
+                    latitudeAdjustmentMethod = 3
+                )
+                break
+            } catch (e: HttpException) {
+                lastError = e
+                val shouldRetry = e.code() in 500..599 && attempt == 0
+                if (!shouldRetry) throw IllegalStateException("خطأ من خادم المواقيت (${e.code()})", e)
+                delay(400L)
+            } catch (e: IOException) {
+                lastError = e
+                if (attempt == 0) delay(400L) else throw e
+            }
+        }
+        val safeResponse = response ?: throw (lastError ?: IllegalStateException("تعذر الاتصال بخادم المواقيت"))
+        if (safeResponse.code != 200) {
+            throw IllegalStateException("استجابة غير صالحة من خادم المواقيت (${safeResponse.code})")
+        }
+        val data = safeResponse.data ?: throw IllegalStateException("تعذر قراءة مواقيت الصلاة")
 
         val mapped = mutableMapOf<PrayerKey, String>()
         PrayerKey.entries.forEach { key ->
             val raw = data.timings[key.apiKey]?.substringBefore(" ")?.trim()
-            if (!raw.isNullOrBlank()) {
+            if (!raw.isNullOrBlank() && hhMmRegex.matches(raw)) {
                 mapped[key] = raw
             }
+        }
+        if (mapped.size < 5 || PrayerKey.entries.filter { it.hasAdhan }.any { it !in mapped }) {
+            throw IllegalStateException("بيانات مواقيت الصلاة ناقصة أو غير صالحة")
+        }
+
+        val apiTzId = data.meta?.timezone?.trim().orEmpty()
+        val effectiveTz = if (apiTzId.isNotBlank() && TimeZone.getAvailableIDs().contains(apiTzId)) {
+            TimeZone.getTimeZone(apiTzId)
+        } else {
+            timeZone
         }
         val rawHijri = HijriDateInfo(
             day = data.date?.hijri?.day.orEmpty(),
@@ -194,13 +244,21 @@ object IslamicRepository {
             weekdayAr = data.date?.hijri?.weekday?.ar.orEmpty(),
             monthNumber = data.date?.hijri?.month?.number ?: 0
         )
-        val adjustedHijri = OfflinePrayerCalculator.adjustHijriDate(rawHijri, hijriOffsetDays)
-        val gregorian = SimpleDateFormat("EEEE d MMMM yyyy", Locale("ar")).format(Date())
+        val adjustedHijri = OfflinePrayerCalculator.adjustHijriDate(
+            raw = rawHijri,
+            hijriOffsetDays = hijriOffsetDays,
+            fallbackNowMillis = nowMillis,
+            timeZone = effectiveTz
+        )
+        val gregorian = SimpleDateFormat("EEEE d MMMM yyyy", Locale("ar")).apply {
+            this.timeZone = effectiveTz
+        }.format(Date(nowMillis))
         return PrayerFetchResult(
             timings = mapped,
             hijriDate = adjustedHijri,
             rawHijriDate = rawHijri,
-            gregorianDate = gregorian
+            gregorianDate = gregorian,
+            resolvedTimeZoneId = effectiveTz.id
         )
     }
 
@@ -249,52 +307,64 @@ object IslamicRepository {
         return lat to lon
     }
 
-    suspend fun searchPlacesOnline(query: String): List<GlobalPlaceResult> = withContext(Dispatchers.IO) {
+    suspend fun searchPlacesOnline(query: String): List<GlobalPlaceResult> =
+        searchPlacesOnlineResult(query).getOrDefault(emptyList())
+
+    suspend fun searchPlacesOnlineResult(query: String): Result<List<GlobalPlaceResult>> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
-        if (trimmed.length < 2) return@withContext emptyList()
+        if (trimmed.length < 2) return@withContext Result.success(emptyList())
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
         val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=ar&addressdetails=1&limit=8&q=$encoded"
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "ZadAlMuslimAndroid/1.0.1")
+            .header("User-Agent", "ZadAlMuslimAndroid/1.0.1 (+https://ly.zadalmuslim.app)")
             .build()
 
-        okHttpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@withContext emptyList()
-            val body = response.body?.string() ?: return@withContext emptyList()
-            val array = JSONArray(body)
-            val results = mutableListOf<GlobalPlaceResult>()
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                val lat = obj.optString("lat").toDoubleOrNull() ?: continue
-                val lon = obj.optString("lon").toDoubleOrNull() ?: continue
-                val displayName = obj.optString("display_name").trim()
-                val address = obj.optJSONObject("address")
-                val shortName = obj.optString("name").trim().ifBlank {
-                    address?.optString("city")?.takeIf { it.isNotBlank() }
-                        ?: address?.optString("town")?.takeIf { it.isNotBlank() }
-                        ?: address?.optString("village")?.takeIf { it.isNotBlank() }
-                        ?: displayName.substringBefore(",").trim()
+        runCatching {
+            okHttpClient.newCall(request).execute().use { response ->
+                when (response.code) {
+                    in 200..299 -> Unit
+                    429 -> throw IllegalStateException("تم تجاوز حد البحث المؤقت — حاول بعد لحظات")
+                    in 400..499 -> throw IllegalStateException("تعذر تنفيذ البحث (${response.code})")
+                    in 500..599 -> throw IllegalStateException("خدمة البحث غير متاحة حالياً (${response.code})")
+                    else -> throw IllegalStateException("استجابة غير متوقعة من خدمة البحث (${response.code})")
                 }
-                val country = address?.optString("country").orEmpty().trim()
-                val state = address?.optString("state").orEmpty().trim()
-                val subtitle = listOf(state, country)
-                    .filter { it.isNotBlank() && it != shortName }
-                    .distinct()
-                    .joinToString(" • ")
-                    .ifBlank { displayName }
-                if (shortName.isNotBlank()) {
-                    results.add(
-                        GlobalPlaceResult(
-                            nameAr = shortName,
-                            subtitleAr = subtitle,
-                            latitude = lat,
-                            longitude = lon
+                val body = response.body?.string() ?: return@use emptyList()
+                val array = JSONArray(body)
+                val results = mutableListOf<GlobalPlaceResult>()
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                    val lon = obj.optString("lon").toDoubleOrNull() ?: continue
+                    if (lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+                    val displayName = obj.optString("display_name").trim()
+                    val address = obj.optJSONObject("address")
+                    val shortName = obj.optString("name").trim().ifBlank {
+                        address?.optString("city")?.takeIf { it.isNotBlank() }
+                            ?: address?.optString("town")?.takeIf { it.isNotBlank() }
+                            ?: address?.optString("village")?.takeIf { it.isNotBlank() }
+                            ?: displayName.substringBefore(",").trim()
+                    }
+                    val country = address?.optString("country").orEmpty().trim()
+                    val state = address?.optString("state").orEmpty().trim()
+                    val subtitle = listOf(state, country)
+                        .filter { it.isNotBlank() && it != shortName }
+                        .distinct()
+                        .joinToString(" • ")
+                        .ifBlank { displayName }
+                    if (shortName.isNotBlank()) {
+                        results.add(
+                            GlobalPlaceResult(
+                                nameAr = shortName,
+                                subtitleAr = subtitle,
+                                latitude = lat,
+                                longitude = lon
+                            )
                         )
-                    )
+                    }
                 }
+                results
             }
-            results
         }
     }
 }

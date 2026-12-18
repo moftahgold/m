@@ -21,6 +21,7 @@ data class NusukSettingsSnapshot(
     val cityNameAr: String = "طرابلس",
     val latitude: Double = 32.8872,
     val longitude: Double = 13.1913,
+    val timeZoneId: String = TimeZone.getDefault().id,
     val methodId: Int = 5,
     val asrSchool: Int = 0,
     val hijriOffsetDays: Int = 0,
@@ -56,6 +57,8 @@ data class NusukSettingsSnapshot(
     val tasbihVibrateOnTarget: Boolean = true,
     val firstLaunchPermissionsAsked: Boolean = false
 ) {
+    fun resolvedTimeZone(): TimeZone = resolveValidTimeZone(timeZoneId)
+
     fun isPrayerAdhanEnabled(key: PrayerKey): Boolean =
         key.hasAdhan && (prayerAdhanEnabledMap[key] ?: true)
 
@@ -64,6 +67,18 @@ data class NusukSettingsSnapshot(
 
     val khatmahDailyTargetPages: Int
         get() = ((604 + khatmahTargetDays - 1) / khatmahTargetDays.coerceAtLeast(1)).coerceAtLeast(1)
+
+    companion object {
+        private val VALID_TIME_ZONE_IDS: Set<String> by lazy { TimeZone.getAvailableIDs().toSet() }
+
+        fun isValidTimeZoneId(id: String?): Boolean =
+            !id.isNullOrBlank() && VALID_TIME_ZONE_IDS.contains(id.trim())
+
+        fun resolveValidTimeZone(id: String?): TimeZone {
+            val trimmed = id?.trim().orEmpty()
+            return if (isValidTimeZoneId(trimmed)) TimeZone.getTimeZone(trimmed) else TimeZone.getDefault()
+        }
+    }
 }
 
 class NusukPreferences(context: Context) {
@@ -77,10 +92,16 @@ class NusukPreferences(context: Context) {
         this.timeZone = timeZone
     }.format(Date(nowMillis))
 
-    private fun todayKey(): String = dateKey()
+    private fun todayKey(timeZone: TimeZone = TimeZone.getDefault()): String = dateKey(timeZone = timeZone)
 
     fun load(): NusukSettingsSnapshot {
-        val today = todayKey()
+        val rawTzId = prefs.getString("time_zone_id", null)
+        val effectiveTzId = if (NusukSettingsSnapshot.isValidTimeZoneId(rawTzId)) {
+            rawTzId!!.trim()
+        } else {
+            TimeZone.getDefault().id
+        }
+        val today = todayKey(TimeZone.getTimeZone(effectiveTzId))
         val perPrayerMap = PrayerKey.entries
             .filter { it.hasAdhan }
             .associateWith { key ->
@@ -112,6 +133,7 @@ class NusukPreferences(context: Context) {
             cityNameAr = prefs.getString("city_name_ar", "طرابلس") ?: "طرابلس",
             latitude = Double.fromBits(prefs.getLong("lat_bits", java.lang.Double.doubleToRawLongBits(32.8872))),
             longitude = Double.fromBits(prefs.getLong("lon_bits", java.lang.Double.doubleToRawLongBits(13.1913))),
+            timeZoneId = effectiveTzId,
             methodId = prefs.getInt("method_id", 5),
             asrSchool = prefs.getInt("asr_school", 0).coerceIn(0, 1),
             hijriOffsetDays = prefs.getInt("hijri_offset_days", 0).coerceIn(-2, 2),
@@ -153,12 +175,14 @@ class NusukPreferences(context: Context) {
 
     fun update(transform: (NusukSettingsSnapshot) -> NusukSettingsSnapshot): NusukSettingsSnapshot {
         val next = transform(load())
-        val today = todayKey()
+        val effectiveTz = next.resolvedTimeZone()
+        val today = todayKey(effectiveTz)
         val editor = prefs.edit()
             .putString("city_id", next.cityId)
             .putString("city_name_ar", next.cityNameAr)
             .putLong("lat_bits", java.lang.Double.doubleToRawLongBits(next.latitude))
             .putLong("lon_bits", java.lang.Double.doubleToRawLongBits(next.longitude))
+            .putString("time_zone_id", effectiveTz.id)
             .putInt("method_id", next.methodId)
             .putInt("asr_school", next.asrSchool.coerceIn(0, 1))
             .putInt("hijri_offset_days", next.hijriOffsetDays.coerceIn(-2, 2))
@@ -217,14 +241,21 @@ class NusukPreferences(context: Context) {
         asrSchool: Int = -1,
         latitude: Double = Double.NaN,
         longitude: Double = Double.NaN,
+        prayerTimeOffsets: Map<PrayerKey, Int> = PrayerKey.entries.associateWith { 0 },
         nowMillis: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault()
     ) {
         val today = dateKey(nowMillis, timeZone)
+        val offsetsJson = JSONObject().apply {
+            PrayerKey.entries.forEach { key ->
+                put(key.name, (prayerTimeOffsets[key] ?: 0).coerceIn(-60, 60))
+            }
+        }
         val json = JSONObject().apply {
             timings.forEach { (k, v) -> put(k.apiKey, v) }
             put("cached_date", today)
             put("timezone_id", timeZone.id)
+            put("last_updated_millis", nowMillis)
             put("hijri_day", hijriDay)
             put("hijri_month", hijriMonth)
             put("hijri_month_number", hijriMonthNumber)
@@ -233,6 +264,7 @@ class NusukPreferences(context: Context) {
             put("gregorian_date", gregorianDate)
             put("method_id", methodId)
             put("asr_school", asrSchool)
+            put("prayer_offsets", offsetsJson)
             if (!latitude.isNaN()) put("latitude", latitude)
             if (!longitude.isNaN()) put("longitude", longitude)
         }
@@ -254,11 +286,16 @@ class NusukPreferences(context: Context) {
             }
             if (map.size < 5) return null
             val savedDate = json.optString("cached_date", "")
+            val offsetsJson = json.optJSONObject("prayer_offsets")
+            val parsedOffsets = PrayerKey.entries.associateWith { key ->
+                (offsetsJson?.optInt(key.name, 0) ?: 0).coerceIn(-60, 60)
+            }
             CachedTimings(
                 timings = map,
                 cachedDate = savedDate,
                 timeZoneId = json.optString("timezone_id", ""),
                 isToday = savedDate.isNotBlank() && savedDate == today,
+                lastUpdatedMillis = json.optLong("last_updated_millis", 0L),
                 hijriDay = json.optString("hijri_day", ""),
                 hijriMonth = json.optString("hijri_month", ""),
                 hijriMonthNumber = json.optInt("hijri_month_number", 0),
@@ -268,7 +305,8 @@ class NusukPreferences(context: Context) {
                 methodId = json.optInt("method_id", -1),
                 asrSchool = json.optInt("asr_school", -1),
                 latitude = json.optDouble("latitude", Double.NaN),
-                longitude = json.optDouble("longitude", Double.NaN)
+                longitude = json.optDouble("longitude", Double.NaN),
+                prayerTimeOffsets = parsedOffsets
             )
         }.getOrNull()
     }
@@ -469,8 +507,45 @@ class NusukPreferences(context: Context) {
         prefs.edit().putString("adhan_execution_logs_json", arr.toString()).apply()
     }
 
+    /**
+     * Persistent deduplication guard to prevent duplicate AlarmReceiver deliveries
+     * for the same alarm identifier inside [windowMs].
+     * Returns true if this delivery is fresh and was recorded; false if it is a duplicate.
+     */
+    fun tryClaimAlarmDelivery(
+        dedupKey: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        windowMs: Long = 120_000L
+    ): Boolean {
+        if (dedupKey.isBlank()) return true
+        synchronized(DEDUP_LOCK) {
+            val raw = prefs.getString("alarm_dedup_entries_json", null)
+            val pruned = JSONObject()
+            var alreadyFired = false
+            if (!raw.isNullOrBlank()) {
+                runCatching {
+                    val existing = JSONObject(raw)
+                    val keys = existing.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val ts = existing.optLong(k, 0L)
+                        if (ts > 0L && nowMillis - ts in 0L..windowMs) {
+                            pruned.put(k, ts)
+                            if (k == dedupKey) alreadyFired = true
+                        }
+                    }
+                }
+            }
+            if (alreadyFired) return false
+            pruned.put(dedupKey, nowMillis)
+            prefs.edit().putString("alarm_dedup_entries_json", pruned.toString()).commit()
+            return true
+        }
+    }
+
     companion object {
         private val LOG_LOCK = Any()
+        private val DEDUP_LOCK = Any()
     }
 }
 
@@ -479,6 +554,7 @@ data class CachedTimings(
     val cachedDate: String = "",
     val timeZoneId: String = "",
     val isToday: Boolean = false,
+    val lastUpdatedMillis: Long = 0L,
     val hijriDay: String,
     val hijriMonth: String,
     val hijriMonthNumber: Int = 0,
@@ -488,19 +564,27 @@ data class CachedTimings(
     val methodId: Int = -1,
     val asrSchool: Int = -1,
     val latitude: Double = Double.NaN,
-    val longitude: Double = Double.NaN
+    val longitude: Double = Double.NaN,
+    val prayerTimeOffsets: Map<PrayerKey, Int> = PrayerKey.entries.associateWith { 0 }
 ) {
     fun matches(
         settings: NusukSettingsSnapshot,
-        currentTimeZoneId: String = TimeZone.getDefault().id,
+        currentTimeZoneId: String = settings.resolvedTimeZone().id,
         expectedDate: String? = null
     ): Boolean {
         if (cachedDate.isBlank() || !isToday) return false
+        if (lastUpdatedMillis <= 0L) return false
         if (expectedDate != null && cachedDate != expectedDate) return false
-        if (timeZoneId.isNotBlank() && timeZoneId != currentTimeZoneId) return false
+        if (timeZoneId.isBlank() || timeZoneId != currentTimeZoneId) return false
         if (methodId != settings.methodId || asrSchool != settings.asrSchool) return false
-        if (!latitude.isNaN() && kotlin.math.abs(latitude - settings.latitude) > 0.01) return false
-        if (!longitude.isNaN() && kotlin.math.abs(longitude - settings.longitude) > 0.01) return false
+        if (latitude.isNaN() || longitude.isNaN()) return false
+        if (kotlin.math.abs(latitude - settings.latitude) > 0.01) return false
+        if (kotlin.math.abs(longitude - settings.longitude) > 0.01) return false
+        PrayerKey.entries.forEach { key ->
+            val cachedOffset = (prayerTimeOffsets[key] ?: 0).coerceIn(-60, 60)
+            val currentOffset = settings.prayerOffsetMinutes(key)
+            if (cachedOffset != currentOffset) return false
+        }
         return true
     }
 }

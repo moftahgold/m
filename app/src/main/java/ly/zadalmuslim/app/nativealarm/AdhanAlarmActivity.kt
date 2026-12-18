@@ -261,8 +261,9 @@ class AdhanAlarmActivity : ComponentActivity() {
         val cachedFile = AdhanAudioCache.getCachedFile(this, muezzinId)
         if (cachedFile != null) {
             Log.i(TAG, "AdhanAlarmActivity: playback path=cached_file ($muezzinId muted=$muted)")
+            var allocatedMp: MediaPlayer? = null
             val startedLocal = runCatching {
-                val mp = MediaPlayer().apply {
+                val mp = MediaPlayer().also { allocatedMp = it }.apply {
                     setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                     setAudioAttributes(attrs)
                     setVolume(playerVol, playerVol)
@@ -281,6 +282,10 @@ class AdhanAlarmActivity : ComponentActivity() {
                 mediaPlayer = mp
                 isAsyncMediaPrepared = true
             }.onFailure { err ->
+                allocatedMp?.let { failed ->
+                    runCatching { failed.reset() }
+                    runCatching { failed.release() }
+                }
                 Log.w(TAG, "AdhanAlarmActivity: cached_file start failed ($muezzinId)", err)
             }.isSuccess
             if (startedLocal) return
@@ -361,8 +366,9 @@ class AdhanAlarmActivity : ComponentActivity() {
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)?.let { add("system_notification" to it) }
         }
         for ((label, uri) in candidates) {
+            var allocatedMp: MediaPlayer? = null
             val ok = runCatching {
-                val mp = MediaPlayer().apply {
+                val mp = MediaPlayer().also { allocatedMp = it }.apply {
                     setAudioAttributes(attrs)
                     setVolume(playerVol, playerVol)
                     setDataSource(this@AdhanAlarmActivity, uri)
@@ -374,7 +380,11 @@ class AdhanAlarmActivity : ComponentActivity() {
                 isAsyncMediaPrepared = true
                 Log.i(TAG, "AdhanAlarmActivity: fallback started source=$label stream=STREAM_ALARM vol=$currentVol/$maxAlarmVolume")
             }.onFailure { err ->
-                Log.w(TAG, "AdhanAlarmActivity: fallback candidate $label ($uri) failed", err)
+                allocatedMp?.let { failed ->
+                    runCatching { failed.reset() }
+                    runCatching { failed.release() }
+                }
+                Log.w(TAG, "AdhanAlarmActivity: fallback candidate $label failed", err)
             }.isSuccess
             if (ok) return
         }
@@ -448,9 +458,11 @@ private fun AdhanAlarmScreen(
     var volumeFraction by remember { mutableFloatStateOf(initialVolumeFraction) }
     var clockText by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
-        val fmt = SimpleDateFormat("hh:mm", Locale("ar"))
-        val periodFmt = SimpleDateFormat("a", Locale("ar"))
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val resolvedTz = remember(context) { NusukPreferences(context).load().resolvedTimeZone() }
+    LaunchedEffect(resolvedTz) {
+        val fmt = SimpleDateFormat("hh:mm", Locale("ar")).apply { timeZone = resolvedTz }
+        val periodFmt = SimpleDateFormat("a", Locale("ar")).apply { timeZone = resolvedTz }
         while (true) {
             val now = Date()
             clockText = "${fmt.format(now)} ${periodFmt.format(now)}"

@@ -316,7 +316,9 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             } else {
-                                val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                                val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).apply {
+                                    timeZone = state.settings.resolvedTimeZone()
+                                }
                                 state.adhanLogs.take(12).forEach { entry ->
                                     val schedStr = if (entry.scheduledAtMillis > 0L) {
                                         fmt.format(java.util.Date(entry.scheduledAtMillis))

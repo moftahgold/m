@@ -312,9 +312,13 @@ object AlarmScheduler {
         clock: SchedulerClock = SystemSchedulerClock
     ) {
         val nowMillis = clock.nowMillis()
-        val timeZone = clock.timeZone()
         val prefs = NusukPreferences(context)
         val settings = prefs.load()
+        val timeZone = if (clock === SystemSchedulerClock) {
+            settings.resolvedTimeZone()
+        } else {
+            clock.timeZone()
+        }
         val cached = prefs.loadCachedTimings(nowMillis = nowMillis, timeZone = timeZone)
 
         Log.i(
@@ -398,13 +402,16 @@ object AlarmScheduler {
                     }
                 }
 
+                val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                    this.timeZone = timeZone
+                }
                 for (slot in 0 until DAYS_TO_SCHEDULE) {
                     val triggerMillis = upcomingTriggers.getOrNull(slot)
-                    if (triggerMillis == null) {
-                        cancelPrayerSlot(context, alarmManager, key, slot)
-                    } else {
+                    cancelPrayerSlot(context, alarmManager, key, slot)
+                    if (triggerMillis != null) {
                         val reqCode = prayerDayRequestCode(key, slot)
-                        val logId = "real_${key.name}_${triggerMillis / 60_000L}"
+                        val triggerDateStr = dateFmt.format(Date(triggerMillis))
+                        val logId = "real_${key.name}_${triggerDateStr}_adhan"
                         schedulePrayerAdhanIntent(
                             context = context,
                             alarmManager = alarmManager,

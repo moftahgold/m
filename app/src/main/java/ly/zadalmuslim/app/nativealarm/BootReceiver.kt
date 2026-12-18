@@ -21,11 +21,20 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_USER_UNLOCKED,
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
                 runCatching {
+                    val prefs = ly.zadalmuslim.app.data.NusukPreferences(context)
                     if (action == Intent.ACTION_TIME_CHANGED ||
                         action == Intent.ACTION_TIMEZONE_CHANGED
                     ) {
                         Log.i("ZadAlarm", "BootReceiver: clearing cached timings due to $action")
-                        ly.zadalmuslim.app.data.NusukPreferences(context).clearCachedTimings()
+                        prefs.clearCachedTimings()
+                        if (action == Intent.ACTION_TIMEZONE_CHANGED) {
+                            val currentSettings = prefs.load()
+                            if (currentSettings.isGpsActive) {
+                                val deviceTz = java.util.TimeZone.getDefault().id
+                                prefs.update { it.copy(timeZoneId = deviceTz) }
+                                Log.i("ZadAlarm", "BootReceiver: updated GPS timeZoneId to $deviceTz")
+                            }
+                        }
                     }
                     PermissionHelper.ensureNotificationChannels(context)
                     AlarmScheduler.rescheduleAll(context)

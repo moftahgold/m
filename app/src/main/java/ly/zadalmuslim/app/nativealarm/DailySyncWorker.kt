@@ -36,6 +36,8 @@ class DailySyncWorker(
 
         val prefs = NusukPreferences(applicationContext)
         val settings = prefs.load()
+        val settingsTz = settings.resolvedTimeZone()
+        val nowMillis = System.currentTimeMillis()
         var freshTimings: Map<PrayerKey, String>? = null
         var transientFailure = false
 
@@ -46,8 +48,23 @@ class DailySyncWorker(
                     longitude = settings.longitude,
                     methodId = settings.methodId,
                     asrSchool = settings.asrSchool,
-                    hijriOffsetDays = settings.hijriOffsetDays
+                    hijriOffsetDays = settings.hijriOffsetDays,
+                    timeZone = settingsTz,
+                    nowMillis = nowMillis
                 )
+                val resolvedTz = if (
+                    res.resolvedTimeZoneId.isNotBlank() &&
+                    ly.zadalmuslim.app.data.NusukSettingsSnapshot.isValidTimeZoneId(res.resolvedTimeZoneId)
+                ) {
+                    java.util.TimeZone.getTimeZone(res.resolvedTimeZoneId)
+                } else {
+                    settingsTz
+                }
+                if (resolvedTz.id != settings.timeZoneId &&
+                    (settings.isGpsActive || settings.cityId.startsWith("custom"))
+                ) {
+                    prefs.update { it.copy(timeZoneId = resolvedTz.id) }
+                }
                 freshTimings = res.timings
                 prefs.saveCachedTimings(
                     timings = res.timings,
@@ -60,9 +77,12 @@ class DailySyncWorker(
                     methodId = settings.methodId,
                     asrSchool = settings.asrSchool,
                     latitude = settings.latitude,
-                    longitude = settings.longitude
+                    longitude = settings.longitude,
+                    prayerTimeOffsets = settings.prayerTimeOffsets,
+                    nowMillis = nowMillis,
+                    timeZone = resolvedTz
                 )
-                Log.i(TAG, "DailySyncWorker: fetched fresh prayer timings successfully")
+                Log.i(TAG, "DailySyncWorker: fetched fresh prayer timings successfully (tz=${resolvedTz.id})")
             }.onFailure { err ->
                 transientFailure = true
                 Log.w(TAG, "DailySyncWorker: fetchPrayerTimes failed", err)

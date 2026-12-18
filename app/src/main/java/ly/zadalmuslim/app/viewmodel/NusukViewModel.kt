@@ -84,6 +84,8 @@ data class NusukUiState(
     val isFridayToday: Boolean = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY,
     val isLoadingPrayers: Boolean = false,
     val prayerError: String? = null,
+    val lastTimingsUpdatedMillis: Long = 0L,
+    val isUsingSavedCacheOffline: Boolean = false,
     val isPreviewingAdhan: Boolean = false,
     val isPreviewLoadingAdhan: Boolean = false,
     val previewingMuezzinId: String? = null,
@@ -136,12 +138,16 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     init {
         PermissionHelper.ensureNotificationChannels(appContext)
         val initialSettings = prefs.load()
-        val cached = prefs.loadCachedTimings()?.takeIf { it.matches(initialSettings) }
+        val initialTz = initialSettings.resolvedTimeZone()
+        val nowMillis = System.currentTimeMillis()
+        val cached = prefs.loadCachedTimings(nowMillis = nowMillis, timeZone = initialTz)
+            ?.takeIf { it.matches(initialSettings, initialTz.id) }
         rawTimings = cached?.timings?.takeIf { it.isNotEmpty() }
             ?: OfflinePrayerCalculator.calculateToday(
                 latitude = initialSettings.latitude,
                 longitude = initialSettings.longitude,
                 methodId = initialSettings.methodId,
+                calendar = Calendar.getInstance(initialTz).apply { timeInMillis = nowMillis },
                 asrSchool = initialSettings.asrSchool,
                 hijriOffsetDays = initialSettings.hijriOffsetDays
             )
@@ -155,17 +161,23 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         val audit = PermissionHelper.auditPermissions(appContext)
         val initialHijri = if (cached != null && cached.hijriDay.isNotBlank()) {
             OfflinePrayerCalculator.adjustHijriDate(
-                HijriDateInfo(
+                raw = HijriDateInfo(
                     day = cached.hijriDay,
                     monthAr = cached.hijriMonth,
                     year = cached.hijriYear,
                     weekdayAr = cached.weekdayAr,
                     monthNumber = cached.hijriMonthNumber
                 ),
-                initialSettings.hijriOffsetDays
+                hijriOffsetDays = initialSettings.hijriOffsetDays,
+                fallbackNowMillis = nowMillis,
+                timeZone = initialTz
             )
         } else {
-            OfflinePrayerCalculator.calculateTodayHijri(hijriOffsetDays = initialSettings.hijriOffsetDays)
+            OfflinePrayerCalculator.calculateTodayHijri(
+                nowMillis = nowMillis,
+                hijriOffsetDays = initialSettings.hijriOffsetDays,
+                timeZone = initialTz
+            )
         }
 
         compassMonitor.updateLocation(initialSettings.latitude, initialSettings.longitude)
@@ -174,11 +186,18 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             initialSettings.longitude
         )
 
+        val initialGregorian = cached?.gregorianDate?.takeIf { it.isNotBlank() }
+            ?: SimpleDateFormat("EEEE d MMMM yyyy", Locale("ar")).apply {
+                timeZone = initialTz
+            }.format(Date(nowMillis))
+
         _uiState.value = NusukUiState(
             settings = initialSettings,
             hijriDate = initialHijri,
-            gregorianDate = cached?.gregorianDate?.takeIf { it.isNotBlank() }
-                ?: SimpleDateFormat("EEEE d MMMM yyyy", Locale("ar")).format(Date()),
+            gregorianDate = initialGregorian,
+            isFridayToday = Calendar.getInstance(initialTz).apply { timeInMillis = nowMillis }
+                .get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY,
+            lastTimingsUpdatedMillis = cached?.lastUpdatedMillis ?: 0L,
             qiblaBearingDeg = qiblaDeg,
             distanceToKaabaKm = distanceKm,
             hasCompassSensor = compassMonitor.hasCompassSensor,
@@ -253,24 +272,29 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             while (true) {
                 val now = System.currentTimeMillis()
                 val settings = _uiState.value.settings
-                val clockText = PrayerTimeFormatter.formatClock(now, settings.use24HourFormat)
+                val settingsTz = settings.resolvedTimeZone()
+                val clockText = PrayerTimeFormatter.formatClock(now, settings.use24HourFormat, settingsTz)
+                val isFriday = Calendar.getInstance(settingsTz).apply { timeInMillis = now }
+                    .get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
                 if (rawTimings.isNotEmpty()) {
                     val computed = PrayerTimeFormatter.computeSchedule(
                         rawTimings,
                         now,
                         settings.use24HourFormat,
-                        settings.prayerTimeOffsets
+                        settings.prayerTimeOffsets,
+                        settingsTz
                     )
                     _uiState.update {
                         it.copy(
                             liveClockText = clockText,
+                            isFridayToday = isFriday,
                             prayerItems = computed.items,
                             nextPrayerNameAr = computed.nextPrayerNameAr,
                             nextPrayerRemaining = computed.nextPrayerRemaining
                         )
                     }
                 } else {
-                    _uiState.update { it.copy(liveClockText = clockText) }
+                    _uiState.update { it.copy(liveClockText = clockText, isFridayToday = isFriday) }
                 }
                 delay(1000L)
             }
@@ -360,6 +384,8 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshPrayerTimes() {
         val settings = _uiState.value.settings
+        val requestTz = settings.resolvedTimeZone()
+        val requestNowMillis = System.currentTimeMillis()
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingPrayers = true, prayerError = null) }
             runCatching {
@@ -369,14 +395,33 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                         longitude = settings.longitude,
                         methodId = settings.methodId,
                         asrSchool = settings.asrSchool,
-                        hijriOffsetDays = settings.hijriOffsetDays
+                        hijriOffsetDays = settings.hijriOffsetDays,
+                        timeZone = requestTz,
+                        nowMillis = requestNowMillis
                     )
                 }
             }.onSuccess { result ->
+                val latestBeforeUpdate = _uiState.value.settings
+                val resolvedTz = if (
+                    result.resolvedTimeZoneId.isNotBlank() &&
+                    ly.zadalmuslim.app.data.NusukSettingsSnapshot.isValidTimeZoneId(result.resolvedTimeZoneId)
+                ) {
+                    java.util.TimeZone.getTimeZone(result.resolvedTimeZoneId)
+                } else {
+                    latestBeforeUpdate.resolvedTimeZone()
+                }
+                if (resolvedTz.id != latestBeforeUpdate.timeZoneId &&
+                    (latestBeforeUpdate.isGpsActive || latestBeforeUpdate.cityId.startsWith("custom"))
+                ) {
+                    updateSettings { it.copy(timeZoneId = resolvedTz.id) }
+                }
                 val latestSettings = _uiState.value.settings
+                val updatedAtMillis = System.currentTimeMillis()
                 val adjustedHijri = OfflinePrayerCalculator.adjustHijriDate(
-                    result.rawHijriDate,
-                    latestSettings.hijriOffsetDays
+                    raw = result.rawHijriDate,
+                    hijriOffsetDays = latestSettings.hijriOffsetDays,
+                    fallbackNowMillis = updatedAtMillis,
+                    timeZone = resolvedTz
                 )
                 rawTimings = result.timings
                 prefs.saveCachedTimings(
@@ -390,7 +435,10 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                     methodId = latestSettings.methodId,
                     asrSchool = latestSettings.asrSchool,
                     latitude = latestSettings.latitude,
-                    longitude = latestSettings.longitude
+                    longitude = latestSettings.longitude,
+                    prayerTimeOffsets = latestSettings.prayerTimeOffsets,
+                    nowMillis = updatedAtMillis,
+                    timeZone = resolvedTz
                 )
                 AlarmScheduler.rescheduleAll(appContext, result.timings)
                 updateAlarmDiagnostics()
@@ -398,14 +446,17 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 prefetchSelectedMuezzinAudio(latestSettings.muezzinId)
                 val computed = PrayerTimeFormatter.computeSchedule(
                     result.timings,
-                    System.currentTimeMillis(),
+                    updatedAtMillis,
                     latestSettings.use24HourFormat,
-                    latestSettings.prayerTimeOffsets
+                    latestSettings.prayerTimeOffsets,
+                    resolvedTz
                 )
                 _uiState.update {
                     it.copy(
                         isLoadingPrayers = false,
                         prayerError = null,
+                        lastTimingsUpdatedMillis = updatedAtMillis,
+                        isUsingSavedCacheOffline = false,
                         hijriDate = adjustedHijri,
                         gregorianDate = result.gregorianDate,
                         prayerItems = computed.items,
@@ -415,21 +466,41 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.onFailure {
                 val latestSettings = _uiState.value.settings
-                if (rawTimings.isEmpty()) {
+                val latestTz = latestSettings.resolvedTimeZone()
+                val nowFallback = System.currentTimeMillis()
+                val matchingCache = prefs.loadCachedTimings(nowMillis = nowFallback, timeZone = latestTz)
+                    ?.takeIf { it.matches(latestSettings, latestTz.id) }
+                if (matchingCache != null && matchingCache.timings.isNotEmpty()) {
+                    rawTimings = matchingCache.timings
+                    val updatedFmt = SimpleDateFormat("HH:mm", Locale.US).apply {
+                        timeZone = latestTz
+                    }.format(Date(matchingCache.lastUpdatedMillis))
+                    recomputeScheduleAndReschedule()
+                    _uiState.update {
+                        it.copy(
+                            isLoadingPrayers = false,
+                            lastTimingsUpdatedMillis = matchingCache.lastUpdatedMillis,
+                            isUsingSavedCacheOffline = true,
+                            prayerError = "يتم استخدام آخر بيانات محفوظة بسبب عدم توفر الإنترنت. (آخر تحديث: $updatedFmt)"
+                        )
+                    }
+                } else {
                     rawTimings = OfflinePrayerCalculator.calculateToday(
                         latitude = latestSettings.latitude,
                         longitude = latestSettings.longitude,
                         methodId = latestSettings.methodId,
+                        calendar = Calendar.getInstance(latestTz).apply { timeInMillis = nowFallback },
                         asrSchool = latestSettings.asrSchool,
                         hijriOffsetDays = latestSettings.hijriOffsetDays
                     )
                     recomputeScheduleAndReschedule()
-                }
-                _uiState.update {
-                    it.copy(
-                        isLoadingPrayers = false,
-                        prayerError = "وضع عدم الاتصال: يتم حساب المواقيت محلياً بدقة"
-                    )
+                    _uiState.update {
+                        it.copy(
+                            isLoadingPrayers = false,
+                            isUsingSavedCacheOffline = false,
+                            prayerError = "وضع عدم الاتصال: يتم حساب المواقيت محلياً بدقة"
+                        )
+                    }
                 }
             }
         }
@@ -444,12 +515,18 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectCity(city: CityPreset) {
         prefs.clearCachedTimings()
+        val cityTzId = city.timeZoneId.takeIf {
+            ly.zadalmuslim.app.data.NusukSettingsSnapshot.isValidTimeZoneId(it)
+        } ?: java.util.TimeZone.getDefault().id
+        val cityTz = java.util.TimeZone.getTimeZone(cityTzId)
+        val nowMillis = System.currentTimeMillis()
         updateSettings {
             it.copy(
                 cityId = city.id,
                 cityNameAr = city.nameAr,
                 latitude = city.latitude,
                 longitude = city.longitude,
+                timeZoneId = cityTzId,
                 methodId = city.methodId,
                 isGpsActive = false
             )
@@ -460,9 +537,24 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             latitude = city.latitude,
             longitude = city.longitude,
             methodId = city.methodId,
+            calendar = Calendar.getInstance(cityTz).apply { timeInMillis = nowMillis },
             asrSchool = updated.asrSchool,
             hijriOffsetDays = updated.hijriOffsetDays
         )
+        _uiState.update {
+            it.copy(
+                hijriDate = OfflinePrayerCalculator.calculateTodayHijri(
+                    nowMillis = nowMillis,
+                    hijriOffsetDays = updated.hijriOffsetDays,
+                    timeZone = cityTz
+                ),
+                gregorianDate = SimpleDateFormat("EEEE d MMMM yyyy", Locale("ar")).apply {
+                    timeZone = cityTz
+                }.format(Date(nowMillis)),
+                lastTimingsUpdatedMillis = 0L,
+                isUsingSavedCacheOffline = false
+            )
+        }
         recomputeScheduleAndReschedule()
         refreshPrayerTimes()
     }
@@ -471,10 +563,12 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         prefs.clearCachedTimings()
         updateSettings { it.copy(methodId = methodId) }
         val updated = _uiState.value.settings
+        val tz = updated.resolvedTimeZone()
         rawTimings = OfflinePrayerCalculator.calculateToday(
             latitude = updated.latitude,
             longitude = updated.longitude,
             methodId = methodId,
+            calendar = Calendar.getInstance(tz),
             asrSchool = updated.asrSchool,
             hijriOffsetDays = updated.hijriOffsetDays
         )
@@ -487,10 +581,12 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         prefs.clearCachedTimings()
         updateSettings { it.copy(asrSchool = safeSchool) }
         val updated = _uiState.value.settings
+        val tz = updated.resolvedTimeZone()
         rawTimings = OfflinePrayerCalculator.calculateToday(
             latitude = updated.latitude,
             longitude = updated.longitude,
             methodId = updated.methodId,
+            calendar = Calendar.getInstance(tz),
             asrSchool = safeSchool,
             hijriOffsetDays = updated.hijriOffsetDays
         )
@@ -502,26 +598,36 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         val safeOffset = offsetDays.coerceIn(-2, 2)
         updateSettings { it.copy(hijriOffsetDays = safeOffset) }
         val updated = _uiState.value.settings
-        val cached = prefs.loadCachedTimings()?.takeIf { it.matches(updated) }
+        val tz = updated.resolvedTimeZone()
+        val nowMillis = System.currentTimeMillis()
+        val cached = prefs.loadCachedTimings(nowMillis = nowMillis, timeZone = tz)
+            ?.takeIf { it.matches(updated, tz.id) }
         val updatedHijri = if (cached != null && cached.hijriDay.isNotBlank()) {
             OfflinePrayerCalculator.adjustHijriDate(
-                HijriDateInfo(
+                raw = HijriDateInfo(
                     day = cached.hijriDay,
                     monthAr = cached.hijriMonth,
                     year = cached.hijriYear,
                     weekdayAr = cached.weekdayAr,
                     monthNumber = cached.hijriMonthNumber
                 ),
-                safeOffset
+                hijriOffsetDays = safeOffset,
+                fallbackNowMillis = nowMillis,
+                timeZone = tz
             )
         } else {
-            OfflinePrayerCalculator.calculateTodayHijri(hijriOffsetDays = safeOffset)
+            OfflinePrayerCalculator.calculateTodayHijri(
+                nowMillis = nowMillis,
+                hijriOffsetDays = safeOffset,
+                timeZone = tz
+            )
         }
         if (cached == null || cached.timings.isEmpty()) {
             rawTimings = OfflinePrayerCalculator.calculateToday(
                 latitude = updated.latitude,
                 longitude = updated.longitude,
                 methodId = updated.methodId,
+                calendar = Calendar.getInstance(tz).apply { timeInMillis = nowMillis },
                 asrSchool = updated.asrSchool,
                 hijriOffsetDays = safeOffset
             )
@@ -679,12 +785,15 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             } ?: "موقعي الحالي (${(location.latitude * 100).roundToInt() / 100.0})"
 
             prefs.clearCachedTimings()
+            val deviceTz = java.util.TimeZone.getDefault()
+            val nowMillis = System.currentTimeMillis()
             updateSettings {
                 it.copy(
                     cityId = "gps",
                     cityNameAr = resolvedCity,
                     latitude = location.latitude,
                     longitude = location.longitude,
+                    timeZoneId = deviceTz.id,
                     isGpsActive = true
                 )
             }
@@ -694,6 +803,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 latitude = location.latitude,
                 longitude = location.longitude,
                 methodId = updated.methodId,
+                calendar = Calendar.getInstance(deviceTz).apply { timeInMillis = nowMillis },
                 asrSchool = updated.asrSchool,
                 hijriOffsetDays = updated.hijriOffsetDays
             )
@@ -777,7 +887,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         if (trimmed.length < 2 || parsedCoords != null) return
 
         locationSearchJob = viewModelScope.launch {
-            delay(380L)
+            delay(500L)
             if (!AdhanAudioCache.isNetworkConnected(appContext)) {
                 _uiState.update {
                     it.copy(
@@ -790,7 +900,9 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            val remote = runCatching { IslamicRepository.searchPlacesOnline(trimmed) }.getOrNull().orEmpty()
+            val remoteResult = IslamicRepository.searchPlacesOnlineResult(trimmed)
+            val remote = remoteResult.getOrDefault(emptyList())
+            val remoteErrorMessage = remoteResult.exceptionOrNull()?.message
             val finalRemote = if (remote.isNotEmpty()) {
                 remote
             } else {
@@ -832,7 +944,9 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     locationSearchResults = merged,
                     isSearchingLocation = false,
-                    locationSearchError = if (merged.isEmpty()) "لم يتم العثور على نتائج مطابقة — جرّب اسماً آخر أو أدخل الإحداثيات" else null
+                    locationSearchError = if (merged.isEmpty()) {
+                        remoteErrorMessage ?: "لم يتم العثور على نتائج مطابقة — جرّب اسماً آخر أو أدخل الإحداثيات"
+                    } else null
                 )
             }
         }
@@ -844,6 +958,8 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         val cleanName = nameAr.trim().ifBlank {
             "موقع مخصص (${(safeLat * 100).roundToInt() / 100.0}, ${(safeLon * 100).roundToInt() / 100.0})"
         }
+        val fallbackTz = java.util.TimeZone.getDefault()
+        val nowMillis = System.currentTimeMillis()
         prefs.clearCachedTimings()
         updateSettings {
             it.copy(
@@ -851,6 +967,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 cityNameAr = cleanName,
                 latitude = safeLat,
                 longitude = safeLon,
+                timeZoneId = fallbackTz.id,
                 isGpsActive = false
             )
         }
@@ -860,6 +977,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             latitude = safeLat,
             longitude = safeLon,
             methodId = updated.methodId,
+            calendar = Calendar.getInstance(fallbackTz).apply { timeInMillis = nowMillis },
             asrSchool = updated.asrSchool,
             hijriOffsetDays = updated.hijriOffsetDays
         )
@@ -870,7 +988,9 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 gpsStatusMessage = "تم تحديد الموقع: $cleanName",
                 locationSearchQuery = "",
                 locationSearchResults = emptyList(),
-                locationSearchError = null
+                locationSearchError = null,
+                lastTimingsUpdatedMillis = 0L,
+                isUsingSavedCacheOffline = false
             )
         }
         refreshPrayerTimes()
@@ -957,12 +1077,14 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun recomputeScheduleAndReschedule() {
         val settings = _uiState.value.settings
+        val settingsTz = settings.resolvedTimeZone()
         if (rawTimings.isNotEmpty()) {
             val computed = PrayerTimeFormatter.computeSchedule(
                 rawTimings,
                 System.currentTimeMillis(),
                 settings.use24HourFormat,
-                settings.prayerTimeOffsets
+                settings.prayerTimeOffsets,
+                settingsTz
             )
             _uiState.update {
                 it.copy(

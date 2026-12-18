@@ -105,12 +105,6 @@ class MainActivity : ComponentActivity() {
             val lifecycleOwner = LocalLifecycleOwner.current
             val snackbarHostState = remember { SnackbarHostState() }
 
-            val initialPermissionsLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.RequestMultiplePermissions()
-            ) {
-                viewModel.onFirstLaunchRuntimePermissionsHandled()
-            }
-
             val locationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions()
             ) {
@@ -124,19 +118,8 @@ class MainActivity : ComponentActivity() {
                 viewModel.refreshPermissionAudit()
             }
 
-            // First-launch automatic permission request
-            LaunchedEffect(Unit) {
-                if (viewModel.shouldRequestInitialRuntimePermissions()) {
-                    val perms = buildList {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            add(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                        add(Manifest.permission.ACCESS_FINE_LOCATION)
-                        add(Manifest.permission.ACCESS_COARSE_LOCATION)
-                    }.toTypedArray()
-                    initialPermissionsLauncher.launch(perms)
-                }
-            }
+            // Permissions are requested strictly on demand when the user uses Location,
+            // enables Adhan/notifications, Adhkar bubble overlay, or full-screen Adhan.
 
             // Refresh permissions audit & compass state on resume/pause
             DisposableEffect(lifecycleOwner) {
@@ -364,11 +347,23 @@ class MainActivity : ComponentActivity() {
                                             onSelectPatternStyle = viewModel::selectPatternStyle,
                                             onSetDarkMode = viewModel::setDarkMode,
                                             onSet24Hour = viewModel::set24HourFormat,
-                                            onSetAutoAdhan = viewModel::setAutoAdhanEnabled,
+                                            onSetAutoAdhan = { enabled ->
+                                                viewModel.setAutoAdhanEnabled(enabled)
+                                                if (enabled && !state.permissionAudit.notificationsGranted &&
+                                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                                                ) {
+                                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                }
+                                            },
                                             onSetPrayerAdhanEnabled = viewModel::setPrayerAdhanEnabled,
                                             onSetPreReminderMinutes = viewModel::setPrayerPreReminderMinutes,
                                             onSetFridayKahfReminder = viewModel::setFridayKahfReminderEnabled,
-                                            onSetAdhkarBubble = viewModel::setAdhankrBubbleEnabled,
+                                            onSetAdhkarBubble = { enabled ->
+                                                viewModel.setAdhankrBubbleEnabled(enabled)
+                                                if (enabled && !state.permissionAudit.overlayGranted) {
+                                                    PermissionHelper.openOverlaySettings(context)
+                                                }
+                                            },
                                             onSelectMuezzin = viewModel::selectMuezzin,
                                             onToggleMuezzinPreview = { id -> viewModel.toggleMuezzinPreview(id) },
                                             onSelectCalculationMethod = viewModel::selectCalculationMethod,
