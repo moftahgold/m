@@ -234,13 +234,21 @@ class AdhanAndPhoneStatesSuiteTest {
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val shadowAlarm = shadowOf(alarmManager)
 
-        val now = Calendar.getInstance()
-        val futureHour = (now.get(Calendar.HOUR_OF_DAY) + 2) % 24
-        // Keep test deterministic across any hour of day by picking explicit times
+        val fixedNow = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 10)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val fixedClock = object : ly.zadalmuslim.app.nativealarm.SchedulerClock {
+            override fun nowMillis(): Long = fixedNow.timeInMillis
+            override fun timeZone(): java.util.TimeZone = fixedNow.timeZone
+        }
+        val futureHour = 12
         val timings = mapOf(
             PrayerKey.FAJR to "05:30",
             PrayerKey.SUNRISE to "07:05",
-            PrayerKey.DHUHR to String.format("%02d:30", futureHour),
+            PrayerKey.DHUHR to String.format(java.util.Locale.US, "%02d:30", futureHour),
             PrayerKey.ASR to "15:40",
             PrayerKey.MAGHRIB to "18:00",
             PrayerKey.ISHA to "19:30"
@@ -251,7 +259,7 @@ class AdhanAndPhoneStatesSuiteTest {
                 prayerTimeOffsets = mapOf(PrayerKey.DHUHR to 5)
             )
         }
-        AlarmScheduler.rescheduleAll(appContext, explicitTimings = timings)
+        AlarmScheduler.rescheduleAll(appContext, explicitTimings = timings, clock = fixedClock)
 
         val preAlarms = shadowAlarm.scheduledAlarms.mapNotNull { alarm ->
             val intent = alarm.operation?.let { shadowOf(it).savedIntent } ?: return@mapNotNull null
@@ -268,13 +276,13 @@ class AdhanAndPhoneStatesSuiteTest {
         assertFalse("SUNRISE must never have a pre-prayer reminder", preAlarms.containsKey("SUNRISE"))
 
         // Verify exact trigger timestamp calculation for DHUHR (+5m prayer offset, -15m pre-reminder = -10m from raw)
-        val expectedDhuhrPre = Calendar.getInstance().apply {
+        val expectedDhuhrPre = Calendar.getInstance(fixedNow.timeZone).apply {
+            timeInMillis = fixedNow.timeInMillis
             set(Calendar.HOUR_OF_DAY, futureHour)
             set(Calendar.MINUTE, 30)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
             add(Calendar.MINUTE, 5 - 15)
-            if (timeInMillis <= now.timeInMillis + 1500L) add(Calendar.DAY_OF_YEAR, 1)
         }.timeInMillis
         assertEquals(
             "Dhuhr pre-reminder must honor prayer offset minus preReminderMinutes",
@@ -288,7 +296,7 @@ class AdhanAndPhoneStatesSuiteTest {
                 prayerPreReminderMinutes = 0
             )
         }
-        AlarmScheduler.rescheduleAll(appContext, explicitTimings = timings)
+        AlarmScheduler.rescheduleAll(appContext, explicitTimings = timings, clock = fixedClock)
         val remainingPre = shadowAlarm.scheduledAlarms.count { alarm ->
             val intent = alarm.operation?.let { shadowOf(it).savedIntent }
             intent?.action == AlarmScheduler.ACTION_PRE_PRAYER_REMINDER

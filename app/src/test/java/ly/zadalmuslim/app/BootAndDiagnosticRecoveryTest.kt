@@ -59,6 +59,7 @@ class BootAndDiagnosticRecoveryTest {
 
     @Before
     fun setUp() {
+        BootReceiver.resetHooksForTests()
         appContext = ApplicationProvider.getApplicationContext()
         prefs = NusukPreferences(appContext)
         alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
