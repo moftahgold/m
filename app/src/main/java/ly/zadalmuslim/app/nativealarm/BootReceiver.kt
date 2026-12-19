@@ -106,31 +106,48 @@ class BootReceiver : BroadcastReceiver() {
         AlarmScheduler.rescheduleAll(context)
 
         if (action in DIAGNOSTIC_RESTORE_ACTIONS) {
-            AlarmScheduler.restoreDiagnosticAdhanTestIfValid(context)
-        }
-
-        AdhanWorkScheduler.ensurePeriodicSyncAndAudio(context)
-        val settings = prefs.load()
-        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
-        if (muezzin?.audioUrl != null &&
-            AdhanAudioCache.getCachedFile(context, muezzin.id) == null
-        ) {
-            AdhanWorkScheduler.enqueueAudioPrefetch(context, muezzin.id)
-        }
-
-        ZadPrayerWidgetProvider.requestUpdate(context)
-
-        val pendingCat = prefs.getPendingAdhkarBubbleCategory()
-        if (pendingCat != null && Settings.canDrawOverlays(context)) {
-            val bubbleIntent = Intent(context, FloatingBubbleService::class.java).apply {
-                putExtra(FloatingBubbleService.EXTRA_CATEGORY, pendingCat)
-            }
             runCatching {
+                AlarmScheduler.restoreDiagnosticAdhanTestIfValid(context)
+            }.onFailure { err ->
+                Log.w(TAG, "BootReceiver: restoreDiagnosticAdhanTestIfValid failed for action=$action", err)
+            }
+        }
+
+        runCatching {
+            AdhanWorkScheduler.ensurePeriodicSyncAndAudio(context)
+        }.onFailure { err ->
+            Log.w(TAG, "BootReceiver: ensurePeriodicSyncAndAudio failed for action=$action", err)
+        }
+
+        runCatching {
+            val settings = prefs.load()
+            val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
+            if (muezzin?.audioUrl != null &&
+                AdhanAudioCache.getCachedFile(context, muezzin.id) == null
+            ) {
+                AdhanWorkScheduler.enqueueAudioPrefetch(context, muezzin.id)
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "BootReceiver: audio prefetch check failed for action=$action", err)
+        }
+
+        runCatching {
+            ZadPrayerWidgetProvider.requestUpdate(context)
+        }.onFailure { err ->
+            Log.w(TAG, "BootReceiver: widget update failed for action=$action", err)
+        }
+
+        runCatching {
+            val pendingCat = prefs.getPendingAdhkarBubbleCategory()
+            if (pendingCat != null && Settings.canDrawOverlays(context)) {
+                val bubbleIntent = Intent(context, FloatingBubbleService::class.java).apply {
+                    putExtra(FloatingBubbleService.EXTRA_CATEGORY, pendingCat)
+                }
                 ContextCompat.startForegroundService(context, bubbleIntent)
                 Log.i(TAG, "BootReceiver: restored pending Adhkar bubble ($pendingCat)")
-            }.onFailure { err ->
-                Log.w(TAG, "BootReceiver: failed restoring FloatingBubbleService ($pendingCat)", err)
             }
+        }.onFailure { err ->
+            Log.w(TAG, "BootReceiver: failed restoring FloatingBubbleService", err)
         }
     }
 

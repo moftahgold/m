@@ -24,6 +24,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import ly.zadalmuslim.app.R
 import ly.zadalmuslim.app.data.NusukPreferences
@@ -161,6 +162,15 @@ class AdhanAlarmService : Service() {
             .addAction(0, "إيقاف الأذان", stopPending)
             .build()
 
+        val notificationsAllowed = runCatching {
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAlarmService: areNotificationsEnabled check failed", err)
+        }.getOrDefault(true)
+        if (!notificationsAllowed) {
+            Log.w(TAG, "AdhanAlarmService: POST_NOTIFICATIONS disabled — continuing foreground audio playback without visible alert")
+        }
+
         val foregroundResult = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -172,16 +182,21 @@ class AdhanAlarmService : Service() {
                 startForeground(AdhanAlarmActivity.ADHAN_NOTIFICATION_ID, primaryNotification)
             }
         }.onSuccess {
-            Log.i(TAG, "AdhanAlarmService: startForeground succeeded")
+            Log.i(TAG, "AdhanAlarmService: startForeground succeeded (notificationsAllowed=$notificationsAllowed)")
         }.onFailure { err ->
-            Log.e(TAG, "AdhanAlarmService: startForeground failed", err)
+            Log.e(TAG, "AdhanAlarmService: startForeground failed (notificationsAllowed=$notificationsAllowed)", err)
         }
         val foregroundStarted = foregroundResult.isSuccess
 
         if (!foregroundStarted) {
-            val fgErr = foregroundResult.exceptionOrNull()?.let { err ->
-                "تعذر بدء الخدمة الأمامية (${err.javaClass.simpleName}: ${err.message ?: "بدون تفاصيل"})"
-            } ?: "تعذر بدء الخدمة الأمامية"
+            val fgErr = buildString {
+                append(
+                    foregroundResult.exceptionOrNull()?.let { err ->
+                        "تعذر بدء الخدمة الأمامية (${err.javaClass.simpleName}: ${err.message ?: "بدون تفاصيل"})"
+                    } ?: "تعذر بدء الخدمة الأمامية"
+                )
+                if (!notificationsAllowed) append(" • إذن الإشعارات مرفوض")
+            }
             recordAudioOutcome(audioStatus = "إشعار طوارئ فقط", error = fgErr)
 
             // Post audible fallback notification and exit service immediately so Android never throws ForegroundServiceDidNotStartInTimeException

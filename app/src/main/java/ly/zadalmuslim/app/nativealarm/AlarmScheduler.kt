@@ -215,7 +215,7 @@ object AlarmScheduler {
             state.remainingTestPrayers <= 0 ||
             state.nextPrayerIndex >= prayers.size
         ) {
-            if (state.testEnabled || state.testStartTime > 0L || state.remainingTestPrayers > 0) {
+            if (state.testEnabled || state.diagnosticModeEnabled || state.testStartTime > 0L || state.remainingTestPrayers > 0) {
                 Log.i(TAG, "restoreDiagnosticAdhanTestIfValid: clearing disabled/invalid test state")
                 prefs.clearDiagnosticAdhanTestState()
                 cancelTestBatchAlarms(context)
@@ -224,6 +224,12 @@ object AlarmScheduler {
         }
 
         val nowMillis = clock.nowMillis()
+        if (state.testStartTime > nowMillis + 60_000L) {
+            Log.w(TAG, "restoreDiagnosticAdhanTestIfValid: testStartTime is in the future (clock rollback), clearing state")
+            prefs.clearDiagnosticAdhanTestState()
+            cancelTestBatchAlarms(context)
+            return emptyList()
+        }
         val expiresAt = state.testStartTime + (prayers.size * state.testIntervalMillis) + state.testIntervalMillis
         if (nowMillis >= expiresAt) {
             Log.i(TAG, "restoreDiagnosticAdhanTestIfValid: diagnostic test expired, clearing state")

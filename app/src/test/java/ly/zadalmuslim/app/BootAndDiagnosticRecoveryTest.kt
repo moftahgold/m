@@ -24,10 +24,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import android.media.RingtoneManager
+import ly.zadalmuslim.app.nativealarm.AdhanAlarmActivity
+import ly.zadalmuslim.app.nativealarm.AdhanAlarmService
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
+import org.robolectric.shadows.ShadowMediaPlayer
+import org.robolectric.shadows.util.DataSource
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -509,5 +515,88 @@ class BootAndDiagnosticRecoveryTest {
         assertEquals("Re-granting exact alarm permission must reschedule 35 exact alarms", 35, exactAdhans.size)
         assertTrue(AlarmScheduler.canUseExactAlarms(appContext))
         assertTrue("All alarms must remain in the future", exactAdhans.all { it.third > System.currentTimeMillis() })
+    }
+
+    @Test
+    fun `11 corrupted or future-timestamp diagnostic state clears cleanly without affecting 35 real prayer alarms`() {
+        clearScheduledAlarms()
+        sendBootBroadcast(Intent.ACTION_BOOT_COMPLETED)
+        val initialReal = scheduledRealAdhans()
+        assertEquals(35, initialReal.size)
+
+        // Case A: corrupted state with only diagnosticModeEnabled = true
+        prefs.saveDiagnosticAdhanTestState(
+            DiagnosticAdhanTestState(
+                testEnabled = false,
+                testStartTime = 0L,
+                nextPrayerIndex = 0,
+                remainingTestPrayers = 0,
+                testIntervalMillis = 0L,
+                diagnosticModeEnabled = true
+            )
+        )
+        val corruptedRestored = AlarmScheduler.restoreDiagnosticAdhanTestIfValid(appContext)
+        assertTrue(corruptedRestored.isEmpty())
+        assertFalse("diagnosticModeEnabled must be cleared on invalid state", prefs.loadDiagnosticAdhanTestState().diagnosticModeEnabled)
+        assertEquals("Real prayer alarms must remain untouched", 35, scheduledRealAdhans().size)
+
+        // Case B: clock rolled back so testStartTime is far in the future
+        val tz = TimeZone.getTimeZone("Africa/Tripoli")
+        val now = calMillis(tz, 2026, Calendar.DECEMBER, 19, 10, 0)
+        val clock = FakeClock(now, tz)
+        prefs.saveDiagnosticAdhanTestState(
+            DiagnosticAdhanTestState(
+                testEnabled = true,
+                testStartTime = now + 10L * 60_000L,
+                nextPrayerIndex = 0,
+                remainingTestPrayers = 5,
+                testIntervalMillis = 2L * 60_000L,
+                diagnosticModeEnabled = true
+            )
+        )
+        val futureRestored = AlarmScheduler.restoreDiagnosticAdhanTestIfValid(appContext, clock = clock)
+        assertTrue(futureRestored.isEmpty())
+        assertFalse("Future testStartTime must clear testEnabled", prefs.loadDiagnosticAdhanTestState().testEnabled)
+        assertFalse("Future testStartTime must clear diagnosticModeEnabled", prefs.loadDiagnosticAdhanTestState().diagnosticModeEnabled)
+        assertEquals("Clearing diagnostic test must leave all 35 real alarms intact", 35, scheduledRealAdhans().size)
+    }
+
+    @Test
+    fun `12 AdhanAlarmService still runs playback path without crashing when POST_NOTIFICATIONS is denied`() {
+        shadowOf(appContext).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        if (alarmUri != null) {
+            ShadowMediaPlayer.addMediaInfo(
+                DataSource.toDataSource(appContext, alarmUri),
+                ShadowMediaPlayer.MediaInfo(10_000, 0)
+            )
+        }
+
+        val intent = Intent(appContext, AdhanAlarmService::class.java).apply {
+            action = AdhanAlarmService.ACTION_START_ADHAN
+            putExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME, PrayerKey.FAJR.nameAr)
+            putExtra(AdhanAlarmActivity.EXTRA_MUEZZIN_ID, "system_alarm")
+            putExtra(AdhanAlarmActivity.EXTRA_CITY_NAME, "طرابلس")
+            putExtra(AdhanAlarmActivity.EXTRA_IS_TEST, false)
+            putExtra(AlarmScheduler.EXTRA_PRAYER_KEY, PrayerKey.FAJR.name)
+            putExtra(AlarmScheduler.EXTRA_SCHEDULED_AT_MILLIS, System.currentTimeMillis())
+            putExtra(AlarmScheduler.EXTRA_LOG_ID, "no_notif_perm_test")
+        }
+
+        val controller = Robolectric.buildService(AdhanAlarmService::class.java, intent)
+        val service = controller.create().startCommand(0, 1).get()
+        val entry = prefs.loadAdhanLogs().firstOrNull { it.id == "no_notif_perm_test" }
+        assertNotNull("Service must still record audio playback attempt when POST_NOTIFICATIONS is denied", entry)
+        assertTrue(
+            "Audio must still attempt/start playback without notification permission, got status=${entry?.audioStatus}",
+            entry?.audioStatus?.contains("بدأ الصوت") == true
+        )
+
+        service.onStartCommand(
+            Intent(appContext, AdhanAlarmService::class.java).setAction(AdhanAlarmService.ACTION_STOP_ADHAN),
+            0,
+            2
+        )
+        controller.destroy()
     }
 }
