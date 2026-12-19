@@ -443,7 +443,7 @@ object AlarmScheduler {
         justFiredKahf: Boolean = false,
         justFiredDailyRefresh: Boolean = false,
         clock: SchedulerClock = SystemSchedulerClock
-    ) {
+    ): Int {
         val nowMillis = clock.nowMillis()
         val prefs = NusukPreferences(context)
         val settings = prefs.load()
@@ -747,6 +747,7 @@ object AlarmScheduler {
             TAG,
             "rescheduleAll END totalAdhans=$scheduledAdhansTotal canExact=$canExact mode=$lastScheduleMode summary='$scheduleNote'"
         )
+        return scheduledAdhansTotal
     }
 
     private fun calculateForDayOffset(

@@ -184,7 +184,7 @@ class AdhanAlarmService : Service() {
         }.onSuccess {
             Log.i(TAG, "AdhanAlarmService: startForeground succeeded (notificationsAllowed=$notificationsAllowed)")
         }.onFailure { err ->
-            Log.e(TAG, "AdhanAlarmService: startForeground failed (notificationsAllowed=$notificationsAllowed)", err)
+            Log.e(TAG, "AdhanAlarmService: startForeground failed — audio playback NOT started and not guaranteed (notificationsAllowed=$notificationsAllowed)", err)
         }
         val foregroundStarted = foregroundResult.isSuccess
 
@@ -192,12 +192,15 @@ class AdhanAlarmService : Service() {
             val fgErr = buildString {
                 append(
                     foregroundResult.exceptionOrNull()?.let { err ->
-                        "تعذر بدء الخدمة الأمامية (${err.javaClass.simpleName}: ${err.message ?: "بدون تفاصيل"})"
-                    } ?: "تعذر بدء الخدمة الأمامية"
+                        "لم يبدأ الصوت — تعذر بدء الخدمة الأمامية (${err.javaClass.simpleName}: ${err.message ?: "بدون تفاصيل"})"
+                    } ?: "لم يبدأ الصوت — تعذر بدء الخدمة الأمامية"
                 )
                 if (!notificationsAllowed) append(" • إذن الإشعارات مرفوض")
             }
-            recordAudioOutcome(audioStatus = "إشعار طوارئ فقط", error = fgErr)
+            recordAudioOutcome(
+                audioStatus = "لم يبدأ الصوت (فشل بدء الخدمة الأمامية — إشعار طوارئ غير مضمون)",
+                error = fgErr
+            )
 
             // Post audible fallback notification and exit service immediately so Android never throws ForegroundServiceDidNotStartInTimeException
             val fallbackNotification = NotificationCompat.Builder(this, PermissionHelper.CHANNEL_ADHAN_FALLBACK)

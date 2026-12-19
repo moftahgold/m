@@ -101,6 +101,7 @@ class BootAndDiagnosticRecoveryTest {
 
     @After
     fun tearDown() {
+        BootReceiver.resetHooksForTests()
         TimeZone.setDefault(originalTimeZone)
         prefs.clearDiagnosticAdhanTestState()
         clearScheduledAlarms()
@@ -598,5 +599,54 @@ class BootAndDiagnosticRecoveryTest {
             2
         )
         controller.destroy()
+    }
+
+    @Test
+    fun `13 secondary failures in WorkManager audio prefetch and widget do not prevent 35 real prayer alarms`() {
+        clearScheduledAlarms()
+        prefs.update { it.copy(muezzinId = "alafasy") }
+        BootReceiver.ensurePeriodicWork = { throw IllegalStateException("WorkManager boom") }
+        BootReceiver.enqueueAudioPrefetchAction = { _, _ -> throw RuntimeException("Prefetch boom") }
+        BootReceiver.requestWidgetUpdate = { throw IllegalStateException("Widget boom") }
+
+        sendBootBroadcast(Intent.ACTION_BOOT_COMPLETED)
+
+        val realAdhans = scheduledRealAdhans()
+        assertEquals("Secondary failures must never block keeping all 35 real prayer alarms", 35, realAdhans.size)
+        assertEquals(35, realAdhans.map { it.second }.toSet().size)
+    }
+
+    @Test
+    fun `14 BOOT_COMPLETED invokes rescheduleAll directly logs failures and schedules 35 alarms without POST_NOTIFICATIONS`() {
+        // Part A: verify rescheduleAll is invoked directly on BOOT_COMPLETED even with POST_NOTIFICATIONS denied
+        shadowOf(appContext).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        clearScheduledAlarms()
+        var rescheduleCallCount = 0
+        var lastReturnedCount = -1
+        BootReceiver.rescheduleAllAction = { ctx ->
+            rescheduleCallCount++
+            val count = AlarmScheduler.rescheduleAll(ctx)
+            lastReturnedCount = count
+            count
+        }
+
+        sendBootBroadcast(Intent.ACTION_BOOT_COMPLETED)
+        assertEquals("BOOT_COMPLETED must invoke rescheduleAll directly once", 1, rescheduleCallCount)
+        assertEquals("rescheduleAll must return 35 scheduled Adhan alarms", 35, lastReturnedCount)
+        assertEquals("Denying POST_NOTIFICATIONS must never delete or skip prayer alarms", 35, scheduledRealAdhans().size)
+
+        // Part B: verify rescheduleAll failure is explicitly recorded in app preferences and app Adhan log
+        prefs.clearAdhanLogs()
+        BootReceiver.rescheduleAllAction = { throw SecurityException("simulated alarm failure") }
+        sendBootBroadcast(Intent.ACTION_BOOT_COMPLETED)
+
+        val scheduleInfo = prefs.loadLastAlarmScheduleInfo()
+        assertTrue(
+            "Failure must be written into last alarm schedule info, got: $scheduleInfo",
+            scheduleInfo.contains("فشل إعادة جدولة الأذان") && scheduleInfo.contains("SecurityException")
+        )
+        val errorLog = prefs.loadAdhanLogs().firstOrNull { it.prayerKey == "BOOT" }
+        assertNotNull("Failure must be recorded in app Adhan log", errorLog)
+        assertTrue(errorLog?.error?.contains("simulated alarm failure") == true)
     }
 }

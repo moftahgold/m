@@ -103,7 +103,33 @@ class BootReceiver : BroadcastReceiver() {
         }
 
         PermissionHelper.ensureNotificationChannels(context)
-        AlarmScheduler.rescheduleAll(context)
+        Log.i(TAG, "BootReceiver: calling AlarmScheduler.rescheduleAll (action=$action)")
+        val rescheduleResult = runCatching {
+            rescheduleAllAction(context)
+        }
+        val rescheduleSucceeded = rescheduleResult.isSuccess
+        if (rescheduleSucceeded) {
+            val scheduledCount = rescheduleResult.getOrDefault(0)
+            Log.i(TAG, "BootReceiver: rescheduleAll succeeded (action=$action scheduledAdhans=$scheduledCount)")
+        } else {
+            val err = rescheduleResult.exceptionOrNull()
+            val errMsg = "${err?.javaClass?.simpleName ?: "Exception"}: ${err?.message ?: "بدون تفاصيل"}"
+            Log.e(TAG, "BootReceiver: AlarmScheduler.rescheduleAll FAILED for action=$action — boot recovery NOT successful", err)
+            runCatching {
+                prefs.saveLastAlarmScheduleInfo("فشل إعادة جدولة الأذان بعد الإقلاع ($action): $errMsg")
+                prefs.recordAdhanAudioOutcome(
+                    id = "boot_reschedule_error_${System.currentTimeMillis() / 60_000L}",
+                    prayerKey = "BOOT",
+                    prayerNameAr = "استعادة بعد الإقلاع",
+                    isTest = false,
+                    scheduledAtMillis = System.currentTimeMillis(),
+                    audioStatus = "فشل إعادة الجدولة بعد الإقلاع",
+                    error = errMsg
+                )
+            }.onFailure { logErr ->
+                Log.e(TAG, "BootReceiver: failed persisting reschedule failure into app log", logErr)
+            }
+        }
 
         if (action in DIAGNOSTIC_RESTORE_ACTIONS) {
             runCatching {
@@ -114,7 +140,7 @@ class BootReceiver : BroadcastReceiver() {
         }
 
         runCatching {
-            AdhanWorkScheduler.ensurePeriodicSyncAndAudio(context)
+            ensurePeriodicWork(context)
         }.onFailure { err ->
             Log.w(TAG, "BootReceiver: ensurePeriodicSyncAndAudio failed for action=$action", err)
         }
@@ -125,14 +151,14 @@ class BootReceiver : BroadcastReceiver() {
             if (muezzin?.audioUrl != null &&
                 AdhanAudioCache.getCachedFile(context, muezzin.id) == null
             ) {
-                AdhanWorkScheduler.enqueueAudioPrefetch(context, muezzin.id)
+                enqueueAudioPrefetchAction(context, muezzin.id)
             }
         }.onFailure { err ->
             Log.w(TAG, "BootReceiver: audio prefetch check failed for action=$action", err)
         }
 
         runCatching {
-            ZadPrayerWidgetProvider.requestUpdate(context)
+            requestWidgetUpdate(context)
         }.onFailure { err ->
             Log.w(TAG, "BootReceiver: widget update failed for action=$action", err)
         }
@@ -148,6 +174,10 @@ class BootReceiver : BroadcastReceiver() {
             }
         }.onFailure { err ->
             Log.w(TAG, "BootReceiver: failed restoring FloatingBubbleService", err)
+        }
+
+        if (!rescheduleSucceeded) {
+            Log.e(TAG, "BootReceiver: handleBroadcast completed WITH FAILURE for action=$action")
         }
     }
 
@@ -181,6 +211,20 @@ class BootReceiver : BroadcastReceiver() {
         private val latchLock = Any()
         @Volatile
         private var lastLatch: CountDownLatch? = null
+
+        internal var rescheduleAllAction: (Context) -> Int = { AlarmScheduler.rescheduleAll(it) }
+        internal var ensurePeriodicWork: (Context) -> Unit = { AdhanWorkScheduler.ensurePeriodicSyncAndAudio(it) }
+        internal var enqueueAudioPrefetchAction: (Context, String) -> Unit = { ctx, id ->
+            AdhanWorkScheduler.enqueueAudioPrefetch(ctx, id)
+        }
+        internal var requestWidgetUpdate: (Context) -> Unit = { ZadPrayerWidgetProvider.requestUpdate(it) }
+
+        internal fun resetHooksForTests() {
+            rescheduleAllAction = { AlarmScheduler.rescheduleAll(it) }
+            ensurePeriodicWork = { AdhanWorkScheduler.ensurePeriodicSyncAndAudio(it) }
+            enqueueAudioPrefetchAction = { ctx, id -> AdhanWorkScheduler.enqueueAudioPrefetch(ctx, id) }
+            requestWidgetUpdate = { ZadPrayerWidgetProvider.requestUpdate(it) }
+        }
 
         internal fun awaitPendingWork(timeoutMs: Long = 5_000L): Boolean {
             val deadline = System.currentTimeMillis() + timeoutMs
