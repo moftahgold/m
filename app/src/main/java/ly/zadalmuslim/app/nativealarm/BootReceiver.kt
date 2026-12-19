@@ -146,13 +146,9 @@ class BootReceiver : BroadcastReceiver() {
         }
 
         runCatching {
-            val settings = prefs.load()
-            val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
-            if (muezzin?.audioUrl != null &&
-                AdhanAudioCache.getCachedFile(context, muezzin.id) == null
-            ) {
-                enqueueAudioPrefetchAction(context, muezzin.id)
-            }
+            // Audio downloads are strictly user-initiated and decoupled from boot recovery.
+            // Keep hook isolated so secondary failures never affect real prayer alarms.
+            Log.d(TAG, "BootReceiver: skipping automatic audio download on boot (user-initiated only)")
         }.onFailure { err ->
             Log.w(TAG, "BootReceiver: audio prefetch check failed for action=$action", err)
         }

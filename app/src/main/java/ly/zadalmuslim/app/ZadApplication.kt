@@ -25,11 +25,6 @@ class ZadApplication : Application(), ImageLoaderFactory {
             // Keep daily midnight sync & notification channels ready even when app process wakes in background
             AlarmScheduler.ensureDailyRefreshScheduled(this)
             AdhanWorkScheduler.ensurePeriodicSyncAndAudio(this)
-            val settings = NusukPreferences(this).load()
-            val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
-            if (muezzin?.audioUrl != null && AdhanAudioCache.getCachedFile(this, muezzin.id) == null) {
-                AdhanWorkScheduler.enqueueAudioPrefetch(this, muezzin.id)
-            }
         }.onFailure { err ->
             Log.e("ZadAlarm", "ZadApplication.onCreate failed to initialize alarm scheduler", err)
         }

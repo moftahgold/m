@@ -62,8 +62,20 @@ data class MuezzinOption(
     val id: String,
     val nameAr: String,
     val originAr: String,
-    val audioUrl: String?
+    val audioUrl: String?,
+    val name: String = id,
+    val fileName: String = if (id == "system_alarm") "" else "$id.mp3",
+    val sizeBytes: Long = 0L,
+    val sha256: String = "",
+    val version: Int = 1,
+    val durationSeconds: Int = 0,
+    val isDefault: Boolean = (id == "system_alarm"),
+    val license: String = "",
+    val licenseUrl: String = "",
+    val sourceNote: String = ""
 )
+
+typealias MuezzinDownloadInfo = MuezzinOption
 
 data class QariOption(
     val id: String,
@@ -232,40 +244,65 @@ object NusukCatalog {
 
     val muezzins = listOf(
         MuezzinOption(
-            "alafasy",
-            "مشاري راشد العفاسي",
-            "الكويت",
-            "https://cdn.aladhan.com/audio/adhans/a1.mp3"
+            id = "alafasy",
+            nameAr = "مشاري راشد العفاسي",
+            originAr = "الكويت",
+            audioUrl = null,
+            name = "Mishary Rashid Alafasy",
+            fileName = "alafasy.mp3",
+            license = "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
+            sourceNote = "يمكن تهيئة الرابط وبصمة SHA-256 والترخيص عبر adhan_manifest.json."
         ),
         MuezzinOption(
-            "makkah",
-            "أذان الحرم المكي الشريف",
-            "مكة المكرمة",
-            "https://cdn.aladhan.com/audio/adhans/a2.mp3"
+            id = "makkah",
+            nameAr = "أذان الحرم المكي الشريف",
+            originAr = "مكة المكرمة",
+            audioUrl = null,
+            name = "Al-Masjid al-Haram (Makkah)",
+            fileName = "makkah.mp3",
+            license = "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
+            sourceNote = "يمكن تهيئة الرابط وبصمة SHA-256 والترخيص عبر adhan_manifest.json."
         ),
         MuezzinOption(
-            "madinah",
-            "أذان المسجد النبوي",
-            "المدينة المنورة",
-            "https://cdn.aladhan.com/audio/adhans/a3.mp3"
+            id = "madinah",
+            nameAr = "أذان المسجد النبوي",
+            originAr = "المدينة المنورة",
+            audioUrl = null,
+            name = "Al-Masjid an-Nabawi (Madinah)",
+            fileName = "madinah.mp3",
+            license = "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
+            sourceNote = "يمكن تهيئة الرابط وبصمة SHA-256 والترخيص عبر adhan_manifest.json."
         ),
         MuezzinOption(
-            "abdulbasit",
-            "عبد الباسط عبد الصمد",
-            "مصر",
-            "https://cdn.aladhan.com/audio/adhans/a4.mp3"
+            id = "abdulbasit",
+            nameAr = "عبد الباسط عبد الصمد",
+            originAr = "مصر",
+            audioUrl = null,
+            name = "Abdul Basit Abdus Samad",
+            fileName = "abdulbasit.mp3",
+            license = "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
+            sourceNote = "يمكن تهيئة الرابط وبصمة SHA-256 والترخيص عبر adhan_manifest.json."
         ),
         MuezzinOption(
-            "alaqsa",
-            "أذان المسجد الأقصى",
-            "القدس",
-            "https://cdn.aladhan.com/audio/adhans/a7.mp3"
+            id = "alaqsa",
+            nameAr = "أذان المسجد الأقصى",
+            originAr = "القدس",
+            audioUrl = null,
+            name = "Al-Aqsa Mosque (Jerusalem)",
+            fileName = "alaqsa.mp3",
+            license = "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
+            sourceNote = "يمكن تهيئة الرابط وبصمة SHA-256 والترخيص عبر adhan_manifest.json."
         ),
         MuezzinOption(
-            "system_alarm",
-            "نغمة منبه الهاتف (بدون إنترنت)",
-            "محلي",
-            null
+            id = "system_alarm",
+            nameAr = "نغمة منبه الهاتف (بدون إنترنت)",
+            originAr = "محلي",
+            audioUrl = null,
+            name = "System Alarm Tone",
+            fileName = "",
+            isDefault = true,
+            license = "نغمة النظام المحلية المثبتة على الهاتف (بدون تحميل أو إنترنت)",
+            sourceNote = "يُستخدم تلقائيًا كصوت افتراضي مضمون عند عدم توفر ملف أذان محمّل محليًا."
         )
     )
 

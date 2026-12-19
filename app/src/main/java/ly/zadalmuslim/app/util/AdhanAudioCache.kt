@@ -4,39 +4,213 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import ly.zadalmuslim.app.data.AdhanAudioRepository
+import ly.zadalmuslim.app.data.AdhanManifestRepository
 import java.io.File
-import java.util.concurrent.TimeUnit
+import java.security.MessageDigest
 
+/**
+ * Local-first Adhan audio cache with strict integrity checks (existence, size, SHA-256)
+ * and safe atomic replacement so an existing valid file is never lost on failure.
+ *
+ * IMPORTANT: Playback at Adhan time must ONLY read local files via [getCachedFile]
+ * and must NEVER trigger network downloads.
+ */
 object AdhanAudioCache {
+    private const val TAG = "ZadAlarm"
+    const val AUDIO_DIR_NAME = "adhan_audio"
+    const val MIN_VALID_AUDIO_BYTES = 8192L
+    const val PART_EXTENSION = ".part"
+    const val BACKUP_EXTENSION = ".bak"
+    const val META_EXTENSION = ".meta.json"
 
-    private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .build()
+    fun audioDir(context: Context): File =
+        File(context.applicationContext.filesDir, AUDIO_DIR_NAME)
+
+    private fun resolveSafeFileName(context: Context, muezzinId: String): String {
+        val manifestInfo = runCatching {
+            AdhanManifestRepository.findMuezzin(context, muezzinId)
+        }.getOrNull()
+        val candidate = manifestInfo?.fileName?.takeIf { it.isNotBlank() } ?: "$muezzinId.mp3"
+        val sanitized = AdhanManifestRepository.sanitizeFileName(candidate, muezzinId)
+        return sanitized.ifBlank { "${muezzinId.replace(Regex("[^a-zA-Z0-9_-]"), "")}.mp3" }
     }
 
-    fun getCachedFile(context: Context, muezzinId: String): File? {
-        if (muezzinId.isBlank()) return null
-        val dir = File(context.applicationContext.filesDir, "adhan_audio")
-        val target = File(dir, "$muezzinId.mp3")
-        return target.takeIf { it.exists() && it.length() > 8192L }
+    fun getTargetFile(context: Context, muezzinId: String): File {
+        val dir = audioDir(context)
+        return File(dir, resolveSafeFileName(context, muezzinId))
     }
 
-    fun deleteCachedFile(context: Context, muezzinId: String) {
+    fun getPartFile(context: Context, muezzinId: String): File {
+        val target = getTargetFile(context, muezzinId)
+        return File(target.parentFile, "${target.name}$PART_EXTENSION")
+    }
+
+    fun getBackupFile(context: Context, muezzinId: String): File {
+        val target = getTargetFile(context, muezzinId)
+        return File(target.parentFile, "${target.name}$BACKUP_EXTENSION")
+    }
+
+    fun getMetadataFile(context: Context, muezzinId: String): File {
+        val target = getTargetFile(context, muezzinId)
+        return File(target.parentFile, "${target.name}$META_EXTENSION")
+    }
+
+    fun computeSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun isValidLocalFile(
+        file: File,
+        expectedSizeBytes: Long = 0L,
+        expectedSha256: String = ""
+    ): Boolean {
+        if (!file.exists() || !file.isFile) return false
+        val actualSize = file.length()
+        if (expectedSizeBytes > 0L) {
+            if (actualSize != expectedSizeBytes) {
+                Log.w(
+                    TAG,
+                    "AdhanAudioCache: size mismatch for ${file.name} (actual=$actualSize expected=$expectedSizeBytes)"
+                )
+                return false
+            }
+        } else if (actualSize <= MIN_VALID_AUDIO_BYTES) {
+            Log.w(TAG, "AdhanAudioCache: file too small for ${file.name} (actual=$actualSize)")
+            return false
+        }
+        val normalizedExpectedSha = expectedSha256.trim().lowercase()
+        if (normalizedExpectedSha.isNotEmpty()) {
+            val actualSha = runCatching { computeSha256(file) }
+                .onFailure { err ->
+                    Log.w(TAG, "AdhanAudioCache: SHA-256 computation failed for ${file.name}", err)
+                }.getOrNull() ?: return false
+            if (!actualSha.equals(normalizedExpectedSha, ignoreCase = true)) {
+                Log.w(
+                    TAG,
+                    "AdhanAudioCache: SHA-256 mismatch for ${file.name} (actual=$actualSha expected=$normalizedExpectedSha)"
+                )
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Local-first lookup. Returns the cached audio file ONLY when it exists and passes
+     * size/SHA-256 checks (when known). Never touches the network and never deletes files.
+     */
+    fun getCachedFile(
+        context: Context,
+        muezzinId: String,
+        expectedSizeBytes: Long = 0L,
+        expectedSha256: String = ""
+    ): File? {
+        if (muezzinId.isBlank() || muezzinId == "system_alarm") return null
+        val target = getTargetFile(context, muezzinId)
+        val manifestInfo = if (expectedSizeBytes <= 0L || expectedSha256.isBlank()) {
+            runCatching { AdhanManifestRepository.findMuezzin(context, muezzinId) }.getOrNull()
+        } else null
+        val effectiveSize = if (expectedSizeBytes > 0L) expectedSizeBytes else manifestInfo?.sizeBytes ?: 0L
+        val effectiveSha = expectedSha256.ifBlank { manifestInfo?.sha256.orEmpty() }
+        return target.takeIf { isValidLocalFile(it, effectiveSize, effectiveSha) }
+    }
+
+    fun getCachedFileSize(context: Context, muezzinId: String): Long {
+        if (muezzinId.isBlank() || muezzinId == "system_alarm") return 0L
+        val file = getCachedFile(context, muezzinId) ?: return 0L
+        return file.length()
+    }
+
+    /**
+     * Atomically promotes a verified `.part` file to [targetFile] without risking loss
+     * of an existing valid [targetFile]. On verification failure, only [partFile] is deleted.
+     */
+    fun commitPartFileSafely(
+        partFile: File,
+        targetFile: File,
+        expectedSizeBytes: Long = 0L,
+        expectedSha256: String = ""
+    ): Boolean {
+        if (!isValidLocalFile(partFile, expectedSizeBytes, expectedSha256)) {
+            Log.w(TAG, "AdhanAudioCache: rejecting invalid .part file ${partFile.name}; keeping existing file untouched")
+            runCatching { partFile.delete() }
+            return false
+        }
+
+        val backupFile = File(targetFile.parentFile, "${targetFile.name}$BACKUP_EXTENSION")
+        return runCatching {
+            targetFile.parentFile?.mkdirs()
+            if (backupFile.exists()) backupFile.delete()
+
+            val hadExisting = targetFile.exists()
+            if (hadExisting) {
+                if (!targetFile.renameTo(backupFile)) {
+                    Log.w(TAG, "AdhanAudioCache: failed backing up existing ${targetFile.name}; aborting replace")
+                    return false
+                }
+            }
+
+            if (!partFile.renameTo(targetFile)) {
+                Log.w(TAG, "AdhanAudioCache: renameTo failed for ${targetFile.name}; restoring backup")
+                if (hadExisting && backupFile.exists()) {
+                    backupFile.renameTo(targetFile)
+                }
+                return false
+            }
+
+            if (backupFile.exists()) backupFile.delete()
+            Log.i(TAG, "AdhanAudioCache: safely committed ${targetFile.name} (${targetFile.length()}B)")
+            true
+        }.onFailure { err ->
+            Log.e(TAG, "AdhanAudioCache: commitPartFileSafely threw for ${targetFile.name}", err)
+            if (!targetFile.exists() && backupFile.exists()) {
+                runCatching { backupFile.renameTo(targetFile) }
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Explicit user-requested deletion or controlled cleanup.
+     */
+    fun deleteCachedFile(context: Context, muezzinId: String): Boolean {
+        if (muezzinId.isBlank()) return false
+        return runCatching {
+            val target = getTargetFile(context, muezzinId)
+            val part = getPartFile(context, muezzinId)
+            val legacyTmp = File(target.parentFile, "${target.name}.tmp")
+            val bak = getBackupFile(context, muezzinId)
+            val meta = getMetadataFile(context, muezzinId)
+            val deletedTarget = !target.exists() || target.delete()
+            part.delete()
+            legacyTmp.delete()
+            bak.delete()
+            meta.delete()
+            deletedTarget
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanAudioCache.deleteCachedFile failed for $muezzinId", err)
+        }.getOrDefault(false)
+    }
+
+    fun deletePartFile(context: Context, muezzinId: String) {
         if (muezzinId.isBlank()) return
         runCatching {
-            val dir = File(context.applicationContext.filesDir, "adhan_audio")
-            File(dir, "$muezzinId.mp3").delete()
-            File(dir, "$muezzinId.mp3.tmp").delete()
+            getPartFile(context, muezzinId).delete()
         }.onFailure { err ->
-            Log.w("ZadAlarm", "AdhanAudioCache.deleteCachedFile failed for $muezzinId", err)
+            Log.w(TAG, "AdhanAudioCache.deletePartFile failed for $muezzinId", err)
         }
     }
+
+    fun isHttpsUrl(url: String?): Boolean = AdhanManifestRepository.isValidHttpsUrl(url)
 
     fun isNetworkConnected(context: Context): Boolean {
         return runCatching {
@@ -45,62 +219,23 @@ object AdhanAudioCache {
             val caps = cm.getNetworkCapabilities(network) ?: return false
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         }.onFailure { err ->
-            Log.w("ZadAlarm", "AdhanAudioCache.isNetworkConnected check failed", err)
+            Log.w(TAG, "AdhanAudioCache.isNetworkConnected check failed", err)
         }.getOrDefault(false)
     }
 
+    /**
+     * Kept for backward source compatibility only; delegates to [AdhanAudioRepository].
+     * Never called from AdhanAlarmService or AdhanAlarmActivity at Adhan time.
+     */
     suspend fun prefetchMuezzin(
         context: Context,
         muezzinId: String,
         audioUrl: String?
-    ): File? = withContext(Dispatchers.IO) {
-        if (audioUrl.isNullOrBlank() || muezzinId.isBlank()) return@withContext null
-        getCachedFile(context, muezzinId)?.let {
-            Log.d("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: already cached $muezzinId (${it.length()}B)")
-            return@withContext it
-        }
-        if (!isNetworkConnected(context)) {
-            Log.i("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: no network for $muezzinId")
-            return@withContext null
-        }
-
-        val dir = File(context.applicationContext.filesDir, "adhan_audio").apply { mkdirs() }
-        val target = File(dir, "$muezzinId.mp3")
-        val temp = File(dir, "$muezzinId.mp3.tmp")
-
-        runCatching {
-            Log.i("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: downloading $muezzinId from $audioUrl")
-            val request = Request.Builder().url(audioUrl).build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Log.w("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: HTTP ${response.code} for $muezzinId")
-                    return@use
-                }
-                val contentType = response.header("Content-Type")?.lowercase().orEmpty()
-                if (contentType.startsWith("text/") || contentType.contains("html") || contentType.contains("json")) {
-                    Log.w("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: unexpected content-type '$contentType' for $muezzinId")
-                    return@use
-                }
-                val body = response.body ?: return@use
-                temp.outputStream().use { out ->
-                    body.byteStream().copyTo(out)
-                }
-                if (temp.length() > 8192L) {
-                    if (target.exists()) target.delete()
-                    val renamed = temp.renameTo(target)
-                    Log.i("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: saved $muezzinId (${target.length()}B, renamed=$renamed)")
-                } else {
-                    Log.w("ZadAlarm", "AdhanAudioCache.prefetchMuezzin: file too small (${temp.length()}B) for $muezzinId")
-                    temp.delete()
-                }
-            }
-        }.onFailure { err ->
-            Log.e("ZadAlarm", "AdhanAudioCache.prefetchMuezzin failed for $muezzinId", err)
-            runCatching { temp.delete() }.onFailure { delErr ->
-                Log.w("ZadAlarm", "AdhanAudioCache failed deleting temp file for $muezzinId", delErr)
-            }
-        }
-
-        target.takeIf { it.exists() && it.length() > 8192L }
+    ): File? {
+        val base = AdhanManifestRepository.findMuezzin(context, muezzinId)
+        val info = base?.copy(audioUrl = audioUrl ?: base.audioUrl)
+            ?: return null
+        AdhanAudioRepository.downloadMuezzin(context, info)
+        return getCachedFile(context, muezzinId, info.sizeBytes, info.sha256)
     }
 }

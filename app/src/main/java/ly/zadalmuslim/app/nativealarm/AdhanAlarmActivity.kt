@@ -148,8 +148,8 @@ class AdhanAlarmActivity : ComponentActivity() {
         val cityName = intent.getStringExtra(EXTRA_CITY_NAME) ?: settings.cityNameAr
         val isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false)
         managedByService = intent.getBooleanExtra(EXTRA_MANAGED_BY_SERVICE, false)
-        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == muezzinId }
-            ?: NusukCatalog.muezzins.first()
+        val muezzin = ly.zadalmuslim.app.data.AdhanManifestRepository.findMuezzin(this, muezzinId)
+            ?: ly.zadalmuslim.app.data.AdhanManifestRepository.getDefaultMuezzin(this)
 
         val inVoiceCall = audioManager.mode == AudioManager.MODE_IN_CALL ||
             audioManager.mode == AudioManager.MODE_IN_COMMUNICATION ||
@@ -178,7 +178,13 @@ class AdhanAlarmActivity : ComponentActivity() {
 
         if (!managedByService) {
             AdhanAlarmService.stop(this)
-            startAdhanAudio(muezzin.id, muezzin.audioUrl, muted = settings.adhanVolumePercent <= 0)
+            startAdhanAudio(
+                muezzinId = muezzin.id,
+                muezzinNameAr = muezzin.nameAr,
+                expectedSizeBytes = muezzin.sizeBytes,
+                expectedSha256 = muezzin.sha256,
+                muted = settings.adhanVolumePercent <= 0
+            )
         }
 
         setContent {
@@ -248,7 +254,13 @@ class AdhanAlarmActivity : ComponentActivity() {
         }
     }
 
-    private fun startAdhanAudio(muezzinId: String, audioUrl: String?, muted: Boolean = false) {
+    private fun startAdhanAudio(
+        muezzinId: String,
+        muezzinNameAr: String,
+        expectedSizeBytes: Long,
+        expectedSha256: String,
+        muted: Boolean = false
+    ) {
         stopAudioOnly()
         cancelPrepareTimeout()
         isAsyncMediaPrepared = false
@@ -258,9 +270,18 @@ class AdhanAlarmActivity : ComponentActivity() {
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
 
-        val cachedFile = AdhanAudioCache.getCachedFile(this, muezzinId)
+        val cachedFile = if (muezzinId == "system_alarm") {
+            null
+        } else {
+            AdhanAudioCache.getCachedFile(
+                context = this,
+                muezzinId = muezzinId,
+                expectedSizeBytes = expectedSizeBytes,
+                expectedSha256 = expectedSha256
+            )
+        }
         if (cachedFile != null) {
-            Log.i(TAG, "AdhanAlarmActivity: playback path=cached_file ($muezzinId muted=$muted)")
+            Log.i(TAG, "AdhanAlarmActivity: playback source=local_offline muezzin='$muezzinNameAr'($muezzinId) path=${cachedFile.absolutePath} muted=$muted")
             var allocatedMp: MediaPlayer? = null
             val startedLocal = runCatching {
                 val mp = MediaPlayer().also { allocatedMp = it }.apply {
@@ -269,9 +290,8 @@ class AdhanAlarmActivity : ComponentActivity() {
                     setVolume(playerVol, playerVol)
                     setDataSource(cachedFile.absolutePath)
                     setOnErrorListener { errored, what, extra ->
-                        Log.w(TAG, "AdhanAlarmActivity: cached_file playback error $what/$extra")
+                        Log.w(TAG, "AdhanAlarmActivity: local_offline playback error $what/$extra — switching to fallback")
                         if (mediaPlayer === errored) {
-                            AdhanAudioCache.deleteCachedFile(applicationContext, muezzinId)
                             playFallbackAlarmTone(attrs, playerVol)
                         }
                         true
@@ -286,62 +306,14 @@ class AdhanAlarmActivity : ComponentActivity() {
                     runCatching { failed.reset() }
                     runCatching { failed.release() }
                 }
-                Log.w(TAG, "AdhanAlarmActivity: cached_file start failed ($muezzinId)", err)
+                Log.w(TAG, "AdhanAlarmActivity: local_offline start failed muezzin='$muezzinNameAr' path=${cachedFile.absolutePath}", err)
             }.isSuccess
             if (startedLocal) return
-            AdhanAudioCache.deleteCachedFile(applicationContext, muezzinId)
         }
 
-        if (!audioUrl.isNullOrBlank() && AdhanAudioCache.isNetworkConnected(this)) {
-            Log.i(TAG, "AdhanAlarmActivity: playback path=network_stream ($muezzinId muted=$muted)")
-            val mp = MediaPlayer()
-            mediaPlayer = mp
-            val timeout = Runnable {
-                val playing = isAsyncMediaPrepared && runCatching { mp.isPlaying }
-                    .onFailure { err -> Log.w(TAG, "AdhanAlarmActivity: isPlaying check failed", err) }
-                    .getOrDefault(false)
-                if (mediaPlayer === mp && !playing) {
-                    Log.w(TAG, "AdhanAlarmActivity: network stream timed out, falling back")
-                    playFallbackAlarmTone(attrs, playerVol)
-                }
-            }
-            prepareTimeoutRunnable = timeout
-            mainHandler.postDelayed(timeout, 4500L)
-
-            runCatching {
-                mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
-                mp.setAudioAttributes(attrs)
-                mp.setVolume(playerVol, playerVol)
-                mp.setDataSource(audioUrl)
-                mp.setOnPreparedListener { prepared ->
-                    if (mediaPlayer !== prepared) return@setOnPreparedListener
-                    isAsyncMediaPrepared = true
-                    cancelPrepareTimeout()
-                    runCatching { prepared.start() }
-                        .onFailure { err ->
-                            Log.w(TAG, "AdhanAlarmActivity: prepared.start failed", err)
-                            playFallbackAlarmTone(attrs, playerVol)
-                        }
-                }
-                mp.setOnCompletionListener { /* Finished Adhan cleanly */ }
-                mp.setOnErrorListener { errored, what, extra ->
-                    Log.w(TAG, "AdhanAlarmActivity: network stream error $what/$extra")
-                    if (mediaPlayer === errored) {
-                        cancelPrepareTimeout()
-                        playFallbackAlarmTone(attrs, playerVol)
-                    }
-                    true
-                }
-                mp.prepareAsync()
-            }.onFailure { err ->
-                Log.w(TAG, "AdhanAlarmActivity: prepareAsync failed", err)
-                cancelPrepareTimeout()
-                playFallbackAlarmTone(attrs, playerVol)
-            }
-        } else {
-            Log.i(TAG, "AdhanAlarmActivity: playback path=fallback_alarm_tone (muted=$muted)")
-            playFallbackAlarmTone(attrs, playerVol)
-        }
+        // Strictly offline policy: never stream from network at Adhan time.
+        Log.i(TAG, "AdhanAlarmActivity: playback source=default_fallback muezzin='$muezzinNameAr'($muezzinId) muted=$muted")
+        playFallbackAlarmTone(attrs, playerVol)
     }
 
     private fun playFallbackAlarmTone(attrs: AudioAttributes, playerVol: Float = 1.0f) {

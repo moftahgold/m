@@ -382,7 +382,12 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onAdjustPrayerOffset = viewModel::adjustPrayerTimeOffset,
                                             onResetSinglePrayerOffset = { key -> viewModel.setPrayerTimeOffset(key, 0) },
-                                            onResetAllPrayerOffsets = viewModel::resetAllPrayerOffsets
+                                            onResetAllPrayerOffsets = viewModel::resetAllPrayerOffsets,
+                                            onSetDownloadOnWifiOnly = viewModel::setDownloadOnWifiOnly,
+                                            onDownloadMuezzin = viewModel::downloadMuezzin,
+                                            onPauseMuezzinDownload = viewModel::pauseMuezzinDownload,
+                                            onRetryMuezzinDownload = viewModel::retryMuezzinDownload,
+                                            onDeleteMuezzinAudio = viewModel::deleteMuezzinAudio
                                         )
                                     }
                                 }

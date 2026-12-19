@@ -25,20 +25,31 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.OfflinePin
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VerifiedUser
+import ly.zadalmuslim.app.data.AdhanDownloadStatus
+import ly.zadalmuslim.app.data.MuezzinDownloadState
 import ly.zadalmuslim.app.nativealarm.PermissionHelper
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -49,12 +60,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ly.zadalmuslim.app.model.AppThemePreset
 import ly.zadalmuslim.app.model.IslamicPatternStyle
+import ly.zadalmuslim.app.model.MuezzinDownloadInfo
 import ly.zadalmuslim.app.model.MushafEdition
 import ly.zadalmuslim.app.model.NusukCatalog
 import ly.zadalmuslim.app.model.PrayerKey
@@ -94,10 +107,16 @@ fun SettingsScreen(
     onOpenXiaomiPopupPermissions: () -> Unit = {},
     onAdjustPrayerOffset: (PrayerKey, Int) -> Unit,
     onResetSinglePrayerOffset: (PrayerKey) -> Unit,
-    onResetAllPrayerOffsets: () -> Unit
+    onResetAllPrayerOffsets: () -> Unit,
+    onSetDownloadOnWifiOnly: (Boolean) -> Unit = {},
+    onDownloadMuezzin: (String) -> Unit = {},
+    onPauseMuezzinDownload: (String) -> Unit = {},
+    onRetryMuezzinDownload: (String) -> Unit = {},
+    onDeleteMuezzinAudio: (String) -> Unit = {}
 ) {
     val activePreset = AppThemePreset.fromId(state.settings.themePresetId)
     val activePattern = IslamicPatternStyle.fromId(state.settings.patternStyleId)
+    val uriHandler = LocalUriHandler.current
     val activeEdition = MushafEdition.fromId(state.settings.mushafEditionId)
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -676,23 +695,48 @@ fun SettingsScreen(
                     }
 
                     Text(
-                        text = "المؤذن المفضل",
+                        text = "المؤذن المفضل والأصوات دون إنترنت",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    NusukCatalog.muezzins.forEach { m ->
+                    SettingsSwitchRow(
+                        label = "تحميل أصوات الأذان عبر Wi-Fi فقط",
+                        checked = state.settings.downloadOnWifiOnly,
+                        testTag = "settings_adhan_wifi_only",
+                        onCheckedChange = onSetDownloadOnWifiOnly
+                    )
+                    Text(
+                        text = "لا يتم تحميل أي صوت تلقائيًا ولا يُستخدم الإنترنت وقت الأذان. عند غياب الملف المحلي يعمل الصوت الافتراضي فورًا.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    state.muezzinCatalog.forEach { m ->
                         val isThisPlaying = state.previewingMuezzinId == m.id && state.isPreviewingAdhan
                         val isThisLoading = state.previewingMuezzinId == m.id && state.isPreviewLoadingAdhan
+                        val dlState = state.muezzinDownloadStates[m.id]
+                            ?: MuezzinDownloadState(
+                                muezzinId = m.id,
+                                status = if (m.isDefault) AdhanDownloadStatus.DOWNLOADED
+                                else if (m.audioUrl.isNullOrBlank()) AdhanDownloadStatus.UNAVAILABLE
+                                else AdhanDownloadStatus.NOT_DOWNLOADED,
+                                progressPercent = if (m.isDefault) 100 else 0,
+                                isOfflineReady = m.isDefault
+                            )
                         MuezzinOptionRow(
-                            title = m.nameAr,
-                            subtitle = m.originAr,
+                            info = m,
+                            downloadState = dlState,
                             selected = state.settings.muezzinId == m.id,
                             isPlaying = isThisPlaying,
                             isLoading = isThisLoading,
                             rowTestTag = "settings_muezzin_${m.id}",
                             playTestTag = "settings_muezzin_play_stop_${m.id}",
                             onSelect = { onSelectMuezzin(m.id) },
-                            onTogglePreview = { onToggleMuezzinPreview(m.id) }
+                            onTogglePreview = { onToggleMuezzinPreview(m.id) },
+                            onDownload = { onDownloadMuezzin(m.id) },
+                            onPause = { onPauseMuezzinDownload(m.id) },
+                            onRetry = { onRetryMuezzinDownload(m.id) },
+                            onDelete = { onDeleteMuezzinAudio(m.id) },
+                            onOpenLicense = { url -> runCatching { uriHandler.openUri(url) } }
                         )
                     }
 
@@ -812,6 +856,14 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            // Adhan Audio Licenses & Sources
+            item {
+                AdhanLicensesSection(
+                    muezzins = state.muezzinCatalog,
+                    onOpenUrl = { url -> runCatching { uriHandler.openUri(url) } }
+                )
+            }
         }
     }
 }
@@ -930,17 +982,39 @@ private fun SelectableOptionRow(
 
 @Composable
 private fun MuezzinOptionRow(
-    title: String,
-    subtitle: String,
+    info: MuezzinDownloadInfo,
+    downloadState: MuezzinDownloadState,
     selected: Boolean,
     isPlaying: Boolean,
     isLoading: Boolean,
     rowTestTag: String,
     playTestTag: String,
     onSelect: () -> Unit,
-    onTogglePreview: () -> Unit
+    onTogglePreview: () -> Unit,
+    onDownload: () -> Unit,
+    onPause: () -> Unit,
+    onRetry: () -> Unit,
+    onDelete: () -> Unit,
+    onOpenLicense: (String) -> Unit
 ) {
     val isActive = isPlaying || isLoading
+    val displayBytes = when {
+        downloadState.downloadedBytes > 0L && downloadState.isOfflineReady -> downloadState.downloadedBytes
+        info.sizeBytes > 0L -> info.sizeBytes
+        else -> 0L
+    }
+    val sizeText = formatAudioBytes(displayBytes)
+    val statusText = when (downloadState.status) {
+        AdhanDownloadStatus.DOWNLOADED -> if (info.isDefault) "محلي • يعمل دون إنترنت" else "محمّل • يعمل دون إنترنت"
+        AdhanDownloadStatus.DOWNLOADING -> "جارٍ التحميل ${downloadState.progressPercent}%"
+        AdhanDownloadStatus.QUEUED -> "في انتظار الشبكة للتحميل"
+        AdhanDownloadStatus.VERIFYING -> "جارٍ التحقق من سلامة الملف..."
+        AdhanDownloadStatus.PAUSED -> "متوقف مؤقتًا ${downloadState.progressPercent}%"
+        AdhanDownloadStatus.FAILED -> downloadState.errorMessage ?: "فشل التحميل"
+        AdhanDownloadStatus.UNAVAILABLE -> "غير مهيّأ برابط HTTPS مرخّص"
+        AdhanDownloadStatus.NOT_DOWNLOADED -> "جاهز للتحميل اليدوي"
+    }
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (selected) {
@@ -957,86 +1031,292 @@ private fun MuezzinOptionRow(
             .clickable(onClick = onSelect)
             .testTag(rowTestTag)
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (selected) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "مختار",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = info.nameAr,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "مختار",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = listOfNotNull(
+                                info.originAr.takeIf { it.isNotBlank() },
+                                sizeText.takeIf { it.isNotBlank() }
+                            ).joinToString(" • "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (downloadState.isOfflineReady) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OfflinePin,
+                                        contentDescription = "يعمل دون إنترنت",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "دون إنترنت",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = when {
+                            isLoading -> "جارٍ التحضير..."
+                            isPlaying -> "جارٍ المعاينة الآن..."
+                            else -> statusText
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when {
+                            isActive || downloadState.isOfflineReady -> MaterialTheme.colorScheme.primary
+                            downloadState.status == AdhanDownloadStatus.FAILED -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+
+                // Preview button (48dp touch target)
+                Surface(
+                    onClick = onTogglePreview,
+                    shape = CircleShape,
+                    color = if (isActive) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isActive) {
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag(playTestTag)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        when {
+                            isLoading -> CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            isPlaying -> Icon(
+                                imageVector = Icons.Rounded.Stop,
+                                contentDescription = "إيقاف صوت ${info.nameAr}",
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            else -> Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "معاينة صوت ${info.nameAr}",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
                 }
-                Text(
-                    text = when {
-                        isLoading -> "جارٍ التحميل..."
-                        isPlaying -> "جارٍ التشغيل الآن..."
-                        else -> subtitle
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isActive) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
+            }
+
+            if (downloadState.status == AdhanDownloadStatus.DOWNLOADING ||
+                downloadState.status == AdhanDownloadStatus.VERIFYING ||
+                downloadState.status == AdhanDownloadStatus.PAUSED
+            ) {
+                LinearProgressIndicator(
+                    progress = { (downloadState.progressPercent / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .testTag("settings_muezzin_progress_${info.id}")
                 )
             }
 
-            Surface(
-                onClick = onTogglePreview,
-                shape = CircleShape,
-                color = if (isActive) {
-                    MaterialTheme.colorScheme.errorContainer
-                } else {
-                    MaterialTheme.colorScheme.surface
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (isActive) {
-                        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                    } else {
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            if (!info.isDefault) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    when (downloadState.status) {
+                        AdhanDownloadStatus.DOWNLOADING,
+                        AdhanDownloadStatus.QUEUED -> {
+                            FilledTonalButton(
+                                onClick = onPause,
+                                modifier = Modifier.testTag("settings_muezzin_pause_${info.id}")
+                            ) {
+                                Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(4.dp))
+                                Text("إيقاف")
+                            }
+                        }
+                        AdhanDownloadStatus.FAILED,
+                        AdhanDownloadStatus.PAUSED -> {
+                            FilledTonalButton(
+                                onClick = onRetry,
+                                modifier = Modifier.testTag("settings_muezzin_retry_${info.id}")
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(4.dp))
+                                Text(if (downloadState.status == AdhanDownloadStatus.PAUSED) "استكمال" else "إعادة المحاولة")
+                            }
+                        }
+                        AdhanDownloadStatus.NOT_DOWNLOADED -> {
+                            FilledTonalButton(
+                                onClick = onDownload,
+                                modifier = Modifier.testTag("settings_muezzin_download_${info.id}")
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(4.dp))
+                                Text("تحميل")
+                            }
+                        }
+                        AdhanDownloadStatus.DOWNLOADED -> {
+                            IconButton(
+                                onClick = onDelete,
+                                modifier = Modifier.testTag("settings_muezzin_delete_${info.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "حذف الملف المحلي لصوت ${info.nameAr}",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                        AdhanDownloadStatus.VERIFYING,
+                        AdhanDownloadStatus.UNAVAILABLE -> Unit
                     }
-                ),
+
+                    if (info.licenseUrl.isNotBlank()) {
+                        TextButton(
+                            onClick = { onOpenLicense(info.licenseUrl) },
+                            modifier = Modifier.testTag("settings_muezzin_license_${info.id}")
+                        ) {
+                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp))
+                            Text("الترخيص")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatAudioBytes(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    return when {
+        bytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024f * 1024f))
+        bytes >= 1024L -> "${bytes / 1024L} KB"
+        else -> "$bytes B"
+    }
+}
+
+@Composable
+private fun AdhanLicensesSection(
+    muezzins: List<MuezzinDownloadInfo>,
+    onOpenUrl: (String) -> Unit
+) {
+    SettingsSectionCard(title = "التراخيص ومصادر أصوات الأذان") {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.VerifiedUser,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = "تُدار روابط الصوت وبصمات SHA-256 والتراخيص عبر ملف adhan_manifest.json باستخدام HTTPS فقط.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        muezzins.forEach { m ->
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                 modifier = Modifier
-                    .size(48.dp)
-                    .testTag(playTestTag)
+                    .fillMaxWidth()
+                    .testTag("settings_license_item_${m.id}")
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    when {
-                        isLoading -> CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = m.nameAr,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    if (m.license.isNotBlank()) {
+                        Text(
+                            text = "الترخيص: ${m.license}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        isPlaying -> Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = "إيقاف صوت $title",
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(22.dp)
+                    }
+                    if (m.sourceNote.isNotBlank()) {
+                        Text(
+                            text = m.sourceNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        else -> Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "تشغيل صوت $title",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    }
+                    if (m.licenseUrl.isNotBlank()) {
+                        TextButton(
+                            onClick = { onOpenUrl(m.licenseUrl) },
+                            modifier = Modifier.testTag("settings_license_link_${m.id}")
+                        ) {
+                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp))
+                            Text("فتح رابط المصدر / الترخيص")
+                        }
                     }
                 }
             }

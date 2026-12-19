@@ -1,7 +1,14 @@
 package ly.zadalmuslim.app.nativealarm
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -13,11 +20,13 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import ly.zadalmuslim.app.R
+import ly.zadalmuslim.app.data.AdhanAudioRepository
+import ly.zadalmuslim.app.data.AdhanDownloadResult
+import ly.zadalmuslim.app.data.AdhanManifestRepository
 import ly.zadalmuslim.app.data.NusukPreferences
-import ly.zadalmuslim.app.model.NusukCatalog
 import ly.zadalmuslim.app.model.PrayerKey
 import ly.zadalmuslim.app.network.IslamicRepository
-import ly.zadalmuslim.app.util.AdhanAudioCache
 import ly.zadalmuslim.app.widget.ZadPrayerWidgetProvider
 import java.util.concurrent.TimeUnit
 
@@ -28,11 +37,7 @@ class DailySyncWorker(
 
     override suspend fun doWork(): Result {
         val syncTimings = inputData.getBoolean(KEY_SYNC_TIMINGS, true)
-        val requestedMuezzinId = inputData.getString(KEY_MUEZZIN_ID)
-        Log.i(
-            TAG,
-            "DailySyncWorker.doWork START attempt=$runAttemptCount syncTimings=$syncTimings muezzin=$requestedMuezzinId"
-        )
+        Log.i(TAG, "DailySyncWorker.doWork START attempt=$runAttemptCount syncTimings=$syncTimings")
 
         val prefs = NusukPreferences(applicationContext)
         val settings = prefs.load()
@@ -89,23 +94,6 @@ class DailySyncWorker(
             }
         }
 
-        val effectiveMuezzinId = requestedMuezzinId?.takeIf { it.isNotBlank() } ?: settings.muezzinId
-        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == effectiveMuezzinId }
-        val audioUrl = muezzin?.audioUrl
-        if (muezzin != null && !audioUrl.isNullOrBlank()) {
-            val cached = runCatching {
-                AdhanAudioCache.prefetchMuezzin(applicationContext, muezzin.id, audioUrl)
-            }.onFailure { err ->
-                Log.w(TAG, "DailySyncWorker: prefetchMuezzin threw for ${muezzin.id}", err)
-            }.getOrNull()
-            if (cached == null) {
-                transientFailure = true
-                Log.w(TAG, "DailySyncWorker: audio prefetch returned null for ${muezzin.id}")
-            } else {
-                Log.i(TAG, "DailySyncWorker: audio ready for ${muezzin.id} (${cached.length()}B)")
-            }
-        }
-
         if (!freshTimings.isNullOrEmpty()) {
             runCatching {
                 AlarmScheduler.rescheduleAll(
@@ -134,16 +122,240 @@ class DailySyncWorker(
     }
 }
 
+/**
+ * Dedicated WorkManager worker for explicit user-initiated Adhan audio downloads.
+ * Completely decoupled from AlarmScheduler and BootReceiver.
+ */
+class AdhanDownloadWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val muezzinId = inputData.getString(KEY_MUEZZIN_ID)?.trim().orEmpty()
+        if (muezzinId.isEmpty() || muezzinId == "system_alarm") {
+            Log.w(TAG, "AdhanDownloadWorker: invalid muezzinId='$muezzinId'")
+            return Result.failure()
+        }
+
+        val info = AdhanManifestRepository.findMuezzin(applicationContext, muezzinId)
+        if (info == null) {
+            Log.w(TAG, "AdhanDownloadWorker: muezzin not found in manifest ($muezzinId)")
+            return Result.failure()
+        }
+
+        val notificationId = NOTIFICATION_ID_BASE + (muezzinId.hashCode() and 0x0FFF)
+        ensureDownloadChannel(applicationContext)
+        updateProgressNotification(
+            context = applicationContext,
+            notificationId = notificationId,
+            title = "تحميل صوت ${info.nameAr}",
+            text = "جارٍ بدء التحميل الآمن...",
+            progress = 0,
+            indeterminate = true
+        )
+
+        val result = AdhanAudioRepository.downloadMuezzin(
+            context = applicationContext,
+            info = info,
+            onProgress = { pct, _, _ ->
+                updateProgressNotification(
+                    context = applicationContext,
+                    notificationId = notificationId,
+                    title = "تحميل صوت ${info.nameAr}",
+                    text = "التقدم: $pct%",
+                    progress = pct,
+                    indeterminate = false
+                )
+            }
+        )
+
+        return when (result) {
+            is AdhanDownloadResult.Success -> {
+                updateCompleteNotification(
+                    context = applicationContext,
+                    notificationId = notificationId,
+                    title = "اكتمل تحميل ${info.nameAr}",
+                    text = "الصوت جاهز الآن للعمل دون إنترنت."
+                )
+                Result.success()
+            }
+            is AdhanDownloadResult.DuplicateIgnored -> {
+                cancelNotification(applicationContext, notificationId)
+                Result.success()
+            }
+            is AdhanDownloadResult.Paused -> {
+                cancelNotification(applicationContext, notificationId)
+                Result.success()
+            }
+            is AdhanDownloadResult.Cancelled -> {
+                cancelNotification(applicationContext, notificationId)
+                Result.success()
+            }
+            is AdhanDownloadResult.Failure -> {
+                if (result.retryable && runAttemptCount < MAX_RETRY_ATTEMPTS) {
+                    Log.w(TAG, "AdhanDownloadWorker: transient failure for $muezzinId, retrying (attempt=$runAttemptCount)")
+                    Result.retry()
+                } else {
+                    updateCompleteNotification(
+                        context = applicationContext,
+                        notificationId = notificationId,
+                        title = "تعذّر تحميل ${info.nameAr}",
+                        text = result.reason
+                    )
+                    Result.failure()
+                }
+            }
+        }
+    }
+
+    private fun canPostNotifications(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun ensureDownloadChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(CHANNEL_ADHAN_DOWNLOADS) == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ADHAN_DOWNLOADS,
+                    "تحميل أصوات الأذان",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "تقدم تحميل أصوات الأذان للاستخدام دون إنترنت"
+                    setSound(null, null)
+                }
+                nm.createNotificationChannel(channel)
+            }
+        }
+    }
+
+    private fun updateProgressNotification(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        text: String,
+        progress: Int,
+        indeterminate: Boolean
+    ) {
+        if (!canPostNotifications(context)) return
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val n = NotificationCompat.Builder(context, CHANNEL_ADHAN_DOWNLOADS)
+                .setSmallIcon(R.drawable.ic_stat_mosque)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setProgress(100, progress.coerceIn(0, 100), indeterminate)
+                .build()
+            nm.notify(notificationId, n)
+        }
+    }
+
+    private fun updateCompleteNotification(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        text: String
+    ) {
+        if (!canPostNotifications(context)) return
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val n = NotificationCompat.Builder(context, CHANNEL_ADHAN_DOWNLOADS)
+                .setSmallIcon(R.drawable.ic_stat_mosque)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(notificationId, n)
+        }
+    }
+
+    private fun cancelNotification(context: Context, notificationId: Int) {
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(notificationId)
+        }
+    }
+
+    companion object {
+        private const val TAG = "ZadAlarm"
+        const val KEY_MUEZZIN_ID = "muezzin_id"
+        const val CHANNEL_ADHAN_DOWNLOADS = "adhan_downloads"
+        private const val NOTIFICATION_ID_BASE = 8400
+        const val MAX_RETRY_ATTEMPTS = 4
+    }
+}
+
 object AdhanWorkScheduler {
     private const val TAG = "ZadAlarm"
     private const val UNIQUE_SYNC_WORK = "zad_daily_sync_once"
-    private const val UNIQUE_AUDIO_WORK = "zad_audio_prefetch_once"
     private const val UNIQUE_PERIODIC_SYNC_WORK = "zad_periodic_sync_12h"
+    const val UNIQUE_DOWNLOAD_PREFIX = "zad_adhan_download_"
 
-    private fun networkConstraints(): Constraints =
+    fun uniqueDownloadWorkName(muezzinId: String): String = "$UNIQUE_DOWNLOAD_PREFIX$muezzinId"
+
+    private fun networkConstraints(wifiOnly: Boolean = false): Constraints =
         Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
             .build()
+
+    fun downloadConstraints(wifiOnly: Boolean): Constraints =
+        Constraints.Builder()
+            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+
+    fun buildDownloadRequest(muezzinId: String, wifiOnly: Boolean) =
+        OneTimeWorkRequestBuilder<AdhanDownloadWorker>()
+            .setConstraints(downloadConstraints(wifiOnly))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
+            .setInputData(workDataOf(AdhanDownloadWorker.KEY_MUEZZIN_ID to muezzinId))
+            .addTag(UNIQUE_DOWNLOAD_PREFIX)
+            .addTag(uniqueDownloadWorkName(muezzinId))
+            .build()
+
+    /**
+     * Enqueues a unique per-muezzin audio download with KEEP policy so duplicate
+     * concurrent downloads for the same muezzin cannot happen.
+     */
+    fun enqueueMuezzinDownload(
+        context: Context,
+        muezzinId: String,
+        wifiOnly: Boolean
+    ): Boolean {
+        if (muezzinId.isBlank() || muezzinId == "system_alarm") return false
+        val req = buildDownloadRequest(muezzinId, wifiOnly)
+        return runCatching {
+            AdhanAudioRepository.markQueued(context, muezzinId)
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                uniqueDownloadWorkName(muezzinId),
+                ExistingWorkPolicy.KEEP,
+                req
+            )
+            Log.i(TAG, "AdhanWorkScheduler: enqueued unique download for $muezzinId (wifiOnly=$wifiOnly)")
+            true
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanWorkScheduler: failed enqueuing download for $muezzinId", err)
+        }.getOrDefault(false)
+    }
+
+    fun cancelMuezzinDownload(context: Context, muezzinId: String) {
+        if (muezzinId.isBlank()) return
+        runCatching {
+            WorkManager.getInstance(context.applicationContext)
+                .cancelUniqueWork(uniqueDownloadWorkName(muezzinId))
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanWorkScheduler: failed cancelling download for $muezzinId", err)
+        }
+        AdhanAudioRepository.cancelDownload(context, muezzinId)
+    }
 
     fun enqueueImmediateSync(
         context: Context,
@@ -151,7 +363,7 @@ object AdhanWorkScheduler {
         muezzinId: String? = null
     ) {
         val req = OneTimeWorkRequestBuilder<DailySyncWorker>()
-            .setConstraints(networkConstraints())
+            .setConstraints(networkConstraints(wifiOnly = false))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
             .setInputData(
                 workDataOf(
@@ -166,38 +378,25 @@ object AdhanWorkScheduler {
                 ExistingWorkPolicy.REPLACE,
                 req
             )
-            Log.i(TAG, "AdhanWorkScheduler: enqueued immediate sync (timings=$syncTimings muezzin=$muezzinId)")
+            Log.i(TAG, "AdhanWorkScheduler: enqueued immediate sync (timings=$syncTimings)")
         }.onFailure { err ->
             Log.w(TAG, "AdhanWorkScheduler: failed enqueuing immediate sync", err)
         }
     }
 
+    /**
+     * Backward-compatible wrapper delegating to the per-muezzin safe download queue.
+     */
     fun enqueueAudioPrefetch(context: Context, muezzinId: String?) {
-        val req = OneTimeWorkRequestBuilder<DailySyncWorker>()
-            .setConstraints(networkConstraints())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
-            .setInputData(
-                workDataOf(
-                    DailySyncWorker.KEY_SYNC_TIMINGS to false,
-                    DailySyncWorker.KEY_MUEZZIN_ID to muezzinId
-                )
-            )
-            .build()
-        runCatching {
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                UNIQUE_AUDIO_WORK,
-                ExistingWorkPolicy.REPLACE,
-                req
-            )
-            Log.i(TAG, "AdhanWorkScheduler: enqueued audio prefetch (muezzin=$muezzinId)")
-        }.onFailure { err ->
-            Log.w(TAG, "AdhanWorkScheduler: failed enqueuing audio prefetch", err)
-        }
+        val id = muezzinId?.trim().orEmpty()
+        if (id.isEmpty() || id == "system_alarm") return
+        val wifiOnly = runCatching { NusukPreferences(context).load().downloadOnWifiOnly }.getOrDefault(true)
+        enqueueMuezzinDownload(context, id, wifiOnly = wifiOnly)
     }
 
     fun ensurePeriodicSyncAndAudio(context: Context) {
         val periodic = PeriodicWorkRequestBuilder<DailySyncWorker>(12L, TimeUnit.HOURS)
-            .setConstraints(networkConstraints())
+            .setConstraints(networkConstraints(wifiOnly = false))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.MINUTES)
             .setInputData(workDataOf(DailySyncWorker.KEY_SYNC_TIMINGS to true))
             .build()
@@ -207,7 +406,7 @@ object AdhanWorkScheduler {
                 ExistingPeriodicWorkPolicy.KEEP,
                 periodic
             )
-            Log.i(TAG, "AdhanWorkScheduler: periodic 12h sync/audio WorkManager registered")
+            Log.i(TAG, "AdhanWorkScheduler: periodic 12h sync WorkManager registered")
         }.onFailure { err ->
             Log.w(TAG, "AdhanWorkScheduler: failed registering periodic WorkManager sync", err)
         }

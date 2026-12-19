@@ -55,7 +55,8 @@ data class NusukSettingsSnapshot(
     val tasbihCyclesCount: Int = 0,
     val tasbihVibrateOnTap: Boolean = true,
     val tasbihVibrateOnTarget: Boolean = true,
-    val firstLaunchPermissionsAsked: Boolean = false
+    val firstLaunchPermissionsAsked: Boolean = false,
+    val downloadOnWifiOnly: Boolean = true
 ) {
     fun resolvedTimeZone(): TimeZone = resolveValidTimeZone(timeZoneId)
 
@@ -169,7 +170,8 @@ class NusukPreferences(context: Context) {
             tasbihCyclesCount = prefs.getInt("tasbih_cycles_count", 0).coerceAtLeast(0),
             tasbihVibrateOnTap = prefs.getBoolean("tasbih_vibrate_tap", true),
             tasbihVibrateOnTarget = prefs.getBoolean("tasbih_vibrate_target", true),
-            firstLaunchPermissionsAsked = prefs.getBoolean("first_launch_perms_asked", false)
+            firstLaunchPermissionsAsked = prefs.getBoolean("first_launch_perms_asked", false),
+            downloadOnWifiOnly = prefs.getBoolean("download_on_wifi_only", true)
         )
     }
 
@@ -218,6 +220,7 @@ class NusukPreferences(context: Context) {
             .putBoolean("tasbih_vibrate_tap", next.tasbihVibrateOnTap)
             .putBoolean("tasbih_vibrate_target", next.tasbihVibrateOnTarget)
             .putBoolean("first_launch_perms_asked", next.firstLaunchPermissionsAsked)
+            .putBoolean("download_on_wifi_only", next.downloadOnWifiOnly)
 
         PrayerKey.entries.filter { it.hasAdhan }.forEach { key ->
             editor.putBoolean("prayer_adhan_${key.name}", next.prayerAdhanEnabledMap[key] ?: true)

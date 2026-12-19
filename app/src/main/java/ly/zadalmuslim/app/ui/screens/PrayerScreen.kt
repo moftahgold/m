@@ -121,7 +121,8 @@ fun PrayerScreen(
     var showAllOccasions by remember { mutableStateOf(false) }
 
     val patternStyle = IslamicPatternStyle.fromId(state.settings.patternStyleId)
-    val currentMuezzin = NusukCatalog.muezzins.firstOrNull { it.id == state.settings.muezzinId }
+    val currentMuezzin = state.muezzinCatalog.firstOrNull { it.id == state.settings.muezzinId }
+        ?: state.muezzinCatalog.firstOrNull()
         ?: NusukCatalog.muezzins.first()
     val verseOfToday = remember { IslamicEventsCatalog.verseOfToday() }
     val settingsTz = state.settings.resolvedTimeZone()
@@ -882,11 +883,12 @@ fun PrayerScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    NusukCatalog.muezzins.forEach { m ->
+                    state.muezzinCatalog.forEach { m ->
                         val selected = m.id == state.settings.muezzinId
                         val isThisPlaying = state.previewingMuezzinId == m.id && state.isPreviewingAdhan
                         val isThisLoading = state.previewingMuezzinId == m.id && state.isPreviewLoadingAdhan
                         val isThisActive = isThisPlaying || isThisLoading
+                        val isOfflineReady = state.muezzinDownloadStates[m.id]?.isOfflineReady ?: m.isDefault
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -933,13 +935,14 @@ fun PrayerScreen(
                                         }
                                     }
                                     Text(
-                                        text = if (isThisActive) {
-                                            if (isThisLoading) "جارٍ تحميل الصوت..." else "جارٍ التشغيل الآن..."
-                                        } else {
-                                            m.originAr
+                                        text = when {
+                                            isThisLoading -> "جارٍ التحضير..."
+                                            isThisPlaying -> "جارٍ التشغيل الآن..."
+                                            isOfflineReady -> "${m.originAr} • يعمل دون إنترنت"
+                                            else -> "${m.originAr} • غير محمّل (يعمل الافتراضي)"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (isThisActive) {
+                                        color = if (isThisActive || isOfflineReady) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant

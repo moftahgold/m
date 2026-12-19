@@ -16,6 +16,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.SharedPreferences
 import ly.zadalmuslim.app.data.AdhkarCatalog
+import ly.zadalmuslim.app.data.AdhanAudioRepository
+import ly.zadalmuslim.app.data.AdhanManifestRepository
+import ly.zadalmuslim.app.data.MuezzinDownloadState
 import ly.zadalmuslim.app.data.NusukPreferences
 import ly.zadalmuslim.app.data.NusukSettingsSnapshot
 import ly.zadalmuslim.app.model.AdhanLogEntry
@@ -24,6 +27,7 @@ import ly.zadalmuslim.app.model.AppThemePreset
 import ly.zadalmuslim.app.model.CityPreset
 import ly.zadalmuslim.app.model.HijriDateInfo
 import ly.zadalmuslim.app.model.IslamicPatternStyle
+import ly.zadalmuslim.app.model.MuezzinDownloadInfo
 import ly.zadalmuslim.app.model.MushafEdition
 import ly.zadalmuslim.app.model.NusukCatalog
 import ly.zadalmuslim.app.model.NusukTab
@@ -89,6 +93,8 @@ data class NusukUiState(
     val isPreviewingAdhan: Boolean = false,
     val isPreviewLoadingAdhan: Boolean = false,
     val previewingMuezzinId: String? = null,
+    val muezzinCatalog: List<MuezzinDownloadInfo> = NusukCatalog.muezzins,
+    val muezzinDownloadStates: Map<String, MuezzinDownloadState> = emptyMap(),
     val surahList: List<SurahIndexItem> = NusukCatalog.defaultSurahList,
     val surahSearchQuery: String = "",
     val mushafAudioState: MushafAudioState = MushafAudioState(),
@@ -210,7 +216,14 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         rawSharedPrefs.registerOnSharedPreferenceChangeListener(logPrefListener)
         AlarmScheduler.rescheduleAll(appContext, rawTimings)
         updateAlarmDiagnostics()
-        prefetchSelectedMuezzinAudio(initialSettings.muezzinId)
+        val manifestCatalog = AdhanManifestRepository.getAllMuezzins(appContext)
+        AdhanAudioRepository.refreshLocalStates(appContext)
+        _uiState.update {
+            it.copy(
+                muezzinCatalog = manifestCatalog,
+                muezzinDownloadStates = AdhanAudioRepository.downloadStates.value
+            )
+        }
 
         observeAudioFlows()
         observeCompassFlow()
@@ -219,16 +232,12 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         loadSurahMetadata()
     }
 
-    private fun prefetchSelectedMuezzinAudio(muezzinId: String) {
-        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == muezzinId } ?: return
-        val url = muezzin.audioUrl ?: return
-        AdhanWorkScheduler.enqueueAudioPrefetch(appContext, muezzin.id)
-        viewModelScope.launch {
-            AdhanAudioCache.prefetchMuezzin(appContext, muezzin.id, url)
-        }
-    }
-
     private fun observeAudioFlows() {
+        viewModelScope.launch {
+            AdhanAudioRepository.downloadStates.collect { states ->
+                _uiState.update { it.copy(muezzinDownloadStates = states) }
+            }
+        }
         viewModelScope.launch {
             adhanPreviewPlayer.state.collect { preview ->
                 _uiState.update {
@@ -443,7 +452,7 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 AlarmScheduler.rescheduleAll(appContext, result.timings)
                 updateAlarmDiagnostics()
                 ZadPrayerWidgetProvider.requestUpdate(appContext)
-                prefetchSelectedMuezzinAudio(latestSettings.muezzinId)
+                AdhanAudioRepository.refreshLocalStates(appContext)
                 val computed = PrayerTimeFormatter.computeSchedule(
                     result.timings,
                     updatedAtMillis,
@@ -1012,17 +1021,71 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             adhanPreviewPlayer.stop()
         }
         updateSettings { it.copy(muezzinId = muezzinId) }
-        prefetchSelectedMuezzinAudio(muezzinId)
         AlarmScheduler.rescheduleAll(appContext, rawTimings.ifEmpty { null })
         updateAlarmDiagnostics()
     }
 
     fun toggleMuezzinPreview(muezzinId: String? = null) {
         val targetId = muezzinId ?: _uiState.value.settings.muezzinId
-        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == targetId }
-            ?: NusukCatalog.muezzins.first()
-        prefetchSelectedMuezzinAudio(muezzin.id)
+        val muezzin = AdhanManifestRepository.findMuezzin(appContext, targetId)
+            ?: AdhanManifestRepository.getDefaultMuezzin(appContext)
         adhanPreviewPlayer.togglePreview(muezzin.id, muezzin.audioUrl)
+    }
+
+    fun setDownloadOnWifiOnly(wifiOnly: Boolean) {
+        updateSettings { it.copy(downloadOnWifiOnly = wifiOnly) }
+    }
+
+    fun downloadMuezzin(muezzinId: String) {
+        val info = AdhanManifestRepository.findMuezzin(appContext, muezzinId) ?: return
+        if (info.isDefault || info.id == "system_alarm") return
+        if (!AdhanAudioCache.isHttpsUrl(info.audioUrl)) {
+            _uiState.update {
+                it.copy(snackbarMessage = "لا يوجد رابط HTTPS مرخّص مهيّأ لهذا المؤذن حاليًا؛ سيعمل الصوت الافتراضي المحلي.")
+            }
+            AdhanAudioRepository.refreshLocalStates(appContext)
+            return
+        }
+        val wifiOnly = _uiState.value.settings.downloadOnWifiOnly
+        val enqueued = AdhanWorkScheduler.enqueueMuezzinDownload(appContext, info.id, wifiOnly)
+        if (enqueued) {
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (wifiOnly) {
+                        "تمت جدولة تحميل ${info.nameAr} عند توفر Wi-Fi."
+                    } else {
+                        "تمت جدولة تحميل ${info.nameAr}."
+                    }
+                )
+            }
+        }
+    }
+
+    fun pauseMuezzinDownload(muezzinId: String) {
+        AdhanAudioRepository.pauseDownload(muezzinId)
+    }
+
+    fun cancelMuezzinDownload(muezzinId: String) {
+        AdhanWorkScheduler.cancelMuezzinDownload(appContext, muezzinId)
+    }
+
+    fun retryMuezzinDownload(muezzinId: String) {
+        downloadMuezzin(muezzinId)
+    }
+
+    fun deleteMuezzinAudio(muezzinId: String) {
+        val info = AdhanManifestRepository.findMuezzin(appContext, muezzinId) ?: return
+        if (info.isDefault || info.id == "system_alarm") return
+        val deleted = AdhanAudioRepository.deleteDownloadedAudio(appContext, muezzinId)
+        _uiState.update {
+            it.copy(
+                snackbarMessage = if (deleted) {
+                    "تم حذف الملف المحلي لصوت ${info.nameAr}."
+                } else {
+                    "تعذّر حذف الملف المحلي لصوت ${info.nameAr}."
+                }
+            )
+        }
     }
 
     fun stopMuezzinPreview() {

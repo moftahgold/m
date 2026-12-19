@@ -27,8 +27,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import ly.zadalmuslim.app.R
+import ly.zadalmuslim.app.data.AdhanManifestRepository
 import ly.zadalmuslim.app.data.NusukPreferences
-import ly.zadalmuslim.app.model.NusukCatalog
 import ly.zadalmuslim.app.util.AdhanAudioCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,9 +93,9 @@ class AdhanAlarmService : Service() {
             isTest = isTest,
             scheduledAtMillis = scheduledAt
         )
-        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == muezzinId }
-            ?: NusukCatalog.muezzins.first()
-        Log.i(TAG, "AdhanAlarmService: prayer=$prayerKey($prayerName) muezzin=${muezzin.id} vol=${settings.adhanVolumePercent}% isTest=$isTest")
+        val muezzin = AdhanManifestRepository.findMuezzin(this, muezzinId)
+            ?: AdhanManifestRepository.getDefaultMuezzin(this)
+        Log.i(TAG, "AdhanAlarmService: prayer=$prayerKey($prayerName) muezzin=${muezzin.id}(${muezzin.nameAr}) vol=${settings.adhanVolumePercent}% isTest=$isTest")
 
         val alarmActivityIntent = Intent(this, AdhanAlarmActivity::class.java).apply {
             addFlags(
@@ -233,7 +233,14 @@ class AdhanAlarmService : Service() {
         try {
             configureVolumeAndFocus(settings.adhanVolumePercent, alarmAttrs)
             triggerAlarmVibration(alarmAttrs)
-            startAdhanPlayback(muezzin.id, muezzin.audioUrl, alarmAttrs, muted = settings.adhanVolumePercent <= 0)
+            startAdhanPlayback(
+                muezzinId = muezzin.id,
+                muezzinNameAr = muezzin.nameAr,
+                expectedSizeBytes = muezzin.sizeBytes,
+                expectedSha256 = muezzin.sha256,
+                attrs = alarmAttrs,
+                muted = settings.adhanVolumePercent <= 0
+            )
 
             // Ensure screen physically turns on and try bringing AdhanAlarmActivity to foreground
             wakeScreenBriefly()
@@ -368,7 +375,9 @@ class AdhanAlarmService : Service() {
 
     private fun startAdhanPlayback(
         muezzinId: String,
-        audioUrl: String?,
+        muezzinNameAr: String,
+        expectedSizeBytes: Long,
+        expectedSha256: String,
         attrs: AudioAttributes,
         muted: Boolean = false
     ) {
@@ -377,9 +386,27 @@ class AdhanAlarmService : Service() {
         isAsyncMediaPrepared = false
         val playerVol = if (muted) 0f else 1.0f
 
-        val cachedFile = AdhanAudioCache.getCachedFile(this, muezzinId)
+        val cachedFile = if (muezzinId == "system_alarm") {
+            null
+        } else {
+            AdhanAudioCache.getCachedFile(
+                context = this,
+                muezzinId = muezzinId,
+                expectedSizeBytes = expectedSizeBytes,
+                expectedSha256 = expectedSha256
+            )
+        }
+        val expectedPath = if (muezzinId == "system_alarm") {
+            "محلي: نغمة النظام"
+        } else {
+            AdhanAudioCache.getTargetFile(this, muezzinId).absolutePath
+        }
+
         if (cachedFile != null) {
-            Log.i(TAG, "AdhanAlarmService: playback path=cached_file ($muezzinId muted=$muted)")
+            Log.i(
+                TAG,
+                "AdhanAlarmService: playback source=local_offline muezzin='$muezzinNameAr'($muezzinId) path=${cachedFile.absolutePath} size=${cachedFile.length()}B muted=$muted"
+            )
             var allocatedMp: MediaPlayer? = null
             val startedResult = runCatching {
                 val mp = MediaPlayer().also { allocatedMp = it }.apply {
@@ -393,10 +420,16 @@ class AdhanAlarmService : Service() {
                         }
                     }
                     setOnErrorListener { errored, what, extra ->
-                        Log.w(TAG, "AdhanAlarmService: cached_file playback error $what/$extra")
+                        Log.w(
+                            TAG,
+                            "AdhanAlarmService: local_offline playback error muezzin='$muezzinNameAr' path=${cachedFile.absolutePath} code=$what/$extra — switching to default fallback"
+                        )
                         if (mediaPlayer === errored) {
-                            AdhanAudioCache.deleteCachedFile(applicationContext, muezzinId)
-                            playFallbackAlarmTone(attrs, muted, reason = "خطأ تشغيل الملف المخزّن ($what/$extra)")
+                            playFallbackAlarmTone(
+                                attrs = attrs,
+                                muted = muted,
+                                reason = "المؤذن: $muezzinNameAr | المسار: ${cachedFile.absolutePath} | خطأ تشغيل محلي ($what/$extra) — تحويل للصوت الافتراضي"
+                            )
                         }
                         true
                     }
@@ -410,95 +443,45 @@ class AdhanAlarmService : Service() {
                     runCatching { failed.reset() }
                     runCatching { failed.release() }
                 }
-                Log.w(TAG, "AdhanAlarmService: cached_file prepare/start failed ($muezzinId)", err)
+                Log.w(
+                    TAG,
+                    "AdhanAlarmService: local_offline prepare/start failed muezzin='$muezzinNameAr' path=${cachedFile.absolutePath}",
+                    err
+                )
             }
             if (startedResult.isSuccess) {
                 recordAudioOutcome(
-                    audioStatus = if (muted) "بدأ الصوت (صامت 0% - ملف مخزّن)" else "بدأ الصوت (ملف مخزّن)",
+                    audioStatus = if (muted) {
+                        "بدأ الصوت (محلي دون إنترنت • صامت 0% • $muezzinNameAr)"
+                    } else {
+                        "بدأ الصوت (محلي دون إنترنت • $muezzinNameAr • ${cachedFile.name})"
+                    },
                     error = null
                 )
                 return
             }
-            AdhanAudioCache.deleteCachedFile(applicationContext, muezzinId)
-            val cacheErr = startedResult.exceptionOrNull()?.let { "فشل تشغيل الملف المخزّن: ${it.message}" }
-            if (!audioUrl.isNullOrBlank() && AdhanAudioCache.isNetworkConnected(this)) {
-                recordAudioOutcome(audioStatus = "تحويل للبث المباشر", error = cacheErr)
-            } else {
-                playFallbackAlarmTone(attrs, muted, reason = cacheErr)
-                return
+            val cacheErr = startedResult.exceptionOrNull()?.let {
+                "المؤذن: $muezzinNameAr | المسار: ${cachedFile.absolutePath} | تعذّر تشغيل الملف المحلي: ${it.message}"
             }
+            playFallbackAlarmTone(attrs, muted, reason = cacheErr)
+            return
         }
 
-        if (!audioUrl.isNullOrBlank() && AdhanAudioCache.isNetworkConnected(this)) {
-            if (ly.zadalmuslim.app.BuildConfig.DEBUG) {
-                Log.d(TAG, "AdhanAlarmService: playback path=network_stream ($muezzinId url=$audioUrl muted=$muted)")
-            } else {
-                Log.i(TAG, "AdhanAlarmService: playback path=network_stream ($muezzinId muted=$muted)")
-            }
-            serviceScope.launch {
-                AdhanAudioCache.prefetchMuezzin(applicationContext, muezzinId, audioUrl)
-            }
-
-            val mp = MediaPlayer()
-            mediaPlayer = mp
-
-            val timeoutRunnable = Runnable {
-                val alreadyPlaying = isAsyncMediaPrepared && runCatching { mp.isPlaying }
-                    .onFailure { err -> Log.w(TAG, "AdhanAlarmService: isPlaying check failed", err) }
-                    .getOrDefault(false)
-                if (mediaPlayer === mp && !alreadyPlaying) {
-                    Log.w(TAG, "AdhanAlarmService: network stream timed out after 2.5s, falling back")
-                    playFallbackAlarmTone(attrs, muted, reason = "انتهت مهلة تحميل البث (2.5 ث)")
-                }
-            }
-            prepareTimeoutRunnable = timeoutRunnable
-            mainHandler.postDelayed(timeoutRunnable, 2500L)
-
-            runCatching {
-                mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
-                mp.setAudioAttributes(attrs)
-                mp.setVolume(playerVol, playerVol)
-                mp.setDataSource(audioUrl)
-                mp.setOnPreparedListener { prepared ->
-                    if (mediaPlayer !== prepared) return@setOnPreparedListener
-                    isAsyncMediaPrepared = true
-                    cancelPrepareTimeout()
-                    runCatching { prepared.start() }
-                        .onSuccess {
-                            Log.i(TAG, "AdhanAlarmService: network stream started ($muezzinId)")
-                            recordAudioOutcome(
-                                audioStatus = if (muted) "بدأ الصوت (صامت 0% - بث مباشر)" else "بدأ الصوت (بث مباشر)",
-                                error = null
-                            )
-                        }
-                        .onFailure { err ->
-                            Log.w(TAG, "AdhanAlarmService: network stream start failed", err)
-                            playFallbackAlarmTone(attrs, muted, reason = "فشل بدء البث: ${err.message}")
-                        }
-                }
-                mp.setOnCompletionListener { completed ->
-                    if (mediaPlayer === completed) {
-                        stopAlarmAndService(notifyActivity = false)
-                    }
-                }
-                mp.setOnErrorListener { errored, what, extra ->
-                    Log.w(TAG, "AdhanAlarmService: network stream error $what/$extra")
-                    if (mediaPlayer === errored) {
-                        cancelPrepareTimeout()
-                        playFallbackAlarmTone(attrs, muted, reason = "خطأ البث المباشر ($what/$extra)")
-                    }
-                    true
-                }
-                mp.prepareAsync()
-            }.onFailure { err ->
-                Log.w(TAG, "AdhanAlarmService: network stream prepareAsync failed", err)
-                cancelPrepareTimeout()
-                playFallbackAlarmTone(attrs, muted, reason = "تعذر تهيئة البث: ${err.message}")
-            }
+        // Strictly offline policy: never stream over network or start a download at Adhan time.
+        val fallbackReason = if (muezzinId == "system_alarm") {
+            "المؤذن: $muezzinNameAr | المصدر: افتراضي محلي"
         } else {
-            Log.i(TAG, "AdhanAlarmService: playback path=fallback_alarm_tone (no cached file/offline or system_alarm muted=$muted)")
-            playFallbackAlarmTone(attrs, muted, reason = null)
+            "المؤذن: $muezzinNameAr | المسار: $expectedPath | غير متوفر محليًا — تم تشغيل الصوت الافتراضي دون انتظار الشبكة"
         }
+        Log.i(
+            TAG,
+            "AdhanAlarmService: playback source=default_fallback muezzin='$muezzinNameAr'($muezzinId) expectedPath=$expectedPath muted=$muted (no network calls at Adhan time)"
+        )
+        playFallbackAlarmTone(
+            attrs = attrs,
+            muted = muted,
+            reason = if (muezzinId == "system_alarm") null else fallbackReason
+        )
     }
 
     private fun ensureAudibleAlarmStream(muted: Boolean): Pair<Int, Int> {
