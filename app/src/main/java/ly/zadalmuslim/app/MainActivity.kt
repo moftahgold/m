@@ -107,9 +107,10 @@ class MainActivity : ComponentActivity() {
 
             val locationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions()
-            ) {
-                viewModel.refreshPermissionAudit()
-                viewModel.requestGpsLocation()
+            ) { grants ->
+                val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                    grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                viewModel.onLocationPermissionResult(granted)
             }
 
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -294,7 +295,19 @@ class MainActivity : ComponentActivity() {
                                             onMarkPageRead = viewModel::markCurrentMushafPageRead,
                                             onSetKhatmahTargetDays = viewModel::setKhatmahTargetDays,
                                             onResetKhatmah = viewModel::resetKhatmahProgress,
-                                            onToggleFullscreen = viewModel::toggleMushafFullscreen
+                                            onToggleFullscreen = viewModel::toggleMushafFullscreen,
+                                            onOpenSurahInReader = viewModel::openSurahInReader,
+                                            onSaveReaderProgress = viewModel::saveReaderProgress,
+                                            onToggleAyahBookmark = viewModel::toggleAyahBookmark,
+                                            onDeleteAyahBookmark = viewModel::removeBookmarkById,
+                                            onSetQuranFontSize = viewModel::setQuranFontSize,
+                                            onSetQuranFontFamily = viewModel::setQuranFontFamily,
+                                            onToggleSurahRecitation = viewModel::toggleSurahRecitation,
+                                            onDownloadSurahRecitation = viewModel::downloadSurahRecitation,
+                                            onPauseSurahRecitationDownload = viewModel::pauseSurahRecitationDownload,
+                                            onDeleteSurahRecitation = viewModel::deleteSurahRecitation,
+                                            onDeleteAllSurahRecitations = viewModel::deleteAllSurahRecitations,
+                                            onSetShowMushafStorage = viewModel::setShowMushafStorage
                                         )
 
                                         NusukTab.QIBLA -> QiblaScreen(
@@ -313,7 +326,11 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onSelectCity = viewModel::selectCity,
                                             onSearchLocationQuery = viewModel::updateLocationSearchQuery,
-                                            onSelectCustomLocation = viewModel::selectCustomLocation
+                                            onSelectCustomLocation = viewModel::selectCustomLocation,
+                                            onSelectMosqueRadius = viewModel::setMosqueSearchRadius,
+                                            onRefreshMosques = viewModel::searchNearbyMosques,
+                                            onClearSavedLocation = viewModel::clearSavedLocation,
+                                            onUseSavedLocation = viewModel::useSavedLocationForQibla
                                         )
 
                                         NusukTab.ADHKAR -> AdhkarScreen(

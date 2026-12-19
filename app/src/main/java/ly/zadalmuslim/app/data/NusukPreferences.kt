@@ -56,7 +56,9 @@ data class NusukSettingsSnapshot(
     val tasbihVibrateOnTap: Boolean = true,
     val tasbihVibrateOnTarget: Boolean = true,
     val firstLaunchPermissionsAsked: Boolean = false,
-    val downloadOnWifiOnly: Boolean = true
+    val downloadOnWifiOnly: Boolean = true,
+    val quranFontSizeSp: Int = 22,
+    val quranFontFamilyId: String = "amiri"
 ) {
     fun resolvedTimeZone(): TimeZone = resolveValidTimeZone(timeZoneId)
 
@@ -171,7 +173,9 @@ class NusukPreferences(context: Context) {
             tasbihVibrateOnTap = prefs.getBoolean("tasbih_vibrate_tap", true),
             tasbihVibrateOnTarget = prefs.getBoolean("tasbih_vibrate_target", true),
             firstLaunchPermissionsAsked = prefs.getBoolean("first_launch_perms_asked", false),
-            downloadOnWifiOnly = prefs.getBoolean("download_on_wifi_only", true)
+            downloadOnWifiOnly = prefs.getBoolean("download_on_wifi_only", true),
+            quranFontSizeSp = prefs.getInt("quran_font_size_sp", 22).coerceIn(16, 40),
+            quranFontFamilyId = prefs.getString("quran_font_family_id", "amiri") ?: "amiri"
         )
     }
 
@@ -221,6 +225,8 @@ class NusukPreferences(context: Context) {
             .putBoolean("tasbih_vibrate_target", next.tasbihVibrateOnTarget)
             .putBoolean("first_launch_perms_asked", next.firstLaunchPermissionsAsked)
             .putBoolean("download_on_wifi_only", next.downloadOnWifiOnly)
+            .putInt("quran_font_size_sp", next.quranFontSizeSp.coerceIn(16, 40))
+            .putString("quran_font_family_id", next.quranFontFamilyId)
 
         PrayerKey.entries.filter { it.hasAdhan }.forEach { key ->
             editor.putBoolean("prayer_adhan_${key.name}", next.prayerAdhanEnabledMap[key] ?: true)

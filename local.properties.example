@@ -1,0 +1,11 @@
+# Example local properties file — DO NOT commit real API keys or secrets!
+# This project currently uses free OpenStreetMap (Overpass / Nominatim) and external
+# Maps app intents, so NO Google Maps API key is required for the current build.
+#
+# If you later enable Google Maps SDK in a private fork, configure keys via:
+# - Local development: local.properties (gitignored)
+# - CI/CD: GitHub Actions Secrets / environment variables
+#
+# MAPS_API_KEY=REPLACE_WITH_RESTRICTED_KEY_RESTRICTED_BY_PACKAGE_AND_SHA1_SHA256
+# PLACES_API_KEY=REPLACE_WITH_RESTRICTED_KEY
+# MAPBOX_ACCESS_TOKEN=REPLACE_WITH_RESTRICTED_TOKEN

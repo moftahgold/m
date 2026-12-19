@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "manifestVersion": 1,
+  "updatedAt": "2026-12-19",
+  "remoteManifestUrl": "",
+  "note": "قائمة تلاوات القرآن الكريم القابلة للتحديث عبر HTTPS فقط. لا تُضبط روابط عشوائية أو غير مرخّصة. أضف روابط HTTPS الموثّقة مع الحجم وبصمة SHA-256 والترخيص لكل سورة وقارئ.",
+  "qaris": [
+    {
+      "id": "ar.alafasy",
+      "nameAr": "مشاري راشد العفاسي",
+      "styleAr": "حفص — مرتل",
+      "license": "بانتظار رابط HTTPS مرخّص وموثّق مع بصمة SHA-256"
+    },
+    {
+      "id": "ar.husary",
+      "nameAr": "محمود خليل الحصري",
+      "styleAr": "حفص — مرتل",
+      "license": "بانتظار رابط HTTPS مرخّص وموثّق مع بصمة SHA-256"
+    },
+    {
+      "id": "ar.minshawi",
+      "nameAr": "محمد صديق المنشاوي",
+      "styleAr": "حفص — مرتل",
+      "license": "بانتظار رابط HTTPS مرخّص وموثّق مع بصمة SHA-256"
+    },
+    {
+      "id": "ar.abdulbasitmurattal",
+      "nameAr": "عبد الباسط عبد الصمد",
+      "styleAr": "حفص — مرتل",
+      "license": "بانتظار رابط HTTPS مرخّص وموثّق مع بصمة SHA-256"
+    },
+    {
+      "id": "ar.abdurrahmaansudais",
+      "nameAr": "عبد الرحمن السديس",
+      "styleAr": "حفص — الحرم",
+      "license": "بانتظار رابط HTTPS مرخّص وموثّق مع بصمة SHA-256"
+    },
+    {
+      "id": "ar.mahermuaiqly",
+      "nameAr": "ماهر المعيقلي",
+      "styleAr": "حفص — الحرم",
+      "license": "بانتظار رابط HTTPS مرخّص وموثّق مع بصمة SHA-256"
+    }
+  ],
+  "entries": [
+    {
+      "qariId": "ar.alafasy",
+      "surahNumber": 1,
+      "fileName": "surah_001.mp3",
+      "audioUrl": "",
+      "sizeBytes": 0,
+      "sha256": "",
+      "version": 1,
+      "license": "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
+      "licenseUrl": ""
+    }
+  ]
+}

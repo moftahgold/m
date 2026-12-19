@@ -21,6 +21,23 @@ import ly.zadalmuslim.app.data.AdhanManifestRepository
 import ly.zadalmuslim.app.data.MuezzinDownloadState
 import ly.zadalmuslim.app.data.NusukPreferences
 import ly.zadalmuslim.app.data.NusukSettingsSnapshot
+import ly.zadalmuslim.app.data.location.LocationRepository
+import ly.zadalmuslim.app.data.location.LocationSource
+import ly.zadalmuslim.app.data.location.LocationState
+import ly.zadalmuslim.app.data.mosque.MosqueRepository
+import ly.zadalmuslim.app.data.mosque.MosqueSearchResult
+import ly.zadalmuslim.app.data.mosque.MosqueSearchStatus
+import ly.zadalmuslim.app.data.quran.AyahEntity
+import ly.zadalmuslim.app.data.quran.AyahSearchHit
+import ly.zadalmuslim.app.data.quran.BookmarkEntity
+import ly.zadalmuslim.app.data.quran.DownloadedRecitationItem
+import ly.zadalmuslim.app.data.quran.QuranRepository
+import ly.zadalmuslim.app.data.quran.QuranTextSourceMeta
+import ly.zadalmuslim.app.data.quran.ReadingProgressEntity
+import ly.zadalmuslim.app.data.quran.RecitationAudioRepository
+import ly.zadalmuslim.app.data.quran.RecitationDownloadState
+import ly.zadalmuslim.app.data.quran.RecitationDownloadWorker
+import ly.zadalmuslim.app.data.quran.RecitationManifestRepository
 import ly.zadalmuslim.app.model.AdhanLogEntry
 import ly.zadalmuslim.app.model.AdhkarCategory
 import ly.zadalmuslim.app.model.AppThemePreset
@@ -97,6 +114,18 @@ data class NusukUiState(
     val muezzinDownloadStates: Map<String, MuezzinDownloadState> = emptyMap(),
     val surahList: List<SurahIndexItem> = NusukCatalog.defaultSurahList,
     val surahSearchQuery: String = "",
+    val quranSourceMeta: QuranTextSourceMeta = QuranTextSourceMeta(),
+    val activeReaderSurahNumber: Int = 1,
+    val activeReaderTargetAyah: Int = 1,
+    val activeReaderAyahs: List<AyahEntity> = emptyList(),
+    val ayahSearchHits: List<AyahSearchHit> = emptyList(),
+    val quranBookmarks: List<BookmarkEntity> = emptyList(),
+    val readingProgress: ReadingProgressEntity? = null,
+    val recitationDownloadStates: Map<String, RecitationDownloadState> = emptyMap(),
+    val showMushafStorage: Boolean = false,
+    val quranDbSizeBytes: Long = 0L,
+    val totalRecitationsSizeBytes: Long = 0L,
+    val downloadedRecitations: List<DownloadedRecitationItem> = emptyList(),
     val mushafAudioState: MushafAudioState = MushafAudioState(),
     val qiblaBearingDeg: Double = 109.0,
     val distanceToKaabaKm: Double = 2850.0,
@@ -107,6 +136,8 @@ data class NusukUiState(
     val isQiblaAligned: Boolean = false,
     val isFetchingGps: Boolean = false,
     val gpsStatusMessage: String? = null,
+    val locationState: LocationState = LocationState(),
+    val mosqueSearchResult: MosqueSearchResult = MosqueSearchResult(),
     val locationSearchQuery: String = "",
     val locationSearchResults: List<GlobalPlaceResult> = emptyList(),
     val isSearchingLocation: Boolean = false,
@@ -123,6 +154,9 @@ data class NusukUiState(
 class NusukViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val prefs = NusukPreferences(appContext)
+    private val quranRepository = QuranRepository.getInstance(appContext)
+    private val locationRepository = LocationRepository(appContext)
+    private val mosqueRepository = MosqueRepository(appContext)
     private val rawSharedPrefs: SharedPreferences =
         appContext.getSharedPreferences("nusuk_prefs", Context.MODE_PRIVATE)
     private val adhanPreviewPlayer = AdhanPreviewPlayer(appContext)
@@ -137,6 +171,8 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     private var rawTimings: Map<PrayerKey, String> = emptyMap()
     private var locationSearchJob: Job? = null
+    private var readerLoadJob: Job? = null
+    private var ayahSearchJob: Job? = null
 
     private val _uiState = MutableStateFlow(NusukUiState())
     val uiState: StateFlow<NusukUiState> = _uiState.asStateFlow()
@@ -226,10 +262,33 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         observeAudioFlows()
+        observeQuranFlows()
+        observeLocationFlows()
         observeCompassFlow()
         startClockTicker()
         refreshPrayerTimes()
-        loadSurahMetadata()
+        initQuranLocalDatabase()
+    }
+
+    private fun observeLocationFlows() {
+        viewModelScope.launch {
+            locationRepository.state.collect { locState ->
+                _uiState.update {
+                    it.copy(
+                        locationState = locState,
+                        isFetchingGps = locState.isFetching,
+                        gpsStatusMessage = locState.statusMessageAr ?: it.gpsStatusMessage
+                    )
+                }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = _uiState.value.settings
+            val cached = mosqueRepository.loadCached(s.latitude, s.longitude, 3000)
+            if (cached != null) {
+                _uiState.update { it.copy(mosqueSearchResult = cached) }
+            }
+        }
     }
 
     private fun observeAudioFlows() {
@@ -252,6 +311,73 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             mushafAudioPlayer.state.collect { audioState ->
                 _uiState.update { it.copy(mushafAudioState = audioState) }
+            }
+        }
+        viewModelScope.launch {
+            RecitationAudioRepository.downloadStates.collect { recStates ->
+                _uiState.update { it.copy(recitationDownloadStates = recStates) }
+            }
+        }
+    }
+
+    private fun observeQuranFlows() {
+        viewModelScope.launch {
+            quranRepository.sourceMeta.collect { meta ->
+                _uiState.update { it.copy(quranSourceMeta = meta) }
+            }
+        }
+        viewModelScope.launch {
+            quranRepository.surahsFlow.collect { entities ->
+                if (entities.isNotEmpty()) {
+                    val mapped = entities.map { s ->
+                        SurahIndexItem(
+                            number = s.number,
+                            nameAr = s.nameAr,
+                            revelationTypeAr = s.revelationTypeAr,
+                            ayahsCount = s.ayahsCount,
+                            startPage = s.startPage
+                        )
+                    }
+                    _uiState.update { it.copy(surahList = mapped) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            quranRepository.bookmarksFlow.collect { list ->
+                _uiState.update { it.copy(quranBookmarks = list) }
+            }
+        }
+        viewModelScope.launch {
+            quranRepository.readingProgressFlow.collect { progress ->
+                _uiState.update { it.copy(readingProgress = progress) }
+            }
+        }
+    }
+
+    private fun initQuranLocalDatabase() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val meta = runCatching { quranRepository.ensureInitialized() }
+                .getOrDefault(QuranTextSourceMeta())
+            val qariId = _uiState.value.settings.qariId
+            runCatching { RecitationAudioRepository.refreshLocalStates(appContext, qariId) }
+            val progress = runCatching { quranRepository.getReadingProgress() }.getOrNull()
+            val initialSurah = progress?.surahNumber?.coerceIn(1, 114) ?: 1
+            val initialAyahs = if (meta.isLoaded) {
+                runCatching { quranRepository.getAyahsBySurah(initialSurah) }.getOrDefault(emptyList())
+            } else emptyList()
+            val dbSize = runCatching { quranRepository.getDatabaseSizeBytes() }.getOrDefault(0L)
+            val recItems = runCatching { RecitationAudioRepository.getDownloadedEntries(appContext) }.getOrDefault(emptyList())
+            val recTotal = runCatching { RecitationAudioRepository.getTotalRecitationsSizeBytes(appContext) }.getOrDefault(0L)
+            _uiState.update {
+                it.copy(
+                    quranSourceMeta = meta,
+                    activeReaderSurahNumber = initialSurah,
+                    activeReaderTargetAyah = progress?.ayahNumber ?: 1,
+                    activeReaderAyahs = initialAyahs,
+                    quranDbSizeBytes = dbSize,
+                    downloadedRecitations = recItems,
+                    totalRecitationsSizeBytes = recTotal
+                )
             }
         }
     }
@@ -515,13 +641,6 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun loadSurahMetadata() {
-        viewModelScope.launch {
-            val surahs = withContext(Dispatchers.IO) { IslamicRepository.fetchSurahs() }
-            _uiState.update { it.copy(surahList = surahs) }
-        }
-    }
-
     fun selectCity(city: CityPreset) {
         prefs.clearCachedTimings()
         val cityTzId = city.timeZoneId.takeIf {
@@ -541,7 +660,22 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         val updated = _uiState.value.settings
+        locationRepository.selectManualCity(city.nameAr)
         recomputeQibla(city.latitude, city.longitude)
+        viewModelScope.launch(Dispatchers.IO) {
+            val radius = _uiState.value.mosqueSearchResult.radiusMeters
+            val cached = mosqueRepository.loadCached(city.latitude, city.longitude, radius)
+            _uiState.update {
+                it.copy(
+                    mosqueSearchResult = cached ?: MosqueSearchResult(
+                        status = MosqueSearchStatus.IDLE,
+                        radiusMeters = radius,
+                        centerLatitude = city.latitude,
+                        centerLongitude = city.longitude
+                    )
+                )
+            }
+        }
         rawTimings = OfflinePrayerCalculator.calculateToday(
             latitude = city.latitude,
             longitude = city.longitude,
@@ -646,20 +780,55 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         refreshPrayerTimes()
     }
 
+    fun onLocationPermissionResult(granted: Boolean) {
+        val audit = PermissionHelper.auditPermissions(appContext)
+        _uiState.update { it.copy(permissionAudit = audit) }
+        if (granted) {
+            requestGpsLocation()
+        } else {
+            locationRepository.markPermissionDenied()
+            _uiState.update {
+                it.copy(
+                    isFetchingGps = false,
+                    gpsStatusMessage = "تم رفض إذن الموقع — يمكنك اختيار المدينة يدويًا أو استخدام آخر موقع محفوظ.",
+                    mosqueSearchResult = if (it.mosqueSearchResult.mosques.isEmpty()) {
+                        it.mosqueSearchResult.copy(
+                            status = MosqueSearchStatus.LOCATION_DENIED,
+                            messageAr = "إذن الموقع مرفوض — يتم استخدام المدينة المختارة (${it.settings.cityNameAr})."
+                        )
+                    } else it.mosqueSearchResult
+                )
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun requestGpsLocation() {
         val audit = PermissionHelper.auditPermissions(appContext)
         if (!audit.locationGranted) {
+            val msg = "يرجى تفعيل صلاحية الموقع أولًا — يمكنك أيضًا اختيار المدينة يدويًا أو استخدام آخر موقع محفوظ."
+            locationRepository.markPermissionDenied(msg)
             _uiState.update {
                 it.copy(
                     permissionAudit = audit,
-                    gpsStatusMessage = "يرجى تفعيل صلاحية الموقع أولاً من الإعدادات أو عبر الحوار",
-                    showPermissionsOnboardingDialog = true
+                    isFetchingGps = false,
+                    showPermissionsOnboardingDialog = true,
+                    gpsStatusMessage = msg
                 )
             }
             return
         }
 
+        if (locationRepository.shouldThrottleRequest()) {
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = "تم طلب الموقع قبل قليل — انتظر لحظات قبل إعادة المحاولة."
+                )
+            }
+            return
+        }
+
+        locationRepository.markFetching()
         _uiState.update { it.copy(isFetchingGps = true, gpsStatusMessage = "جارٍ تحديد الموقع...") }
 
         val gmsAvailable = runCatching {
@@ -772,11 +941,16 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         if (loc != null) {
             applyDetectedLocation(loc)
         } else {
-            _uiState.update {
-                it.copy(
-                    isFetchingGps = false,
-                    gpsStatusMessage = "تعذر الحصول على إشارة GPS، تأكد من تفعيل الموقع أو اختر المدينة يدوياً"
-                )
+            val saved = locationRepository.loadLastValidLocation()
+            if (saved != null) {
+                val msg = "تعذر الحصول على إشارة GPS حاليًا — تم استخدام آخر موقع صالح محفوظ."
+                recomputeQibla(saved.latitude, saved.longitude)
+                locationRepository.markUnavailable(msg)
+                _uiState.update { it.copy(isFetchingGps = false, gpsStatusMessage = msg) }
+            } else {
+                val msg = "تعذر الحصول على إشارة GPS — تأكد من تفعيل خدمة الموقع أو اختر المدينة يدويًا."
+                locationRepository.markProviderDisabled(msg)
+                _uiState.update { it.copy(isFetchingGps = false, gpsStatusMessage = msg) }
             }
         }
     }
@@ -807,6 +981,13 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             val updated = _uiState.value.settings
+            locationRepository.saveValidLocation(
+                latitude = location.latitude,
+                longitude = location.longitude,
+                accuracyMeters = if (location.hasAccuracy()) location.accuracy else null,
+                labelAr = resolvedCity,
+                source = LocationSource.GPS
+            )
             recomputeQibla(location.latitude, location.longitude)
             rawTimings = OfflinePrayerCalculator.calculateToday(
                 latitude = location.latitude,
@@ -824,6 +1005,61 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             refreshPrayerTimes()
+        }
+    }
+
+    fun clearSavedLocation() {
+        locationRepository.clearSavedLocation()
+        mosqueRepository.clearAllCache()
+        _uiState.update {
+            it.copy(
+                mosqueSearchResult = MosqueSearchResult(
+                    status = MosqueSearchStatus.IDLE,
+                    radiusMeters = it.mosqueSearchResult.radiusMeters
+                ),
+                snackbarMessage = "تم حذف الموقع المحفوظ وذاكرة المساجد المؤقتة."
+            )
+        }
+    }
+
+    fun useSavedLocationForQibla() {
+        val saved = locationRepository.loadLastValidLocation()
+        if (saved == null) {
+            _uiState.update { it.copy(snackbarMessage = "لا يوجد موقع GPS محفوظ بعد — اختر مدينة أو فعّل الموقع.") }
+            return
+        }
+        val label = saved.labelAr.ifBlank { "آخر موقع محفوظ" }
+        selectCustomLocation(label, saved.latitude, saved.longitude)
+    }
+
+    fun setMosqueSearchRadius(radiusMeters: Int) {
+        val safeRadius = radiusMeters.coerceIn(500, 15_000)
+        _uiState.update {
+            it.copy(mosqueSearchResult = it.mosqueSearchResult.copy(radiusMeters = safeRadius))
+        }
+        searchNearbyMosques(forceRefresh = false)
+    }
+
+    fun searchNearbyMosques(forceRefresh: Boolean = false) {
+        val settings = _uiState.value.settings
+        val radius = _uiState.value.mosqueSearchResult.radiusMeters.coerceIn(500, 15_000)
+        _uiState.update {
+            it.copy(
+                mosqueSearchResult = it.mosqueSearchResult.copy(
+                    status = MosqueSearchStatus.LOADING,
+                    radiusMeters = radius,
+                    messageAr = "جارٍ البحث عن المساجد القريبة..."
+                )
+            )
+        }
+        viewModelScope.launch {
+            val result = mosqueRepository.searchNearbyMosques(
+                latitude = settings.latitude,
+                longitude = settings.longitude,
+                radiusMeters = radius,
+                forceRefresh = forceRefresh
+            )
+            _uiState.update { it.copy(mosqueSearchResult = result) }
         }
     }
 
@@ -1300,6 +1536,216 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSurahSearch(query: String) {
         _uiState.update { it.copy(surahSearchQuery = query) }
+        ayahSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _uiState.update { it.copy(ayahSearchHits = emptyList()) }
+            return
+        }
+        ayahSearchJob = viewModelScope.launch {
+            delay(180L)
+            val hits = runCatching {
+                quranRepository.searchAyahsOffline(trimmed, limit = 60)
+            }.getOrDefault(emptyList())
+            _uiState.update { it.copy(ayahSearchHits = hits) }
+        }
+    }
+
+    fun openSurahInReader(surahNumber: Int, targetAyah: Int = 1) {
+        val safeSurah = surahNumber.coerceIn(1, 114)
+        val safeAyah = targetAyah.coerceAtLeast(1)
+        val startPage = NusukCatalog.surahStartPages.getOrElse(safeSurah - 1) { 1 }
+        _uiState.update {
+            it.copy(
+                activeReaderSurahNumber = safeSurah,
+                activeReaderTargetAyah = safeAyah
+            )
+        }
+        readerLoadJob?.cancel()
+        readerLoadJob = viewModelScope.launch {
+            val ayahs = runCatching { quranRepository.getAyahsBySurah(safeSurah) }
+                .getOrDefault(emptyList())
+            val resolvedPage = ayahs.firstOrNull { it.numberInSurah == safeAyah }?.page?.takeIf { it > 0 }
+                ?: startPage
+            _uiState.update {
+                it.copy(
+                    activeReaderAyahs = ayahs,
+                    activeReaderTargetAyah = safeAyah
+                )
+            }
+            runCatching {
+                quranRepository.saveReadingProgress(
+                    surahNumber = safeSurah,
+                    ayahNumber = safeAyah,
+                    page = resolvedPage
+                )
+            }
+        }
+    }
+
+    fun saveReaderProgress(
+        surahNumber: Int,
+        ayahNumber: Int,
+        page: Int,
+        scrollIndex: Int = 0,
+        scrollOffset: Int = 0
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                quranRepository.saveReadingProgress(
+                    surahNumber = surahNumber,
+                    ayahNumber = ayahNumber,
+                    page = page,
+                    scrollIndex = scrollIndex,
+                    scrollOffset = scrollOffset
+                )
+            }
+        }
+    }
+
+    fun toggleAyahBookmark(surahNumber: Int, surahNameAr: String, ayahNumber: Int, page: Int) {
+        viewModelScope.launch {
+            val added = runCatching {
+                quranRepository.toggleBookmark(
+                    surahNumber = surahNumber,
+                    surahNameAr = surahNameAr,
+                    ayahNumber = ayahNumber,
+                    page = page
+                )
+            }.getOrNull() ?: return@launch
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (added) {
+                        "تم حفظ علامة: $surahNameAr، آية $ayahNumber"
+                    } else {
+                        "تمت إزالة العلامة: $surahNameAr، آية $ayahNumber"
+                    }
+                )
+            }
+        }
+    }
+
+    fun removeBookmarkById(id: Long) {
+        viewModelScope.launch {
+            runCatching { quranRepository.removeBookmarkById(id) }
+            _uiState.update { it.copy(snackbarMessage = "تم حذف العلامة المرجعية") }
+        }
+    }
+
+    fun setQuranFontSize(sizeSp: Int) {
+        updateSettings { it.copy(quranFontSizeSp = sizeSp.coerceIn(16, 40)) }
+    }
+
+    fun setQuranFontFamily(familyId: String) {
+        val safe = if (familyId == "ibm_plex") "ibm_plex" else "amiri"
+        updateSettings { it.copy(quranFontFamilyId = safe) }
+    }
+
+    fun setShowMushafStorage(show: Boolean) {
+        _uiState.update { it.copy(showMushafStorage = show) }
+        if (show) refreshMushafStorageInfo()
+    }
+
+    fun refreshMushafStorageInfo() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dbSize = runCatching { quranRepository.getDatabaseSizeBytes() }.getOrDefault(0L)
+            val recItems = runCatching { RecitationAudioRepository.getDownloadedEntries(appContext) }
+                .getOrDefault(emptyList())
+            val recTotal = runCatching { RecitationAudioRepository.getTotalRecitationsSizeBytes(appContext) }
+                .getOrDefault(0L)
+            _uiState.update {
+                it.copy(
+                    quranDbSizeBytes = dbSize,
+                    downloadedRecitations = recItems,
+                    totalRecitationsSizeBytes = recTotal
+                )
+            }
+        }
+    }
+
+    fun toggleSurahRecitation(surahNumber: Int, surahNameAr: String) {
+        val audioState = _uiState.value.mushafAudioState
+        val qariId = _uiState.value.settings.qariId
+        if (audioState.isPlaying && audioState.activeSurahNumber == surahNumber && audioState.activeQariId == qariId) {
+            mushafAudioPlayer.stop()
+            return
+        }
+        viewModelScope.launch {
+            val (localFile, entry) = withContext(Dispatchers.IO) {
+                val manifestEntry = RecitationManifestRepository.findEntry(appContext, qariId, surahNumber)
+                val valid = RecitationAudioRepository.getValidLocalSurahFile(
+                    context = appContext,
+                    qariId = qariId,
+                    surahNumber = surahNumber,
+                    expectedSizeBytes = manifestEntry.sizeBytes,
+                    expectedSha256 = manifestEntry.sha256
+                )
+                valid to manifestEntry
+            }
+            val started = mushafAudioPlayer.playSurah(
+                context = appContext,
+                qariId = qariId,
+                surahNumber = surahNumber,
+                surahNameAr = surahNameAr,
+                localFile = localFile,
+                streamUrl = entry.audioUrl
+            )
+            if (!started) {
+                val errMsg = mushafAudioPlayer.state.value.errorMessage
+                if (!errMsg.isNullOrBlank()) {
+                    _uiState.update { it.copy(snackbarMessage = errMsg) }
+                }
+            }
+        }
+    }
+
+    fun downloadSurahRecitation(surahNumber: Int) {
+        val qariId = _uiState.value.settings.qariId
+        val entry = RecitationManifestRepository.findEntry(appContext, qariId, surahNumber)
+        if (!RecitationManifestRepository.isValidHttpsUrl(entry.audioUrl)) {
+            _uiState.update {
+                it.copy(snackbarMessage = "لا يوجد رابط HTTPS مرخّص مهيّأ لهذه التلاوة في recitation_manifest.json بعد.")
+            }
+            return
+        }
+        val wifiOnly = _uiState.value.settings.downloadOnWifiOnly
+        RecitationDownloadWorker.enqueueDownload(appContext, qariId, surahNumber, wifiOnly)
+        _uiState.update { it.copy(snackbarMessage = "تم جدولة تحميل التلاوة للاستماع دون إنترنت.") }
+    }
+
+    fun pauseSurahRecitationDownload(surahNumber: Int) {
+        RecitationAudioRepository.pauseDownload(_uiState.value.settings.qariId, surahNumber)
+    }
+
+    fun cancelSurahRecitationDownload(surahNumber: Int) {
+        RecitationDownloadWorker.cancelDownload(appContext, _uiState.value.settings.qariId, surahNumber)
+        refreshMushafStorageInfo()
+    }
+
+    fun deleteSurahRecitation(qariId: String, surahNumber: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val deleted = RecitationAudioRepository.deleteRecitation(appContext, qariId, surahNumber)
+            refreshMushafStorageInfo()
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (deleted) {
+                        "تم حذف ملف التلاوة المحلي."
+                    } else {
+                        "تعذّر حذف ملف التلاوة."
+                    }
+                )
+            }
+        }
+    }
+
+    fun deleteAllSurahRecitations() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = RecitationAudioRepository.deleteAllRecitations(appContext)
+            refreshMushafStorageInfo()
+            _uiState.update {
+                it.copy(snackbarMessage = "تم حذف $count من ملفات التلاوات المحمّلة.")
+            }
+        }
     }
 
     fun selectMushafEdition(edition: MushafEdition) {
@@ -1308,6 +1754,9 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectQari(qariId: String) {
         updateSettings { it.copy(qariId = qariId) }
+        viewModelScope.launch(Dispatchers.IO) {
+            RecitationAudioRepository.refreshLocalStates(appContext, qariId)
+        }
     }
 
     fun togglePageAudioPlayback() {

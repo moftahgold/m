@@ -15,8 +15,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 object QiblaMath {
-    private const val KAABA_LAT = 21.422487
-    private const val KAABA_LON = 39.826206
+    const val KAABA_LAT = 21.4225
+    const val KAABA_LON = 39.8262
 
     fun calculateQiblaBearing(latitude: Double, longitude: Double): Double {
         val phi1 = Math.toRadians(latitude)
@@ -38,6 +38,20 @@ object QiblaMath {
             sin(dLon / 2) * sin(dLon / 2)
         val c = 2 * atan2(sqrt(a), sqrt(1 - a))
         return earthRadiusKm * c
+    }
+
+    fun cardinalDirectionAr(bearingDeg: Double): String {
+        val normalized = ((bearingDeg % 360.0) + 360.0) % 360.0
+        return when {
+            normalized >= 337.5 || normalized < 22.5 -> "الشمال"
+            normalized < 67.5 -> "الشمال الشرقي"
+            normalized < 112.5 -> "الشرق"
+            normalized < 157.5 -> "الجنوب الشرقي"
+            normalized < 202.5 -> "الجنوب"
+            normalized < 247.5 -> "الجنوب الغربي"
+            normalized < 292.5 -> "الغرب"
+            else -> "الشمال الغربي"
+        }
     }
 
     fun calculateMagneticDeclinationDeg(
@@ -77,6 +91,15 @@ class CompassSensorMonitor(context: Context) : SensorEventListener {
     private val _needsCalibration = MutableStateFlow(false)
     val needsCalibration: StateFlow<Boolean> = _needsCalibration.asStateFlow()
 
+    private val _accuracyLevel = MutableStateFlow(SensorManager.SENSOR_STATUS_ACCURACY_HIGH)
+    val accuracyLevel: StateFlow<Int> = _accuracyLevel.asStateFlow()
+
+    val hasAccelerometer: Boolean
+        get() = accelSensor != null
+
+    val hasMagnetometer: Boolean
+        get() = magSensor != null
+
     val hasCompassSensor: Boolean
         get() = rotationSensor != null || (accelSensor != null && magSensor != null)
 
@@ -112,10 +135,12 @@ class CompassSensorMonitor(context: Context) : SensorEventListener {
             Sensor.TYPE_ROTATION_VECTOR -> {
                 runCatching {
                     val rotationMatrix = FloatArray(9)
+                    val remapped = FloatArray(9)
                     val orientation = FloatArray(3)
                     val values = if (event.values.size > 4) event.values.copyOf(4) else event.values
                     SensorManager.getRotationMatrixFromVector(rotationMatrix, values)
-                    SensorManager.getOrientation(rotationMatrix, orientation)
+                    val pitchMatrix = remapForUprightOrFlat(rotationMatrix, remapped)
+                    SensorManager.getOrientation(pitchMatrix, orientation)
                     val magDeg = ((Math.toDegrees(orientation[0].toDouble()).toFloat()) + 360f) % 360f
                     publishSmoothed(magDeg)
                 }
@@ -137,13 +162,26 @@ class CompassSensorMonitor(context: Context) : SensorEventListener {
         }
     }
 
+    private fun remapForUprightOrFlat(raw: FloatArray, out: FloatArray): FloatArray {
+        // When device is tilted strongly upright (|raw[8]| < 0.35), remap Y->Z so azimuth stays stable.
+        return if (kotlin.math.abs(raw[8]) < 0.35f &&
+            SensorManager.remapCoordinateSystem(raw, SensorManager.AXIS_X, SensorManager.AXIS_Z, out)
+        ) {
+            out
+        } else {
+            raw
+        }
+    }
+
     private fun computeFallbackOrientation() {
         if (!hasGravity || !hasMag) return
         val r = FloatArray(9)
         val i = FloatArray(9)
+        val remapped = FloatArray(9)
         if (SensorManager.getRotationMatrix(r, i, gravity, geomagnetic)) {
             val orientation = FloatArray(3)
-            SensorManager.getOrientation(r, orientation)
+            val matrix = remapForUprightOrFlat(r, remapped)
+            SensorManager.getOrientation(matrix, orientation)
             val magDeg = ((Math.toDegrees(orientation[0].toDouble()).toFloat()) + 360f) % 360f
             publishSmoothed(magDeg)
         }
@@ -162,8 +200,15 @@ class CompassSensorMonitor(context: Context) : SensorEventListener {
         _azimuthDegrees.value = next
     }
 
+    internal fun updateAccuracyForTests(accuracy: Int) {
+        _accuracyLevel.value = accuracy
+        _needsCalibration.value = accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE ||
+            accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW
+    }
+
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
         if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD || sensor?.type == Sensor.TYPE_ROTATION_VECTOR) {
+            _accuracyLevel.value = accuracy
             _needsCalibration.value = accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE ||
                 accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW
         }

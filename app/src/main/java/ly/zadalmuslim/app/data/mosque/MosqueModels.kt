@@ -1,0 +1,79 @@
+package ly.zadalmuslim.app.data.mosque
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import java.net.URLEncoder
+
+data class MosqueEntity(
+    val id: String,
+    val name: String,
+    val address: String,
+    val latitude: Double,
+    val longitude: Double,
+    val distanceMeters: Double,
+    val phone: String = "",
+    val website: String = "",
+    val sourceName: String = SOURCE_OSM_OVERPASS
+) {
+    companion object {
+        const val SOURCE_OSM_OVERPASS = "OpenStreetMap (Overpass API)"
+    }
+}
+
+enum class MosqueSearchStatus {
+    IDLE,
+    LOADING,
+    SUCCESS,
+    EMPTY,
+    NO_INTERNET,
+    STALE_CACHE,
+    LOCATION_DENIED,
+    ERROR
+}
+
+data class MosqueSearchResult(
+    val status: MosqueSearchStatus = MosqueSearchStatus.IDLE,
+    val mosques: List<MosqueEntity> = emptyList(),
+    val radiusMeters: Int = 3000,
+    val centerLatitude: Double = 0.0,
+    val centerLongitude: Double = 0.0,
+    val updatedAtMillis: Long = 0L,
+    val sourceName: String = MosqueEntity.SOURCE_OSM_OVERPASS,
+    val messageAr: String? = null,
+    val isFromCache: Boolean = false
+)
+
+object MosqueNavigationHelper {
+    fun buildDirectionsIntent(mosque: MosqueEntity): Intent {
+        val encodedName = Uri.encode(mosque.name.ifBlank { "مسجد" })
+        val geoUri = Uri.parse("geo:${mosque.latitude},${mosque.longitude}?q=${mosque.latitude},${mosque.longitude}($encodedName)")
+        return Intent(Intent.ACTION_VIEW, geoUri)
+    }
+
+    fun buildFallbackWebUrl(mosque: MosqueEntity): String {
+        val latLon = "${mosque.latitude},${mosque.longitude}"
+        val encoded = URLEncoder.encode(latLon, "UTF-8")
+        return "https://www.openstreetmap.org/?mlat=${mosque.latitude}&mlon=${mosque.longitude}#map=17/${mosque.latitude}/${mosque.longitude}&q=$encoded"
+    }
+
+    fun openMosqueDirections(context: Context, mosque: MosqueEntity): Boolean {
+        val geoIntent = buildDirectionsIntent(mosque).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val openedGeo = runCatching {
+            context.startActivity(geoIntent)
+        }.isSuccess
+        if (openedGeo) return true
+
+        val fallbackIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse(buildFallbackWebUrl(mosque))
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(fallbackIntent)
+        }.isSuccess
+    }
+}

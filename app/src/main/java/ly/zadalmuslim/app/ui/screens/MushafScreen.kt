@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
@@ -106,6 +108,8 @@ import coil.compose.SubcomposeAsyncImage
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import ly.zadalmuslim.app.data.quran.ArabicTextNormalizer
+import ly.zadalmuslim.app.data.quran.RecitationManifestEntry
 import ly.zadalmuslim.app.model.MushafEdition
 import ly.zadalmuslim.app.model.NusukCatalog
 import ly.zadalmuslim.app.ui.theme.AmiriFontFamily
@@ -116,8 +120,10 @@ import kotlin.math.roundToInt
 
 private enum class MushafSubTab(val labelAr: String) {
     PAGE("المصحف"),
+    READER("القراءة"),
     SURAHS("السور"),
     JUZS("الأجزاء"),
+    BOOKMARKS("العلامات"),
     KHATMAH("الختمة")
 }
 
@@ -132,8 +138,32 @@ fun MushafScreen(
     onMarkPageRead: () -> Unit,
     onSetKhatmahTargetDays: (Int) -> Unit,
     onResetKhatmah: () -> Unit,
-    onToggleFullscreen: () -> Unit
+    onToggleFullscreen: () -> Unit,
+    onOpenSurahInReader: (surahNumber: Int, ayahNumber: Int) -> Unit = { _, _ -> },
+    onSaveReaderProgress: (surahNumber: Int, ayahNumber: Int, page: Int, scrollIndex: Int, scrollOffset: Int) -> Unit = { _, _, _, _, _ -> },
+    onToggleAyahBookmark: (surahNumber: Int, surahNameAr: String, ayahNumber: Int, page: Int) -> Unit = { _, _, _, _ -> },
+    onDeleteAyahBookmark: (Long) -> Unit = {},
+    onSetQuranFontSize: (Int) -> Unit = {},
+    onSetQuranFontFamily: (String) -> Unit = {},
+    onToggleSurahRecitation: (surahNumber: Int, surahNameAr: String) -> Unit = { _, _ -> },
+    onDownloadSurahRecitation: (surahNumber: Int) -> Unit = {},
+    onPauseSurahRecitationDownload: (surahNumber: Int) -> Unit = {},
+    onDeleteSurahRecitation: (qariId: String, surahNumber: Int) -> Unit = { _, _ -> },
+    onDeleteAllSurahRecitations: () -> Unit = {},
+    onSetShowMushafStorage: (Boolean) -> Unit = {}
 ) {
+    if (state.showMushafStorage) {
+        MushafStorageScreen(
+            quranDbSizeBytes = state.quranDbSizeBytes,
+            totalRecitationsSizeBytes = state.totalRecitationsSizeBytes,
+            downloadedRecitations = state.downloadedRecitations,
+            onDeleteRecitation = onDeleteSurahRecitation,
+            onDeleteAllRecitations = onDeleteAllSurahRecitations,
+            onBack = { onSetShowMushafStorage(false) }
+        )
+        return
+    }
+
     var subTab by remember { mutableStateOf(MushafSubTab.PAGE) }
     var showJumpDialog by remember { mutableStateOf(false) }
 
@@ -229,6 +259,16 @@ fun MushafScreen(
                         )
                     }
                     IconButton(
+                        onClick = { onSetShowMushafStorage(true) },
+                        modifier = Modifier.testTag("mushaf_open_storage_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Storage,
+                            contentDescription = "إدارة تخزين المصحف والتلاوات",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
                         onClick = onSaveBookmark,
                         modifier = Modifier.testTag("mushaf_save_bookmark_btn")
                     ) {
@@ -245,17 +285,18 @@ fun MushafScreen(
                 }
             }
 
-            // Segmented switch: Page / Surahs / Juzs / Khatmah
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                MushafSubTab.entries.forEachIndexed { index, tab ->
-                    SegmentedButton(
+            // Scrollable sub-tab chips: Page / Reader / Surahs / Juzs / Bookmarks / Khatmah
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(MushafSubTab.entries, key = { it.name }) { tab ->
+                    FilterChip(
                         selected = subTab == tab,
                         onClick = { subTab = tab },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = MushafSubTab.entries.size),
+                        label = { Text(tab.labelAr, style = MaterialTheme.typography.labelLarge) },
                         modifier = Modifier.testTag("mushaf_subtab_${tab.name.lowercase()}")
-                    ) {
-                        Text(tab.labelAr, style = MaterialTheme.typography.labelLarge)
-                    }
+                    )
                 }
             }
 
@@ -280,11 +321,83 @@ fun MushafScreen(
                     Spacer(modifier = Modifier.height(84.dp))
                 }
 
+            MushafSubTab.READER -> {
+                val activeSurah = state.surahList.firstOrNull { it.number == state.activeReaderSurahNumber }
+                    ?: state.surahList.first()
+                QuranTextReaderTab(
+                    surah = activeSurah,
+                    surahList = state.surahList,
+                    ayahs = state.activeReaderAyahs,
+                    targetAyah = state.activeReaderTargetAyah,
+                    sourceMeta = state.quranSourceMeta,
+                    bookmarks = state.quranBookmarks,
+                    fontSizeSp = state.settings.quranFontSizeSp,
+                    fontFamilyId = state.settings.quranFontFamilyId,
+                    audioState = state.mushafAudioState,
+                    onChangeFontSize = onSetQuranFontSize,
+                    onChangeFontFamily = onSetQuranFontFamily,
+                    onJumpToSurahAyah = { sNum, aNum -> onOpenSurahInReader(sNum, aNum) },
+                    onToggleBookmark = onToggleAyahBookmark,
+                    onSaveProgress = onSaveReaderProgress,
+                    onToggleSurahAudio = onToggleSurahRecitation,
+                    onOpenPageViewer = { subTab = MushafSubTab.PAGE },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
             MushafSubTab.SURAHS -> {
+                // Resume last reading position card
+                state.readingProgress?.let { progress ->
+                    val resumeSurahName = state.surahList
+                        .firstOrNull { it.number == progress.surahNumber }?.nameAr
+                        ?: "سورة ${progress.surahNumber}"
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                if (state.quranSourceMeta.isLoaded) {
+                                    onOpenSurahInReader(progress.surahNumber, progress.ayahNumber)
+                                    subTab = MushafSubTab.READER
+                                } else {
+                                    onGoToPage(progress.page.coerceIn(1, 604))
+                                    subTab = MushafSubTab.PAGE
+                                }
+                            }
+                            .testTag("mushaf_resume_reading_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "متابعة آخر موضع قراءة",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "$resumeSurahName • آية ${progress.ayahNumber} • ص ${progress.page}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.MenuBook,
+                                contentDescription = "متابعة القراءة",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = state.surahSearchQuery,
                     onValueChange = onSearchQueryChange,
-                    placeholder = { Text("ابحث عن سورة بالاسم أو الرقم...") },
+                    placeholder = { Text("ابحث عن سورة أو آية (بدون تشكيل)...") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
@@ -296,8 +409,13 @@ fun MushafScreen(
                 val filtered = remember(state.surahList, state.surahSearchQuery) {
                     val q = state.surahSearchQuery.trim()
                     if (q.isEmpty()) state.surahList
-                    else state.surahList.filter {
-                        it.nameAr.contains(q) || it.number.toString() == q
+                    else {
+                        val normQ = ArabicTextNormalizer.normalize(q)
+                        state.surahList.filter {
+                            ArabicTextNormalizer.normalize(it.nameAr).contains(normQ) ||
+                                it.nameAr.contains(q) ||
+                                it.number.toString() == q
+                        }
                     }
                 }
 
@@ -306,7 +424,54 @@ fun MushafScreen(
                     contentPadding = PaddingValues(bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (state.ayahSearchHits.isNotEmpty()) {
+                        item(key = "ayah_hits_header") {
+                            Text(
+                                text = "نتائج الآيات (${state.ayahSearchHits.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                        items(state.ayahSearchHits, key = { "ayah_${it.globalNumber}" }) { hit ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        onOpenSurahInReader(hit.surahNumber, hit.numberInSurah)
+                                        subTab = MushafSubTab.READER
+                                    }
+                                    .testTag("ayah_search_hit_${hit.surahNumber}_${hit.numberInSurah}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "${hit.surahNameAr} — آية ${hit.numberInSurah}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = hit.text,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = AmiriFontFamily),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     items(filtered, key = { it.number }) { surah ->
+                        val recKey = RecitationManifestEntry.makeKey(state.settings.qariId, surah.number)
+                        val recState = state.recitationDownloadStates[recKey]
+                        val isPlayingThisSurah = state.mushafAudioState.isPlaying &&
+                            state.mushafAudioState.activeSurahNumber == surah.number &&
+                            state.mushafAudioState.activeQariId == state.settings.qariId
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -315,23 +480,29 @@ fun MushafScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable {
-                                    onGoToPage(surah.startPage)
-                                    subTab = MushafSubTab.PAGE
+                                    if (state.quranSourceMeta.isLoaded) {
+                                        onOpenSurahInReader(surah.number, 1)
+                                        subTab = MushafSubTab.READER
+                                    } else {
+                                        onGoToPage(surah.startPage)
+                                        subTab = MushafSubTab.PAGE
+                                    }
                                 }
                                 .testTag("surah_item_${surah.number}")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
+                                    modifier = Modifier.weight(1f),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(38.dp)
+                                            .size(36.dp)
                                             .background(
                                                 MaterialTheme.colorScheme.primaryContainer,
                                                 RoundedCornerShape(10.dp)
@@ -350,27 +521,29 @@ fun MushafScreen(
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontFamily = AmiriFontFamily,
                                                 fontWeight = FontWeight.Bold
-                                            )
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${surah.revelationTypeAr} • ${surah.ayahsCount} آية",
+                                            text = "${surah.revelationTypeAr} • ${surah.ayahsCount} آية • ص ${surah.startPage}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
 
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer
-                                ) {
-                                    Text(
-                                        text = "ص ${surah.startPage}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
+                                SurahRecitationActions(
+                                    surahNumber = surah.number,
+                                    isPlayingThisSurah = isPlayingThisSurah,
+                                    downloadState = recState,
+                                    onPlayToggle = { onToggleSurahRecitation(surah.number, surah.nameAr) },
+                                    onDownload = { onDownloadSurahRecitation(surah.number) },
+                                    onPause = { onPauseSurahRecitationDownload(surah.number) },
+                                    onDelete = { onDeleteSurahRecitation(state.settings.qariId, surah.number) }
+                                )
                             }
                         }
                     }
@@ -418,6 +591,23 @@ fun MushafScreen(
                         }
                     }
                 }
+            }
+
+            MushafSubTab.BOOKMARKS -> {
+                QuranBookmarksTab(
+                    bookmarks = state.quranBookmarks,
+                    onOpenBookmark = { bm ->
+                        if (state.quranSourceMeta.isLoaded) {
+                            onOpenSurahInReader(bm.surahNumber, bm.ayahNumber)
+                            subTab = MushafSubTab.READER
+                        } else {
+                            onGoToPage(bm.page.coerceIn(1, 604))
+                            subTab = MushafSubTab.PAGE
+                        }
+                    },
+                    onDeleteBookmark = onDeleteAyahBookmark,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             MushafSubTab.KHATMAH -> {

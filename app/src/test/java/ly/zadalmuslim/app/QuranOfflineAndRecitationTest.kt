@@ -1,0 +1,519 @@
+package ly.zadalmuslim.app
+
+import android.app.AlarmManager
+import android.app.Application
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import ly.zadalmuslim.app.data.quran.QuranDatabase
+import ly.zadalmuslim.app.data.quran.QuranRepository
+import ly.zadalmuslim.app.data.quran.RecitationAudioRepository
+import ly.zadalmuslim.app.data.quran.RecitationDownloadResult
+import ly.zadalmuslim.app.data.quran.RecitationDownloadStatus
+import ly.zadalmuslim.app.data.quran.RecitationManifest
+import ly.zadalmuslim.app.data.quran.RecitationManifestEntry
+import ly.zadalmuslim.app.data.quran.RecitationManifestRepository
+import ly.zadalmuslim.app.model.PrayerKey
+import ly.zadalmuslim.app.nativealarm.AlarmScheduler
+import ly.zadalmuslim.app.util.AdhanAudioCache
+import ly.zadalmuslim.app.util.MushafPageAudioPlayer
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
+import org.robolectric.shadows.ShadowMediaPlayer
+import org.robolectric.shadows.util.DataSource
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class QuranOfflineAndRecitationTest {
+
+    private lateinit var context: Application
+    private lateinit var db: QuranDatabase
+    private lateinit var repo: QuranRepository
+    private lateinit var dbFile: File
+    private lateinit var alarmManager: AlarmManager
+    private lateinit var shadowAlarmManager: ShadowAlarmManager
+
+    private val defaultTestTimings = mapOf(
+        PrayerKey.FAJR to "05:00",
+        PrayerKey.SUNRISE to "06:30",
+        PrayerKey.DHUHR to "12:30",
+        PrayerKey.ASR to "15:45",
+        PrayerKey.MAGHRIB to "18:15",
+        PrayerKey.ISHA to "19:45"
+    )
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        RecitationManifestRepository.resetCacheForTests()
+        RecitationAudioRepository.resetForTests()
+        QuranRepository.resetForTests()
+        QuranDatabase.resetForTests()
+        ShadowMediaPlayer.resetStaticState()
+
+        dbFile = context.getDatabasePath("test_zad_quran.db")
+        if (dbFile.exists()) dbFile.delete()
+        File(dbFile.path + "-wal").delete()
+        File(dbFile.path + "-shm").delete()
+
+        RecitationAudioRepository.rootDir(context).deleteRecursively()
+
+        db = createFileBackedDb()
+        repo = QuranRepository(context, db)
+
+        alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        shadowAlarmManager = shadowOf(alarmManager)
+    }
+
+    @After
+    fun tearDown() {
+        runCatching { db.close() }
+        QuranRepository.resetForTests()
+        QuranDatabase.resetForTests()
+        RecitationAudioRepository.resetForTests()
+        RecitationManifestRepository.resetCacheForTests()
+        ShadowMediaPlayer.resetStaticState()
+        RecitationAudioRepository.rootDir(context).deleteRecursively()
+        dbFile.delete()
+        File(dbFile.path + "-wal").delete()
+        File(dbFile.path + "-shm").delete()
+    }
+
+    private fun createFileBackedDb(): QuranDatabase =
+        Room.databaseBuilder(context, QuranDatabase::class.java, dbFile.name)
+            .allowMainThreadQueries()
+            .build()
+
+    private fun sha256(bytes: ByteArray): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        return md.digest(bytes).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sampleTestQuranJson(): String = """
+        {
+          "source": "Unit Test Fixture",
+          "license": "Test Only - Not Bundled",
+          "surahs": [
+            {
+              "number": 1,
+              "nameAr": "سورة الفاتحة",
+              "revelationTypeAr": "مكية",
+              "ayahsCount": 2,
+              "startPage": 1,
+              "ayahs": [
+                { "numberInSurah": 1, "globalNumber": 1, "text": "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ", "page": 1, "juz": 1, "hizb": 1 },
+                { "numberInSurah": 2, "globalNumber": 2, "text": "الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ", "page": 1, "juz": 1, "hizb": 1 }
+              ]
+            },
+            {
+              "number": 112,
+              "nameAr": "سورة الإخلاص",
+              "revelationTypeAr": "مكية",
+              "ayahsCount": 2,
+              "startPage": 604,
+              "ayahs": [
+                { "numberInSurah": 1, "globalNumber": 6222, "text": "قُلْ هُوَ اللَّهُ أَحَدٌ", "page": 604, "juz": 30, "hizb": 60 },
+                { "numberInSurah": 2, "globalNumber": 6223, "text": "اللَّهُ الصَّمَدُ", "page": 604, "juz": 30, "hizb": 60 }
+              ]
+            }
+          ]
+        }
+    """.trimIndent()
+
+    private fun countRealPrayerAlarms(): Int = shadowAlarmManager.scheduledAlarms.count { alarm ->
+        val intent = shadowOf(alarm.operation).savedIntent
+        intent?.action == AlarmScheduler.ACTION_PRAYER_ADHAN &&
+            !intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_TEST, false)
+    }
+
+    // 1. Open Mushaf offline
+    @Test
+    fun test01_openMushafOfflineSeedsSurahsWithoutNetwork() {
+        runBlocking {
+            RecitationAudioRepository.networkCheckOverride = { false }
+            val meta = repo.ensureInitialized()
+            val surahs = repo.surahsFlow.first()
+            assertEquals(114, surahs.size)
+            assertFalse(meta.isLoaded)
+        }
+    }
+
+    // 2. Display Ayah text from local Room storage
+    @Test
+    fun test02_displayAyahTextFromLocalRoomStorage() {
+        runBlocking {
+            repo.ensureInitialized()
+            val meta = repo.importQuranTextJson(sampleTestQuranJson())
+            assertTrue(meta.isLoaded)
+            assertEquals(4, meta.ayahCount)
+            val ayahs = repo.getAyahsBySurah(1)
+            assertEquals(2, ayahs.size)
+            assertTrue(ayahs[0].text.contains("الرَّحِيمِ"))
+            assertEquals(2, ayahs[1].numberInSurah)
+        }
+    }
+
+    // 3. Search Surah offline (diacritic-insensitive and by number)
+    @Test
+    fun test03_searchSurahOfflineNormalizedAndByNumber() {
+        runBlocking {
+            repo.ensureInitialized()
+            val byPlain = repo.searchSurahsOffline("الاخلاص")
+            assertTrue(byPlain.any { it.number == 112 })
+            val byNumber = repo.searchSurahsOffline("112")
+            assertEquals(1, byNumber.size)
+            assertEquals(112, byNumber.first().number)
+        }
+    }
+
+    // 4. Search Ayah offline (diacritic-insensitive)
+    @Test
+    fun test04_searchAyahOfflineNormalized() {
+        runBlocking {
+            repo.ensureInitialized()
+            repo.importQuranTextJson(sampleTestQuranJson())
+            val hits = repo.searchAyahsOffline("الحمد لله")
+            assertEquals(1, hits.size)
+            assertEquals(1, hits.first().surahNumber)
+            assertEquals(2, hits.first().numberInSurah)
+        }
+    }
+
+    // 5. Save last reading position
+    @Test
+    fun test05_saveLastReadingPosition() {
+        runBlocking {
+            repo.ensureInitialized()
+            repo.saveReadingProgress(surahNumber = 18, ayahNumber = 10, page = 294, scrollIndex = 9, scrollOffset = 42)
+            val saved = repo.getReadingProgress()
+            assertNotNull(saved)
+            assertEquals(18, saved?.surahNumber)
+            assertEquals(10, saved?.ayahNumber)
+            assertEquals(294, saved?.page)
+            assertEquals(9, saved?.scrollIndex)
+            assertEquals(42, saved?.scrollOffset)
+        }
+    }
+
+    // 6. Restore last reading position after reopening DB
+    @Test
+    fun test06_restoreLastReadingPositionAfterReopeningDb() {
+        runBlocking {
+            repo.ensureInitialized()
+            repo.saveReadingProgress(surahNumber = 36, ayahNumber = 5, page = 440, scrollIndex = 4, scrollOffset = 18)
+            db.close()
+
+            db = createFileBackedDb()
+            repo = QuranRepository(context, db)
+            val restored = repo.getReadingProgress()
+            assertNotNull(restored)
+            assertEquals(36, restored?.surahNumber)
+            assertEquals(5, restored?.ayahNumber)
+            assertEquals(440, restored?.page)
+            assertEquals(4, restored?.scrollIndex)
+            assertEquals(18, restored?.scrollOffset)
+        }
+    }
+
+    // 7. Add bookmark
+    @Test
+    fun test07_addBookmark() {
+        runBlocking {
+            repo.ensureInitialized()
+            val id = repo.addBookmark(surahNumber = 2, surahNameAr = "سورة البقرة", ayahNumber = 255, page = 42)
+            assertTrue(id > 0L)
+            val all = repo.getAllBookmarks()
+            assertEquals(1, all.size)
+            assertEquals(255, all.first().ayahNumber)
+        }
+    }
+
+    // 8. Remove bookmark
+    @Test
+    fun test08_removeBookmark() {
+        runBlocking {
+            repo.ensureInitialized()
+            val id = repo.addBookmark(surahNumber = 18, surahNameAr = "سورة الكهف", ayahNumber = 1, page = 293)
+            repo.removeBookmarkById(id)
+            assertTrue(repo.getAllBookmarks().isEmpty())
+        }
+    }
+
+    // 9. Bookmarks persist after closing and reopening DB
+    @Test
+    fun test09_bookmarksPersistAfterReopeningDb() {
+        runBlocking {
+            repo.ensureInitialized()
+            repo.addBookmark(surahNumber = 67, surahNameAr = "سورة الملك", ayahNumber = 3, page = 562)
+            db.close()
+
+            db = createFileBackedDb()
+            repo = QuranRepository(context, db)
+            val all = repo.getAllBookmarks()
+            assertEquals(1, all.size)
+            assertEquals(67, all.first().surahNumber)
+            assertEquals(3, all.first().ayahNumber)
+        }
+    }
+
+    // 10. Opening Mushaf triggers zero recitation downloads/HTTP requests
+    @Test
+    fun test10_openingMushafTriggersZeroRecitationDownloads() {
+        runBlocking {
+            val httpCalls = AtomicInteger(0)
+            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    httpCalls.incrementAndGet()
+                    throw IOException("Unexpected network call")
+                }).build()
+
+            repo.ensureInitialized()
+            RecitationAudioRepository.refreshLocalStates(context, "ar.alafasy")
+            assertEquals(0, httpCalls.get())
+        }
+    }
+
+    // 11. Play valid local recitation file offline via MushafPageAudioPlayer
+    @Test
+    fun test11_playValidLocalRecitationOffline() {
+        val qariId = "ar.alafasy"
+        val validBytes = ByteArray(10_240) { (it % 127).toByte() }
+        val expectedSha = sha256(validBytes)
+        val entry = RecitationManifestEntry(
+            qariId = qariId,
+            surahNumber = 1,
+            fileName = "surah_001.mp3",
+            audioUrl = null,
+            sizeBytes = validBytes.size.toLong(),
+            sha256 = expectedSha
+        )
+        RecitationManifestRepository.testOverrideManifest = RecitationManifest(entries = listOf(entry))
+
+        val target = RecitationAudioRepository.getTargetFile(context, qariId, 1)
+        target.parentFile?.mkdirs()
+        target.writeBytes(validBytes)
+
+        val mediaInfo = ShadowMediaPlayer.MediaInfo(60_000, 0)
+        ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(target.absolutePath), mediaInfo)
+
+        val localFile = RecitationAudioRepository.getValidLocalSurahFile(context, qariId, 1)
+        assertNotNull(localFile)
+
+        val player = MushafPageAudioPlayer().apply {
+            networkCheckOverride = { false }
+        }
+        val started = player.playSurah(
+            context = context,
+            qariId = qariId,
+            surahNumber = 1,
+            surahNameAr = "سورة الفاتحة",
+            localFile = localFile,
+            streamUrl = null
+        )
+        assertTrue(started)
+        assertTrue(player.state.value.isPlaying)
+        assertEquals(MushafPageAudioPlayer.SOURCE_LOCAL_OFFLINE, player.state.value.source)
+        player.stop()
+    }
+
+    // 12. Reject incomplete/truncated recitation file
+    @Test
+    fun test12_rejectIncompleteOrTruncatedRecitationFile() {
+        val qariId = "ar.alafasy"
+        val entry = RecitationManifestEntry(
+            qariId = qariId,
+            surahNumber = 1,
+            fileName = "surah_001.mp3",
+            sizeBytes = 12_000L,
+            sha256 = ""
+        )
+        RecitationManifestRepository.testOverrideManifest = RecitationManifest(entries = listOf(entry))
+        val target = RecitationAudioRepository.getTargetFile(context, qariId, 1)
+        target.parentFile?.mkdirs()
+        target.writeBytes(ByteArray(500) { 1 }) // truncated
+
+        assertNull(RecitationAudioRepository.getValidLocalSurahFile(context, qariId, 1))
+        assertFalse(RecitationAudioRepository.isValidLocalRecitationFile(target, entry.sizeBytes))
+    }
+
+    // 13. Handle recitation download failure cleanly
+    @Test
+    fun test13_handleRecitationDownloadFailureCleanly() {
+        runBlocking {
+            val entry = RecitationManifestEntry(
+                qariId = "ar.alafasy",
+                surahNumber = 112,
+                audioUrl = "https://example.org/quran/112.mp3",
+                sizeBytes = 8192L
+            )
+            RecitationAudioRepository.networkCheckOverride = { true }
+            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(503)
+                        .message("Service Unavailable")
+                        .body("down".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }).build()
+
+            val result = RecitationAudioRepository.downloadSurah(context, entry)
+            assertTrue(result is RecitationDownloadResult.Failure)
+            assertTrue((result as RecitationDownloadResult.Failure).retryable)
+            assertEquals(
+                RecitationDownloadStatus.FAILED,
+                RecitationAudioRepository.downloadStates.value[entry.key]?.status
+            )
+        }
+    }
+
+    // 14. Delete .part temp file on integrity/SHA-256 failure
+    @Test
+    fun test14_deletePartTempFileOnIntegrityFailure() {
+        runBlocking {
+            val badBytes = ByteArray(9000) { 9 }
+            val entry = RecitationManifestEntry(
+                qariId = "ar.alafasy",
+                surahNumber = 113,
+                audioUrl = "https://example.org/quran/113.mp3",
+                sizeBytes = badBytes.size.toLong(),
+                sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+            )
+            RecitationAudioRepository.networkCheckOverride = { true }
+            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "audio/mpeg")
+                        .body(badBytes.toResponseBody("audio/mpeg".toMediaType()))
+                        .build()
+                }).build()
+
+            val result = RecitationAudioRepository.downloadSurah(context, entry)
+            assertTrue(result is RecitationDownloadResult.Failure)
+            assertFalse(RecitationAudioRepository.getPartFile(context, entry.qariId, entry.surahNumber).exists())
+            assertFalse(RecitationAudioRepository.getTargetFile(context, entry.qariId, entry.surahNumber).exists())
+        }
+    }
+
+    // 15. Preserve old valid recitation file when update fails or mismatches SHA-256
+    @Test
+    fun test15_preserveOldValidRecitationFileWhenUpdateFails() {
+        runBlocking {
+            val oldBytes = ByteArray(9000) { 7 }
+            val oldSha = sha256(oldBytes)
+            val badNewBytes = ByteArray(9000) { 3 }
+            val entry = RecitationManifestEntry(
+                qariId = "ar.alafasy",
+                surahNumber = 114,
+                audioUrl = "https://example.org/quran/114.mp3",
+                sizeBytes = oldBytes.size.toLong(),
+                sha256 = oldSha
+            )
+            RecitationManifestRepository.testOverrideManifest = RecitationManifest(entries = listOf(entry))
+            val target = RecitationAudioRepository.getTargetFile(context, entry.qariId, entry.surahNumber)
+            target.parentFile?.mkdirs()
+            target.writeBytes(oldBytes)
+
+            RecitationAudioRepository.networkCheckOverride = { true }
+            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "audio/mpeg")
+                        .body(badNewBytes.toResponseBody("audio/mpeg".toMediaType()))
+                        .build()
+                }).build()
+
+            val result = RecitationAudioRepository.downloadSurah(context, entry, forceRedownload = true)
+            assertTrue(result is RecitationDownloadResult.Failure)
+            assertTrue(target.exists())
+            assertEquals(oldSha, AdhanAudioCache.computeSha256(target))
+            assertFalse(RecitationAudioRepository.getPartFile(context, entry.qariId, entry.surahNumber).exists())
+        }
+    }
+
+    // 16. Recitation download failure does not affect scheduled prayer alarms (35 real alarms remain)
+    @Test
+    fun test16_recitationDownloadFailureDoesNotAffectPrayerAlarms() {
+        runBlocking {
+            AlarmScheduler.rescheduleAll(context, defaultTestTimings)
+            val beforeCount = countRealPrayerAlarms()
+            assertEquals(35, beforeCount)
+
+            val entry = RecitationManifestEntry(
+                qariId = "ar.alafasy",
+                surahNumber = 18,
+                audioUrl = "https://example.org/quran/18.mp3",
+                sizeBytes = 10_000L
+            )
+            RecitationAudioRepository.networkCheckOverride = { true }
+            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { throw IOException("Network dropped") })
+                .build()
+
+            val result = RecitationAudioRepository.downloadSurah(context, entry)
+            assertTrue(result is RecitationDownloadResult.Failure)
+            assertEquals(35, countRealPrayerAlarms())
+        }
+    }
+
+    // 17. Opening Mushaf or playing recitation does not alter AlarmScheduler scheduled alarms
+    @Test
+    fun test17_openingMushafOrPlayingRecitationPreservesPrayerAlarms() {
+        runBlocking {
+            AlarmScheduler.rescheduleAll(context, defaultTestTimings)
+            val beforeCount = countRealPrayerAlarms()
+            assertEquals(35, beforeCount)
+
+            repo.ensureInitialized()
+            repo.importQuranTextJson(sampleTestQuranJson())
+            repo.saveReadingProgress(1, 1, 1)
+            repo.addBookmark(1, "سورة الفاتحة", 2, 1)
+
+            val validBytes = ByteArray(10_240) { 5 }
+            val target = RecitationAudioRepository.getTargetFile(context, "ar.alafasy", 1)
+            target.parentFile?.mkdirs()
+            target.writeBytes(validBytes)
+            ShadowMediaPlayer.addMediaInfo(
+                DataSource.toDataSource(target.absolutePath),
+                ShadowMediaPlayer.MediaInfo(30_000, 0)
+            )
+            val player = MushafPageAudioPlayer().apply { networkCheckOverride = { false } }
+            assertTrue(player.playSurah(context, "ar.alafasy", 1, "سورة الفاتحة", target, null))
+            player.stop()
+
+            assertEquals(35, countRealPrayerAlarms())
+        }
+    }
+}

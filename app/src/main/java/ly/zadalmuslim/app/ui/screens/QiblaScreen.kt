@@ -49,11 +49,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.FilterChip
 import ly.zadalmuslim.app.model.CityPreset
 import ly.zadalmuslim.app.ui.components.LocationPickerDialog
+import ly.zadalmuslim.app.util.QiblaMath
 import ly.zadalmuslim.app.viewmodel.NusukUiState
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private enum class QiblaSubTab(val labelAr: String) {
+    QIBLA("اتجاه القبلة"),
+    MOSQUES("المساجد القريبة")
+}
 
 @Composable
 fun QiblaScreen(
@@ -61,9 +68,14 @@ fun QiblaScreen(
     onRefreshGps: () -> Unit,
     onSelectCity: (CityPreset) -> Unit,
     onSearchLocationQuery: (String) -> Unit,
-    onSelectCustomLocation: (nameAr: String, latitude: Double, longitude: Double) -> Unit
+    onSelectCustomLocation: (nameAr: String, latitude: Double, longitude: Double) -> Unit,
+    onSelectMosqueRadius: (Int) -> Unit = {},
+    onRefreshMosques: (forceRefresh: Boolean) -> Unit = {},
+    onClearSavedLocation: () -> Unit = {},
+    onUseSavedLocation: () -> Unit = {}
 ) {
     var showLocationDialog by remember { mutableStateOf(false) }
+    var activeSubTab by remember { mutableStateOf(QiblaSubTab.QIBLA) }
 
     val heading = state.compassAzimuthDeg ?: 0f
     val dialRotation by animateFloatAsState(
@@ -90,10 +102,39 @@ fun QiblaScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = "اتجاه القبلة المشرفة",
+            text = "القبلة والمساجد القريبة",
             style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
         )
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+        ) {
+            QiblaSubTab.entries.forEach { tab ->
+                FilterChip(
+                    selected = activeSubTab == tab,
+                    onClick = { activeSubTab = tab },
+                    label = { Text(tab.labelAr) },
+                    modifier = Modifier.testTag("qibla_subtab_${tab.name.lowercase()}")
+                )
+            }
+        }
+
+        if (activeSubTab == QiblaSubTab.MOSQUES) {
+            NearbyMosquesSection(
+                result = state.mosqueSearchResult,
+                cityNameAr = state.settings.cityNameAr,
+                hasSavedGpsLocation = state.locationState.lastValidLocation != null,
+                lastGpsUpdatedAtMillis = state.locationState.lastValidLocation?.updatedAtMillis ?: 0L,
+                lastGpsAccuracyMeters = state.locationState.lastValidLocation?.accuracyMeters,
+                onSelectRadius = onSelectMosqueRadius,
+                onRefresh = onRefreshMosques,
+                onClearSavedLocation = onClearSavedLocation
+            )
+            return@Column
+        }
+
+        val cardinalAr = QiblaMath.cardinalDirectionAr(state.qiblaBearingDeg)
         Surface(
             shape = RoundedCornerShape(50),
             color = if (aligned) {
@@ -115,9 +156,9 @@ fun QiblaScreen(
                 )
                 Text(
                     text = when {
-                        !state.hasCompassSensor -> "بوصلة الجهاز غير متوفرة — الزاوية المحددة ${state.qiblaBearingDeg.roundToInt()}° شرق الشمال"
-                        aligned -> "أنت الآن باتجاه القبلة تماماً"
-                        else -> "أدر الهاتف أفقياً حتى تتطابق الإبرة مع الكعبة"
+                        !state.hasCompassSensor -> "بوصلة الجهاز غير متوفرة — اتجاه القبلة: $cardinalAr (${state.qiblaBearingDeg.roundToInt()}° من الشمال)"
+                        aligned -> "أنت الآن باتجاه القبلة تماماً ($cardinalAr)"
+                        else -> "أدر الهاتف أفقياً أو عمودياً نحو $cardinalAr حتى تتطابق الإبرة مع الكعبة"
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = if (aligned) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
@@ -259,9 +300,9 @@ fun QiblaScreen(
                     val declAbs = abs(state.magneticDeclinationDeg).roundToInt()
                     val declText = if (declAbs > 0) {
                         val dir = if (state.magneticDeclinationDeg >= 0f) "شرقاً" else "غرباً"
-                        "الشمال الحقيقي (تصحيح $declAbs° $dir)"
+                        "$cardinalAr • تصحيح $declAbs° $dir"
                     } else {
-                        "من الشمال الحقيقي"
+                        "$cardinalAr من الشمال الحقيقي"
                     }
                     Text(
                         text = declText,
@@ -331,7 +372,22 @@ fun QiblaScreen(
         ) {
             Icon(Icons.Rounded.TravelExplore, contentDescription = null)
             Spacer(modifier = Modifier.size(8.dp))
-            Text("بحث عن مدينة أو موقع آخر / خرائط")
+            Text("استخدام المدينة المختارة أو بحث يدوي")
+        }
+
+        if (state.locationState.lastValidLocation != null && !state.settings.isGpsActive) {
+            OutlinedButton(
+                onClick = onUseSavedLocation,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("qibla_use_saved_location_btn"),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Icon(Icons.Rounded.MyLocation, contentDescription = null)
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("استخدام آخر موقع محفوظ")
+            }
         }
 
         AnimatedVisibility(visible = !state.gpsStatusMessage.isNullOrBlank()) {

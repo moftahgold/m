@@ -152,6 +152,9 @@ data class MushafAudioState(
     val totalAyahs: Int = 0,
     val currentSurahName: String = "",
     val currentAyahNumber: Int = 0,
+    val activeSurahNumber: Int? = null,
+    val activeQariId: String? = null,
+    val source: String = "",
     val errorMessage: String? = null
 )
 
@@ -160,8 +163,141 @@ class MushafPageAudioPlayer {
     private var queue: List<PageAyahAudioItem> = emptyList()
     private var currentQariId: String = "ar.alafasy"
 
+    @Volatile
+    internal var networkCheckOverride: ((Context) -> Boolean)? = null
+
     private val _state = MutableStateFlow(MushafAudioState())
     val state: StateFlow<MushafAudioState> = _state.asStateFlow()
+
+    /**
+     * Local-first surah playback.
+     * Plays a verified local MP3 completely offline when [localFile] is valid.
+     * Only streams over HTTPS when no local file exists, [streamUrl] is HTTPS, and device is online.
+     * Never triggers automatic downloads.
+     */
+    fun playSurah(
+        context: Context,
+        qariId: String,
+        surahNumber: Int,
+        surahNameAr: String,
+        localFile: java.io.File?,
+        streamUrl: String?
+    ): Boolean {
+        stop()
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
+        // 1. Local-first offline playback
+        if (localFile != null && localFile.exists() && localFile.isFile && localFile.length() > 0L) {
+            val startedLocal = runCatching {
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(attrs)
+                    setDataSource(localFile.absolutePath)
+                    setOnCompletionListener { completed ->
+                        if (mediaPlayer === completed) stop()
+                    }
+                    setOnErrorListener { errored, _, _ ->
+                        if (mediaPlayer === errored) {
+                            _state.value = MushafAudioState(
+                                isPlaying = false,
+                                isLoading = false,
+                                activeSurahNumber = surahNumber,
+                                activeQariId = qariId,
+                                currentSurahName = surahNameAr,
+                                errorMessage = "تعذّر تشغيل الملف المحلي للتلاوة."
+                            )
+                            releasePlayerOnly()
+                        }
+                        true
+                    }
+                    prepare()
+                    start()
+                }
+                mediaPlayer = mp
+                _state.value = MushafAudioState(
+                    isPlaying = true,
+                    isLoading = false,
+                    currentSurahName = surahNameAr,
+                    activeSurahNumber = surahNumber,
+                    activeQariId = qariId,
+                    source = SOURCE_LOCAL_OFFLINE
+                )
+            }.isSuccess
+            if (startedLocal) return true
+        }
+
+        // 2. Optional HTTPS streaming only when explicitly triggered & online
+        val validHttps = !streamUrl.isNullOrBlank() && AdhanAudioCache.isHttpsUrl(streamUrl)
+        val isOnline = networkCheckOverride?.invoke(context) ?: AdhanAudioCache.isNetworkConnected(context)
+        if (!validHttps || !isOnline) {
+            _state.value = MushafAudioState(
+                isPlaying = false,
+                isLoading = false,
+                currentSurahName = surahNameAr,
+                activeSurahNumber = surahNumber,
+                activeQariId = qariId,
+                errorMessage = if (!validHttps) {
+                    "التلاوة غير محمّلة ولا يوجد رابط HTTPS مرخّص مهيّأ لها."
+                } else {
+                    "التلاوة غير محمّلة ولا يوجد اتصال بالإنترنت."
+                }
+            )
+            return false
+        }
+
+        _state.value = MushafAudioState(
+            isPlaying = true,
+            isLoading = true,
+            currentSurahName = surahNameAr,
+            activeSurahNumber = surahNumber,
+            activeQariId = qariId,
+            source = SOURCE_ONLINE_STREAM
+        )
+        return runCatching {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(attrs)
+                setDataSource(streamUrl)
+                setOnPreparedListener { prepared ->
+                    if (mediaPlayer !== prepared) return@setOnPreparedListener
+                    _state.value = _state.value.copy(isLoading = false, isPlaying = true)
+                    prepared.start()
+                }
+                setOnCompletionListener { completed ->
+                    if (mediaPlayer === completed) stop()
+                }
+                setOnErrorListener { errored, _, _ ->
+                    if (mediaPlayer === errored) {
+                        _state.value = MushafAudioState(
+                            isPlaying = false,
+                            isLoading = false,
+                            currentSurahName = surahNameAr,
+                            activeSurahNumber = surahNumber,
+                            activeQariId = qariId,
+                            errorMessage = "تعذّر بث التلاوة عبر الإنترنت."
+                        )
+                        releasePlayerOnly()
+                    }
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = mp
+            true
+        }.getOrElse {
+            _state.value = MushafAudioState(
+                isPlaying = false,
+                isLoading = false,
+                currentSurahName = surahNameAr,
+                activeSurahNumber = surahNumber,
+                activeQariId = qariId,
+                errorMessage = "تعذّر تشغيل التلاوة."
+            )
+            releasePlayerOnly()
+            false
+        }
+    }
 
     fun playPage(ayahs: List<PageAyahAudioItem>, qariId: String) {
         if (ayahs.isEmpty()) {
@@ -189,7 +325,9 @@ class MushafPageAudioPlayer {
             currentAyahIndex = index,
             totalAyahs = queue.size,
             currentSurahName = item.surahNameAr,
-            currentAyahNumber = item.numberInSurah
+            currentAyahNumber = item.numberInSurah,
+            activeQariId = currentQariId,
+            source = SOURCE_ONLINE_STREAM
         )
 
         val attrs = AudioAttributes.Builder()
@@ -245,5 +383,10 @@ class MushafPageAudioPlayer {
             }
         }
         mediaPlayer = null
+    }
+
+    companion object {
+        const val SOURCE_LOCAL_OFFLINE = "local_offline"
+        const val SOURCE_ONLINE_STREAM = "online_stream"
     }
 }
