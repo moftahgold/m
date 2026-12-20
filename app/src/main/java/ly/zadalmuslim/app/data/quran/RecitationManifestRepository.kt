@@ -21,7 +21,12 @@ data class RecitationManifestEntry(
     val key: String
         get() = makeKey(qariId, surahNumber)
 
+    val hasSha256: Boolean
+        get() = SHA256_REGEX.matches(sha256.trim())
+
     companion object {
+        private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
         fun makeKey(qariId: String, surahNumber: Int): String =
             "${qariId.trim()}_${surahNumber.coerceIn(1, 114)}"
 

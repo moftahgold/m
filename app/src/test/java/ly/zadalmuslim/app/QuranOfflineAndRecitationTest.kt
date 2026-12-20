@@ -629,4 +629,122 @@ class QuranOfflineAndRecitationTest {
             assertTrue("Expected sizeBytes > 0 for ${e.key}", e.sizeBytes > 0L)
         }
     }
+
+    // 22. Distinguish verified (with manifest SHA-256) vs unverified (optional missing SHA-256)
+    @Test
+    fun test22_distinguishesVerifiedFromUnverifiedRecitationFiles() {
+        runBlocking {
+            val mp3Bytes = ByteArray(8_192) { idx -> (idx % 127).toByte() }.apply {
+                this[0] = 'I'.code.toByte()
+                this[1] = 'D'.code.toByte()
+                this[2] = '3'.code.toByte()
+            }
+            val realSha = sha256(mp3Bytes)
+            val badTextBytes = "<html>not audio</html>".repeat(300).toByteArray(Charsets.UTF_8)
+
+            RecitationAudioRepository.networkCheckOverride = { true }
+            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    val req = chain.request()
+                    when {
+                        req.url.encodedPath.endsWith("/verified.mp3") ||
+                            req.url.encodedPath.endsWith("/unverified.mp3") ->
+                            Response.Builder()
+                                .request(req)
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .header("Content-Type", "audio/mpeg")
+                                .header("Content-Length", mp3Bytes.size.toString())
+                                .body(mp3Bytes.toResponseBody("audio/mpeg".toMediaType()))
+                                .build()
+                        req.url.encodedPath.endsWith("/mismatch.mp3") ->
+                            Response.Builder()
+                                .request(req)
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .header("Content-Type", "audio/mpeg")
+                                .header("Content-Length", (mp3Bytes.size + 512).toString())
+                                .body(mp3Bytes.toResponseBody("audio/mpeg".toMediaType()))
+                                .build()
+                        else ->
+                            Response.Builder()
+                                .request(req)
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .header("Content-Type", "text/html")
+                                .body(badTextBytes.toResponseBody("text/html".toMediaType()))
+                                .build()
+                    }
+                })
+                .build()
+
+            // A. Verified file (manifest has matching SHA-256)
+            val verifiedEntry = RecitationManifestEntry(
+                qariId = "ar.alafasy",
+                surahNumber = 1,
+                audioUrl = "https://example.org/verified.mp3",
+                sizeBytes = mp3Bytes.size.toLong(),
+                sha256 = realSha
+            )
+            // B. Unverified file (manifest SHA-256 intentionally omitted)
+            val unverifiedEntry = RecitationManifestEntry(
+                qariId = "ar.alafasy",
+                surahNumber = 2,
+                audioUrl = "https://example.org/unverified.mp3",
+                sizeBytes = mp3Bytes.size.toLong(),
+                sha256 = ""
+            )
+            // C. Invalid Content-Type with missing SHA-256
+            val badTypeEntry = RecitationManifestEntry(
+                qariId = "ar.alafasy",
+                surahNumber = 3,
+                audioUrl = "https://example.org/not_audio.html",
+                sizeBytes = 0L,
+                sha256 = ""
+            )
+            // D. Content-Length mismatch with missing SHA-256
+            val badLenEntry = RecitationManifestEntry(
+                qariId = "ar.alafasy",
+                surahNumber = 4,
+                audioUrl = "https://example.org/mismatch.mp3",
+                sizeBytes = 0L,
+                sha256 = ""
+            )
+
+            RecitationManifestRepository.testOverrideManifest = RecitationManifest(
+                entries = listOf(verifiedEntry, unverifiedEntry, badTypeEntry, badLenEntry)
+            )
+
+            val resVerified = RecitationAudioRepository.downloadSurah(context, verifiedEntry)
+            assertTrue(resVerified is RecitationDownloadResult.Success)
+            assertTrue((resVerified as RecitationDownloadResult.Success).isVerified)
+            val verifiedState = RecitationAudioRepository.downloadStates.value[verifiedEntry.key]!!
+            assertTrue(verifiedState.isOfflineReady)
+            assertTrue(verifiedState.isVerified)
+            assertEquals("تم التحقق من الملف", verifiedState.verificationLabelAr)
+
+            val resUnverified = RecitationAudioRepository.downloadSurah(context, unverifiedEntry)
+            assertTrue(resUnverified is RecitationDownloadResult.Success)
+            assertFalse((resUnverified as RecitationDownloadResult.Success).isVerified)
+            val unverifiedState = RecitationAudioRepository.downloadStates.value[unverifiedEntry.key]!!
+            assertTrue(unverifiedState.isOfflineReady)
+            assertFalse(unverifiedState.isVerified)
+            assertEquals("لم يتم التحقق من البصمة", unverifiedState.verificationLabelAr)
+            // Playback must remain allowed offline even without manifest SHA-256
+            assertNotNull(RecitationAudioRepository.getValidLocalSurahFile(context, "ar.alafasy", 2))
+
+            // Non-audio Content-Type and Content-Length mismatch must be rejected
+            assertTrue(RecitationAudioRepository.downloadSurah(context, badTypeEntry) is RecitationDownloadResult.Failure)
+            assertTrue(RecitationAudioRepository.downloadSurah(context, badLenEntry) is RecitationDownloadResult.Failure)
+
+            // Non-audio local file with missing SHA-256 must be rejected
+            val badLocal = RecitationAudioRepository.getTargetFile(context, "ar.alafasy", 5)
+            badLocal.parentFile?.mkdirs()
+            badLocal.writeBytes(badTextBytes)
+            assertFalse(RecitationAudioRepository.isValidLocalRecitationFile(badLocal, expectedSizeBytes = 0L, expectedSha256 = ""))
+        }
+    }
 }

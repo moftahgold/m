@@ -109,6 +109,7 @@ import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import ly.zadalmuslim.app.data.quran.ArabicTextNormalizer
+import ly.zadalmuslim.app.data.quran.RecitationDownloadStatus
 import ly.zadalmuslim.app.data.quran.RecitationManifestEntry
 import ly.zadalmuslim.app.model.MushafEdition
 import ly.zadalmuslim.app.model.NusukCatalog
@@ -532,6 +533,33 @@ fun MushafScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (recState?.status == RecitationDownloadStatus.DOWNLOADED) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.testTag("surah_verify_status_${surah.number}")
+                                            ) {
+                                                if (recState.isVerified) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.CheckCircle,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = recState.verificationLabelAr,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (recState.isVerified) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 

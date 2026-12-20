@@ -41,9 +41,13 @@ data class RecitationDownloadState(
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = 0L,
     val errorMessage: String? = null,
-    val isOfflineReady: Boolean = false
+    val isOfflineReady: Boolean = false,
+    val isVerified: Boolean = false,
+    val hasManifestSha256: Boolean = false
 ) {
     val key: String get() = RecitationManifestEntry.makeKey(qariId, surahNumber)
+    val verificationLabelAr: String
+        get() = if (isVerified) "تم التحقق من الملف" else "لم يتم التحقق من البصمة"
 }
 
 data class DownloadedRecitationItem(
@@ -55,7 +59,11 @@ data class DownloadedRecitationItem(
 )
 
 sealed class RecitationDownloadResult {
-    data class Success(val file: File, val alreadyCached: Boolean = false) : RecitationDownloadResult()
+    data class Success(
+        val file: File,
+        val alreadyCached: Boolean = false,
+        val isVerified: Boolean = false
+    ) : RecitationDownloadResult()
     data class DuplicateIgnored(val key: String) : RecitationDownloadResult()
     data class Paused(val key: String, val downloadedBytes: Long) : RecitationDownloadResult()
     data class Cancelled(val key: String) : RecitationDownloadResult()
@@ -155,6 +163,35 @@ object RecitationAudioRepository {
         return File(target.parentFile, "${target.name}$META_EXTENSION")
     }
 
+    fun isValidAudioContentType(contentType: String?): Boolean {
+        val normalized = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        if (normalized.isEmpty()) return true
+        return normalized.startsWith("audio/") || normalized == "application/octet-stream"
+    }
+
+    fun hasValidAudioHeader(file: File): Boolean {
+        if (!file.exists() || !file.isFile || file.length() < 12L) return false
+        return runCatching {
+            val header = ByteArray(12)
+            val read = file.inputStream().use { it.read(header) }
+            if (read < 4) return@runCatching false
+            val b0 = header[0].toInt() and 0xFF
+            val b1 = header[1].toInt() and 0xFF
+            val b2 = header[2].toInt() and 0xFF
+            val b3 = header[3].toInt() and 0xFF
+            val isId3 = b0 == 'I'.code && b1 == 'D'.code && b2 == '3'.code
+            val isMpegSync = b0 == 0xFF && (b1 and 0xE0) == 0xE0 && (b1 and 0x18) != 0x08 && (b1 and 0x06) != 0x00
+            val isOgg = b0 == 'O'.code && b1 == 'g'.code && b2 == 'g'.code && b3 == 'S'.code
+            val isRiff = b0 == 'R'.code && b1 == 'I'.code && b2 == 'F'.code && b3 == 'F'.code
+            val isMp4Audio = read >= 8 &&
+                header[4].toInt() == 'f'.code &&
+                header[5].toInt() == 't'.code &&
+                header[6].toInt() == 'y'.code &&
+                header[7].toInt() == 'p'.code
+            isId3 || isMpegSync || isOgg || isRiff || isMp4Audio
+        }.getOrDefault(false)
+    }
+
     fun isValidLocalRecitationFile(
         file: File,
         expectedSizeBytes: Long = 0L,
@@ -178,6 +215,9 @@ object RecitationAudioRepository {
                 Log.w(TAG, "RecitationAudioRepository: SHA-256 mismatch for ${file.name}")
                 return false
             }
+        } else if (!hasValidAudioHeader(file)) {
+            Log.w(TAG, "RecitationAudioRepository: invalid audio header for unverified file ${file.name}")
+            return false
         }
         return true
     }
@@ -223,6 +263,7 @@ object RecitationAudioRepository {
             )
             if (validFile != null) {
                 val len = validFile.length()
+                val verified = entry.hasSha256
                 updated[key] = RecitationDownloadState(
                     qariId = safeQari,
                     surahNumber = surahNumber,
@@ -230,7 +271,9 @@ object RecitationAudioRepository {
                     progressPercent = 100,
                     downloadedBytes = len,
                     totalBytes = if (entry.sizeBytes > 0L) entry.sizeBytes else len,
-                    isOfflineReady = true
+                    isOfflineReady = true,
+                    isVerified = verified,
+                    hasManifestSha256 = verified
                 )
             } else {
                 val partFile = getPartFile(context, safeQari, surahNumber)
@@ -249,7 +292,9 @@ object RecitationAudioRepository {
                     downloadedBytes = partBytes,
                     totalBytes = entry.sizeBytes,
                     errorMessage = if (status == RecitationDownloadStatus.FAILED) existing?.errorMessage else null,
-                    isOfflineReady = false
+                    isOfflineReady = false,
+                    isVerified = false,
+                    hasManifestSha256 = entry.hasSha256
                 )
             }
         }
@@ -376,6 +421,7 @@ object RecitationAudioRepository {
 
         val targetFile = getTargetFile(appContext, qariId, surahNumber)
         val partFile = getPartFile(appContext, qariId, surahNumber)
+        val hasManifestSha = entry.hasSha256
         val hadValidOldFile = isValidLocalRecitationFile(targetFile, entry.sizeBytes, entry.sha256)
 
         try {
@@ -389,10 +435,16 @@ object RecitationAudioRepository {
                         progressPercent = 100,
                         downloadedBytes = len,
                         totalBytes = if (entry.sizeBytes > 0L) entry.sizeBytes else len,
-                        isOfflineReady = true
+                        isOfflineReady = true,
+                        isVerified = hasManifestSha,
+                        hasManifestSha256 = hasManifestSha
                     )
                 }
-                return@withContext RecitationDownloadResult.Success(targetFile, alreadyCached = true)
+                return@withContext RecitationDownloadResult.Success(
+                    targetFile,
+                    alreadyCached = true,
+                    isVerified = hasManifestSha
+                )
             }
 
             val url = entry.audioUrl?.trim()
@@ -445,6 +497,7 @@ object RecitationAudioRepository {
             val call = client().newCall(reqBuilder.build())
             activeCalls[key] = call
 
+            var serverExpectedSizeBytes = entry.sizeBytes
             call.execute().use { response ->
                 if (response.code == 416 && partFile.exists() && partFile.length() > 0L) {
                     // Range already satisfied — proceed to verification
@@ -455,11 +508,8 @@ object RecitationAudioRepository {
                     if (!retryable) runCatching { partFile.delete() }
                     return@withContext handleFailure(qariId, surahNumber, key, hadValidOldFile, msg, retryable)
                 } else {
-                    val contentType = response.header("Content-Type")?.lowercase().orEmpty()
-                    if (contentType.startsWith("text/") ||
-                        contentType.contains("html") ||
-                        contentType.contains("json")
-                    ) {
+                    val contentType = response.header("Content-Type")?.trim().orEmpty()
+                    if (!isValidAudioContentType(contentType)) {
                         runCatching { partFile.delete() }
                         return@withContext handleFailure(
                             qariId,
@@ -483,11 +533,15 @@ object RecitationAudioRepository {
 
                     val appendMode = response.code == 206 && existingPartBytes > 0L
                     var writtenBytes = if (appendMode) existingPartBytes else 0L
-                    val bodyLen = body.contentLength()
+                    val headerLen = response.header("Content-Length")?.toLongOrNull() ?: -1L
+                    val bodyLen = if (headerLen > 0L) headerLen else body.contentLength()
                     val totalBytes = when {
                         entry.sizeBytes > 0L -> entry.sizeBytes
                         bodyLen > 0L -> writtenBytes + bodyLen
                         else -> 0L
+                    }
+                    if (serverExpectedSizeBytes <= 0L && totalBytes > 0L) {
+                        serverExpectedSizeBytes = totalBytes
                     }
 
                     FileOutputStream(partFile, appendMode).use { output ->
@@ -558,11 +612,15 @@ object RecitationAudioRepository {
             val committed = commitPartFileSafely(
                 partFile = partFile,
                 targetFile = targetFile,
-                expectedSizeBytes = entry.sizeBytes,
+                expectedSizeBytes = serverExpectedSizeBytes,
                 expectedSha256 = entry.sha256
             )
             if (!committed) {
-                val msg = "فشل التحقق من سلامة ملف التلاوة (الحجم أو بصمة SHA-256 غير مطابقة)."
+                val msg = if (hasManifestSha) {
+                    "فشل التحقق من سلامة ملف التلاوة (الحجم أو بصمة SHA-256 غير مطابقة)."
+                } else {
+                    "فشل التحقق من سلامة ملف التلاوة (الحجم أو نوع الملف غير صالح)."
+                }
                 updateState(qariId, surahNumber) {
                     RecitationDownloadState(
                         qariId = qariId,
@@ -570,9 +628,11 @@ object RecitationAudioRepository {
                         status = if (hadValidOldFile) RecitationDownloadStatus.DOWNLOADED else RecitationDownloadStatus.FAILED,
                         progressPercent = if (hadValidOldFile) 100 else 0,
                         downloadedBytes = if (hadValidOldFile) targetFile.length() else 0L,
-                        totalBytes = entry.sizeBytes,
+                        totalBytes = serverExpectedSizeBytes,
                         errorMessage = msg,
-                        isOfflineReady = hadValidOldFile
+                        isOfflineReady = hadValidOldFile,
+                        isVerified = hadValidOldFile && hasManifestSha,
+                        hasManifestSha256 = hasManifestSha
                     )
                 }
                 return@withContext RecitationDownloadResult.Failure(key, msg, retryable = false)
@@ -587,12 +647,14 @@ object RecitationAudioRepository {
                     status = RecitationDownloadStatus.DOWNLOADED,
                     progressPercent = 100,
                     downloadedBytes = finalSize,
-                    totalBytes = if (entry.sizeBytes > 0L) entry.sizeBytes else finalSize,
-                    isOfflineReady = true
+                    totalBytes = if (serverExpectedSizeBytes > 0L) serverExpectedSizeBytes else finalSize,
+                    isOfflineReady = true,
+                    isVerified = hasManifestSha,
+                    hasManifestSha256 = hasManifestSha
                 )
             }
             onProgress?.invoke(100, finalSize, finalSize)
-            RecitationDownloadResult.Success(targetFile)
+            RecitationDownloadResult.Success(targetFile, isVerified = hasManifestSha)
         } catch (ce: CancellationException) {
             if (pauseFlag.get()) {
                 val bytes = if (partFile.exists()) partFile.length() else 0L
@@ -671,13 +733,16 @@ object RecitationAudioRepository {
 
     private fun saveMetadata(context: Context, entry: RecitationManifestEntry, targetFile: File) {
         runCatching {
-            val sha = entry.sha256.ifBlank { AdhanAudioCache.computeSha256(targetFile) }
+            val isVerified = entry.hasSha256
+            val sha = if (isVerified) entry.sha256.trim().lowercase() else AdhanAudioCache.computeSha256(targetFile)
             val json = JSONObject().apply {
                 put("qariId", entry.qariId)
                 put("surahNumber", entry.surahNumber)
                 put("version", entry.version)
                 put("sizeBytes", targetFile.length())
                 put("sha256", sha)
+                put("isVerified", isVerified)
+                put("sha256Source", if (isVerified) "manifest" else "local_only")
                 put("downloadedAtMillis", System.currentTimeMillis())
                 put("license", entry.license)
             }
