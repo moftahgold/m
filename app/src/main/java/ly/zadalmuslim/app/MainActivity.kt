@@ -404,7 +404,8 @@ class MainActivity : ComponentActivity() {
                                             onDownloadMuezzin = viewModel::downloadMuezzin,
                                             onPauseMuezzinDownload = viewModel::pauseMuezzinDownload,
                                             onRetryMuezzinDownload = viewModel::retryMuezzinDownload,
-                                            onDeleteMuezzinAudio = viewModel::deleteMuezzinAudio
+                                            onDeleteMuezzinAudio = viewModel::deleteMuezzinAudio,
+                                            onDeleteAllMuezzinAudio = viewModel::deleteAllMuezzinAudio
                                         )
                                     }
                                 }

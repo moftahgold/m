@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "manifestVersion": 1,
-  "updatedAt": "2026-12-19",
+  "manifestVersion": 2,
+  "updatedAt": "2026-12-20",
   "remoteManifestUrl": "",
   "defaultMuezzinId": "system_alarm",
   "muezzins": [
@@ -23,19 +23,83 @@
     },
     {
       "id": "alafasy",
-      "name": "Mishary Rashid Alafasy",
-      "nameAr": "مشاري راشد العفاسي",
+      "name": "Mishary Rashid Alafasy (Fajr)",
+      "nameAr": "مشاري راشد العفاسي (أذان الفجر)",
       "originAr": "الكويت",
-      "audioUrl": "",
+      "audioUrl": "https://archive.org/download/adhan.notifications/Mishary_Rashid_al_Afasy_Fajr_Adhan.mp3",
       "fileName": "alafasy.mp3",
-      "sizeBytes": 0,
-      "sha256": "",
-      "version": 1,
-      "durationSeconds": 0,
+      "sizeBytes": 3106934,
+      "sha256": "c6b3ace1a604c94ca6873a7e4f881fdbc67a304c3dc873d2d1ff4b67b9de6192",
+      "version": 2,
+      "durationSeconds": 188,
       "isDefault": false,
-      "license": "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
-      "licenseUrl": "",
-      "sourceNote": "أضف رابط HTTPS مباشر من خادم مرخّص مع الحجم وبصمة SHA-256 ورابط الترخيص قبل التوزيع النهائي."
+      "license": "Public Domain Mark 1.0 (Internet Archive — adhan.notifications)",
+      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "sourceNote": "المصدر الموثّق: https://archive.org/details/adhan.notifications — تم التحقق من الرابط والحجم وبصمة SHA-256."
+    },
+    {
+      "id": "nasser_alqatami",
+      "name": "Nasser Al-Qatami",
+      "nameAr": "ناصر القطامي",
+      "originAr": "السعودية",
+      "audioUrl": "https://archive.org/download/adhan.notifications/Nasser_al_Qatami_Adhan.mp3",
+      "fileName": "nasser_alqatami.mp3",
+      "sizeBytes": 1158044,
+      "sha256": "7b315dc7ff14127608a4794e2d099055509788d4491f8c1488aa1624d2681a80",
+      "version": 2,
+      "durationSeconds": 145,
+      "isDefault": false,
+      "license": "Public Domain Mark 1.0 (Internet Archive — adhan.notifications)",
+      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "sourceNote": "المصدر الموثّق: https://archive.org/details/adhan.notifications — تم التحقق من الرابط والحجم وبصمة SHA-256."
+    },
+    {
+      "id": "ahmed_alimadi",
+      "name": "Ahmed Al-Imadi",
+      "nameAr": "أحمد العمادي",
+      "originAr": "قطر",
+      "audioUrl": "https://archive.org/download/adhan.notifications/Ahmed_al_Imadi_Adhan.mp3",
+      "fileName": "ahmed_alimadi.mp3",
+      "sizeBytes": 2969750,
+      "sha256": "6010261b711a2e4ef2c2f504cf5f7af8880b5b8d0b69439b6919d50b6954e0e7",
+      "version": 2,
+      "durationSeconds": 179,
+      "isDefault": false,
+      "license": "Public Domain Mark 1.0 (Internet Archive — adhan.notifications)",
+      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "sourceNote": "المصدر الموثّق: https://archive.org/details/adhan.notifications — تم التحقق من الرابط والحجم وبصمة SHA-256."
+    },
+    {
+      "id": "majed_alhamathani",
+      "name": "Majed Al-Hamathani",
+      "nameAr": "ماجد الهمداني",
+      "originAr": "الإمارات",
+      "audioUrl": "https://archive.org/download/adhan.notifications/Majed_al_Hamathani_Adhan.mp3",
+      "fileName": "majed_alhamathani.mp3",
+      "sizeBytes": 1851436,
+      "sha256": "98ae1c2b5d37b8ce3acf3226d8bf0f00b0d6805438ce7e719085e85e88d99edf",
+      "version": 2,
+      "durationSeconds": 219,
+      "isDefault": false,
+      "license": "Public Domain Mark 1.0 (Internet Archive — adhan.notifications)",
+      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "sourceNote": "المصدر الموثّق: https://archive.org/details/adhan.notifications — تم التحقق من الرابط والحجم وبصمة SHA-256."
+    },
+    {
+      "id": "mokhtar_slimane",
+      "name": "Mokhtar Hadj Slimane",
+      "nameAr": "مختار حاج سليمان",
+      "originAr": "الجزائر",
+      "audioUrl": "https://archive.org/download/adhan.notifications/Mokhtar_Hadj_Slimane_Adhan.mp3",
+      "fileName": "mokhtar_slimane.mp3",
+      "sizeBytes": 3218790,
+      "sha256": "e64bcfce919242c13e8794977a37e28e6fe48a469fba2b9341aff948a22455e4",
+      "version": 2,
+      "durationSeconds": 195,
+      "isDefault": false,
+      "license": "Public Domain Mark 1.0 (Internet Archive — adhan.notifications)",
+      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "sourceNote": "المصدر الموثّق: https://archive.org/details/adhan.notifications — تم التحقق من الرابط والحجم وبصمة SHA-256."
     },
     {
       "id": "makkah",
@@ -49,9 +113,9 @@
       "version": 1,
       "durationSeconds": 0,
       "isDefault": false,
-      "license": "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
+      "license": "بانتظار مصدر مرخّص تجاريًا وموثّق عبر HTTPS (Public Domain / CC0 / CC BY)",
       "licenseUrl": "",
-      "sourceNote": "أضف رابط HTTPS مباشر من خادم مرخّص مع الحجم وبصمة SHA-256 ورابط الترخيص قبل التوزيع النهائي."
+      "sourceNote": "لم يُربط بتسجيلات غير تجارية (CC BY-NC-ND) أو غير موثقة الحقوق."
     },
     {
       "id": "madinah",
@@ -65,9 +129,9 @@
       "version": 1,
       "durationSeconds": 0,
       "isDefault": false,
-      "license": "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
+      "license": "بانتظار مصدر مرخّص تجاريًا وموثّق عبر HTTPS (Public Domain / CC0 / CC BY)",
       "licenseUrl": "",
-      "sourceNote": "أضف رابط HTTPS مباشر من خادم مرخّص مع الحجم وبصمة SHA-256 ورابط الترخيص قبل التوزيع النهائي."
+      "sourceNote": "لم يُربط بتسجيلات غير تجارية (CC BY-NC-ND) أو غير موثقة الحقوق."
     },
     {
       "id": "abdulbasit",
@@ -81,9 +145,9 @@
       "version": 1,
       "durationSeconds": 0,
       "isDefault": false,
-      "license": "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
+      "license": "بانتظار مصدر مرخّص تجاريًا وموثّق عبر HTTPS (Public Domain / CC0 / CC BY)",
       "licenseUrl": "",
-      "sourceNote": "أضف رابط HTTPS مباشر من خادم مرخّص مع الحجم وبصمة SHA-256 ورابط الترخيص قبل التوزيع النهائي."
+      "sourceNote": "لم يُربط بتسجيلات غير تجارية (CC BY-NC-ND) أو غير موثقة الحقوق."
     },
     {
       "id": "alaqsa",
@@ -97,9 +161,9 @@
       "version": 1,
       "durationSeconds": 0,
       "isDefault": false,
-      "license": "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
+      "license": "بانتظار مصدر مرخّص تجاريًا وموثّق عبر HTTPS (Public Domain / CC0 / CC BY)",
       "licenseUrl": "",
-      "sourceNote": "أضف رابط HTTPS مباشر من خادم مرخّص مع الحجم وبصمة SHA-256 ورابط الترخيص قبل التوزيع النهائي."
+      "sourceNote": "لم يُربط بتسجيلات غير تجارية (CC BY-NC-ND) أو غير موثقة الحقوق."
     }
   ]
 }

@@ -225,6 +225,32 @@ object AdhanAudioRepository {
         return deleted
     }
 
+    fun deleteAllDownloadedAudio(context: Context): Int {
+        activeCalls.values.forEach { runCatching { it.cancel() } }
+        activeCalls.clear()
+        val list = AdhanManifestRepository.getAllMuezzins(context)
+        var removedCount = 0
+        for (info in list) {
+            if (info.isDefault || info.id == "system_alarm") continue
+            cancelFlags.computeIfAbsent(info.id) { AtomicBoolean(false) }.set(true)
+            val targetExisted = AdhanAudioCache.getTargetFile(context, info.id).exists()
+            val partExisted = AdhanAudioCache.getPartFile(context, info.id).exists()
+            if (AdhanAudioCache.deleteCachedFile(context, info.id) && (targetExisted || partExisted)) {
+                removedCount++
+            }
+        }
+        // Clean up any orphaned files inside adhan_audio dir (keeping manifest_override.json intact)
+        runCatching {
+            AdhanAudioCache.audioDir(context).listFiles()?.forEach { f ->
+                if (f.isFile && f.name != "manifest_override.json") {
+                    f.delete()
+                }
+            }
+        }
+        refreshLocalStates(context)
+        return removedCount
+    }
+
     suspend fun downloadMuezzin(
         context: Context,
         info: MuezzinDownloadInfo,

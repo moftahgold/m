@@ -15,10 +15,13 @@ import org.json.JSONObject
 
 data class QuranTextSourceMeta(
     val isLoaded: Boolean = false,
+    val isComplete: Boolean = false,
     val ayahCount: Int = 0,
+    val surahCount: Int = 0,
     val sourceName: String = "",
     val license: String = "",
-    val licenseUrl: String = ""
+    val licenseUrl: String = "",
+    val statusMessageAr: String = ""
 )
 
 /**
@@ -65,9 +68,11 @@ class QuranRepository(
             }
 
             var ayahCount = dao.countAyahs()
+            var distinctSurahs = if (ayahCount > 0) dao.countDistinctAyahSurahs() else 0
             var sourceName = ""
             var license = ""
             var licenseUrl = ""
+            var statusMessageAr = ""
 
             if (ayahCount == 0) {
                 val assetJson = runCatching {
@@ -77,29 +82,57 @@ class QuranRepository(
                 }.getOrNull()
 
                 if (!assetJson.isNullOrBlank()) {
-                    val imported = importQuranTextJson(assetJson)
+                    val imported = importQuranTextJson(assetJson, requireComplete = true)
                     ayahCount = imported.ayahCount
+                    distinctSurahs = imported.surahCount
                     sourceName = imported.sourceName
                     license = imported.license
                     licenseUrl = imported.licenseUrl
-                    Log.i(TAG, "QuranRepository: imported $ayahCount Ayahs from assets/$QURAN_TEXT_ASSET_NAME")
+                    statusMessageAr = imported.statusMessageAr
+                    if (imported.isComplete) {
+                        Log.i(TAG, "QuranRepository: imported complete Quran ($ayahCount Ayahs / $distinctSurahs Surahs) from assets/$QURAN_TEXT_ASSET_NAME")
+                    } else {
+                        Log.w(TAG, "QuranRepository: rejected incomplete asset $QURAN_TEXT_ASSET_NAME ($ayahCount/$EXPECTED_FULL_AYAH_COUNT ayahs, $distinctSurahs/$EXPECTED_FULL_SURAH_COUNT surahs)")
+                    }
                 } else {
+                    statusMessageAr = "مصدر نص المصحف غير مثبت بعد (ملف assets/$QURAN_TEXT_ASSET_NAME غير موجود)."
                     Log.i(
                         TAG,
                         "QuranRepository: assets/$QURAN_TEXT_ASSET_NAME not bundled yet — waiting for licensed Quran text file"
                     )
                 }
             } else {
-                sourceName = "قاعدة البيانات المحلية ($ayahCount آية)"
-                license = "مستورد مسبقًا من مصدر محلي موثّق"
+                val assetMeta = runCatching {
+                    appContext.assets.open(QURAN_TEXT_ASSET_NAME)
+                        .bufferedReader(Charsets.UTF_8)
+                        .use { reader ->
+                            val buf = CharArray(2048)
+                            val read = reader.read(buf)
+                            if (read > 0) String(buf, 0, read) else ""
+                        }
+                }.getOrDefault("")
+                sourceName = Regex("\"source\"\\s*:\\s*\"([^\"]+)\"").find(assetMeta)?.groupValues?.getOrNull(1)
+                    ?: "قاعدة البيانات المحلية ($ayahCount آية)"
+                license = Regex("\"license\"\\s*:\\s*\"([^\"]+)\"").find(assetMeta)?.groupValues?.getOrNull(1)
+                    ?: "مستورد مسبقًا من مصدر محلي موثّق"
+                licenseUrl = Regex("\"licenseUrl\"\\s*:\\s*\"([^\"]+)\"").find(assetMeta)?.groupValues?.getOrNull(1)
+                    .orEmpty()
+            }
+
+            val isComplete = ayahCount == EXPECTED_FULL_AYAH_COUNT && distinctSurahs == EXPECTED_FULL_SURAH_COUNT
+            if (ayahCount > 0 && !isComplete && statusMessageAr.isBlank()) {
+                statusMessageAr = "نص المصحف غير مكتمل ($ayahCount من $EXPECTED_FULL_AYAH_COUNT آية • $distinctSurahs من $EXPECTED_FULL_SURAH_COUNT سورة) — لن يُعتمد كمصحف مكتمل."
             }
 
             val meta = QuranTextSourceMeta(
-                isLoaded = ayahCount > 0,
+                isLoaded = isComplete,
+                isComplete = isComplete,
                 ayahCount = ayahCount,
+                surahCount = distinctSurahs,
                 sourceName = sourceName,
                 license = license,
-                licenseUrl = licenseUrl
+                licenseUrl = licenseUrl,
+                statusMessageAr = statusMessageAr
             )
             _sourceMeta.value = meta
             meta
@@ -109,8 +142,13 @@ class QuranRepository(
     /**
      * Imports a licensed Quran text JSON document into Room once without requiring network.
      * Supports either flat `ayahs` array or `surahs` array containing nested `ayahs`.
+     * When [requireComplete] is true (bundled asset initialization), refuses to mark the Mushaf
+     * as loaded unless all 114 surahs and 6236 ayahs are present.
      */
-    suspend fun importQuranTextJson(rawJson: String): QuranTextSourceMeta = withContext(Dispatchers.IO) {
+    suspend fun importQuranTextJson(
+        rawJson: String,
+        requireComplete: Boolean = false
+    ): QuranTextSourceMeta = withContext(Dispatchers.IO) {
         val root = JSONObject(rawJson)
         val sourceName = root.optString("source", "").trim()
         val license = root.optString("license", "").trim()
@@ -195,16 +233,46 @@ class QuranRepository(
             }
         }
 
+        val distinctParsedSurahs = ayahsToInsert.map { it.surahNumber }.toSet().size
+        val parsedCount = ayahsToInsert.size
+        val parsedComplete = parsedCount == EXPECTED_FULL_AYAH_COUNT && distinctParsedSurahs == EXPECTED_FULL_SURAH_COUNT
+
+        if (requireComplete && !parsedComplete) {
+            val msg = "ملف نص المصحف غير مكتمل ($parsedCount من $EXPECTED_FULL_AYAH_COUNT آية • $distinctParsedSurahs من $EXPECTED_FULL_SURAH_COUNT سورة) — لم يتم اعتماده."
+            val incompleteMeta = QuranTextSourceMeta(
+                isLoaded = false,
+                isComplete = false,
+                ayahCount = parsedCount,
+                surahCount = distinctParsedSurahs,
+                sourceName = sourceName.ifBlank { "مصدر محلي غير مكتمل" },
+                license = license,
+                licenseUrl = licenseUrl,
+                statusMessageAr = msg
+            )
+            _sourceMeta.value = incompleteMeta
+            return@withContext incompleteMeta
+        }
+
         if (surahsToInsert.isNotEmpty()) dao.insertSurahs(surahsToInsert)
         if (ayahsToInsert.isNotEmpty()) dao.insertAyahs(ayahsToInsert)
 
         val total = dao.countAyahs()
+        val totalSurahs = if (total > 0) dao.countDistinctAyahSurahs() else 0
+        val isComplete = total == EXPECTED_FULL_AYAH_COUNT && totalSurahs == EXPECTED_FULL_SURAH_COUNT
+        val statusMsg = if (isComplete) {
+            "نص المصحف مكتمل ($total آية / $totalSurahs سورة)."
+        } else {
+            "نص المصحف غير مكتمل ($total من $EXPECTED_FULL_AYAH_COUNT آية • $totalSurahs من $EXPECTED_FULL_SURAH_COUNT سورة)."
+        }
         val meta = QuranTextSourceMeta(
             isLoaded = total > 0,
+            isComplete = isComplete,
             ayahCount = total,
+            surahCount = totalSurahs,
             sourceName = sourceName.ifBlank { "مصدر محلي مستورد" },
             license = license,
-            licenseUrl = licenseUrl
+            licenseUrl = licenseUrl,
+            statusMessageAr = statusMsg
         )
         _sourceMeta.value = meta
         meta
@@ -326,6 +394,8 @@ class QuranRepository(
     companion object {
         private const val TAG = "ZadQuran"
         const val QURAN_TEXT_ASSET_NAME = "quran_text.json"
+        const val EXPECTED_FULL_SURAH_COUNT = 114
+        const val EXPECTED_FULL_AYAH_COUNT = 6236
 
         @Volatile
         private var sharedInstance: QuranRepository? = null

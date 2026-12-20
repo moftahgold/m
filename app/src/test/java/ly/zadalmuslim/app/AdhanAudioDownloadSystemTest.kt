@@ -719,4 +719,25 @@ class AdhanAudioDownloadSystemTest {
         service.onStartCommand(Intent(appContext, AdhanAlarmService::class.java).setAction(AdhanAlarmService.ACTION_STOP_ADHAN), 0, 2)
         controller.destroy()
     }
+
+    // 14. حذف جميع أصوات الأذان المحمّلة يحذف الملفات النهائية والمؤقتة دون المساس بالافتراضي
+    @Test
+    fun `14 deleteAllDownloadedAudio removes all downloaded muezzin files and preserves default`() {
+        val sample = ByteArray(10_240) { 7 }
+        val file1 = AdhanAudioCache.getTargetFile(appContext, "alafasy")
+        val file2 = AdhanAudioCache.getTargetFile(appContext, "makkah")
+        val part3 = AdhanAudioCache.getPartFile(appContext, "madinah")
+        file1.parentFile?.mkdirs()
+        file1.writeBytes(sample)
+        file2.writeBytes(sample)
+        part3.writeBytes(sample.copyOfRange(0, 1024))
+
+        val removed = AdhanAudioRepository.deleteAllDownloadedAudio(appContext)
+        assertTrue("Expected at least 2 removed muezzin audio entries", removed >= 2)
+        assertFalse(file1.exists())
+        assertFalse(file2.exists())
+        assertFalse(part3.exists())
+        val defaultState = AdhanAudioRepository.downloadStates.value["system_alarm"]
+        assertTrue(defaultState?.isOfflineReady == true)
+    }
 }

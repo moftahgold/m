@@ -148,12 +148,41 @@ data class GlobalPlaceResult(
 )
 
 object IslamicRepository {
-    private val okHttpClient: OkHttpClient by lazy {
+    @Volatile
+    internal var httpClientOverride: OkHttpClient? = null
+
+    @Volatile
+    internal var clockMillis: () -> Long = { System.currentTimeMillis() }
+
+    private const val PLACES_CACHE_TTL_MS = 15L * 60L * 1000L // 15 minutes
+    private const val PLACES_MIN_INTERVAL_MS = 1_100L // Nominatim policy: max ~1 req/sec
+    private const val PLACES_CACHE_MAX_ENTRIES = 40
+
+    private data class CachedPlaceSearch(
+        val timestampMillis: Long,
+        val results: List<GlobalPlaceResult>
+    )
+
+    private val placesCache = java.util.concurrent.ConcurrentHashMap<String, CachedPlaceSearch>()
+    @Volatile
+    private var lastPlacesRequestMillis: Long = 0L
+
+    internal fun resetPlacesCacheForTests() {
+        placesCache.clear()
+        lastPlacesRequestMillis = 0L
+        httpClientOverride = null
+        clockMillis = { System.currentTimeMillis() }
+    }
+
+    private val defaultOkHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
     }
+
+    private val okHttpClient: OkHttpClient
+        get() = httpClientOverride ?: defaultOkHttpClient
 
     private val aladhanApi: AladhanApiService by lazy {
         Retrofit.Builder()
@@ -313,6 +342,18 @@ object IslamicRepository {
     suspend fun searchPlacesOnlineResult(query: String): Result<List<GlobalPlaceResult>> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.length < 2) return@withContext Result.success(emptyList())
+        val cacheKey = trimmed.lowercase(Locale.ROOT)
+        val now = clockMillis()
+        val cached = placesCache[cacheKey]
+        if (cached != null && (now - cached.timestampMillis) in 0L..PLACES_CACHE_TTL_MS) {
+            return@withContext Result.success(cached.results)
+        }
+        if (lastPlacesRequestMillis > 0L && (now - lastPlacesRequestMillis) in 0L until PLACES_MIN_INTERVAL_MS) {
+            return@withContext cached?.let { Result.success(it.results) }
+                ?: Result.failure(IllegalStateException("يرجى الانتظار لحظة قبل إرسال بحث جديد"))
+        }
+        lastPlacesRequestMillis = now
+
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
         val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=ar&addressdetails=1&limit=8&q=$encoded"
         val request = Request.Builder()
@@ -363,6 +404,11 @@ object IslamicRepository {
                         )
                     }
                 }
+                if (placesCache.size >= PLACES_CACHE_MAX_ENTRIES) {
+                    val oldestKey = placesCache.entries.minByOrNull { it.value.timestampMillis }?.key
+                    if (oldestKey != null) placesCache.remove(oldestKey)
+                }
+                placesCache[cacheKey] = CachedPlaceSearch(timestampMillis = clockMillis(), results = results)
                 results
             }
         }

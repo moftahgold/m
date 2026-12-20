@@ -44,6 +44,19 @@ data class MosqueSearchResult(
     val isFromCache: Boolean = false
 )
 
+/**
+ * Abstraction layer for nearby-mosque data providers so the initial Overpass API
+ * implementation can be replaced later with a production backend or commercial provider.
+ */
+interface MosqueDataSource {
+    suspend fun searchNearbyMosques(
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Int = 3000,
+        forceRefresh: Boolean = false
+    ): MosqueSearchResult
+}
+
 object MosqueNavigationHelper {
     fun buildDirectionsIntent(mosque: MosqueEntity): Intent {
         val encodedName = Uri.encode(mosque.name.ifBlank { "مسجد" })

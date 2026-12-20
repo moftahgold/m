@@ -261,7 +261,11 @@ internal fun QuranTextReaderTab(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "التزامًا بالدقة الشرعية، لا يتم توليد النص القرآني أو تضمين نص ناقص. البنية المحلية (Room) والبحث والعلامات المرجعية جاهزة وتعمل دون إنترنت فور إضافة ملف quran_text.json المرخّص داخل مجلد assets.",
+                        text = if (sourceMeta.statusMessageAr.isNotBlank() && !sourceMeta.isComplete) {
+                            "${sourceMeta.statusMessageAr}\nالتزامًا بالدقة الشرعية، لا يتم توليد النص القرآني أو اعتماد نص ناقص."
+                        } else {
+                            "التزامًا بالدقة الشرعية، لا يتم توليد النص القرآني أو تضمين نص ناقص. البنية المحلية (Room) والبحث والعلامات المرجعية جاهزة وتعمل دون إنترنت فور إضافة ملف quran_text.json المرخّص داخل مجلد assets."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -359,6 +363,31 @@ internal fun QuranTextReaderTab(
                                 }
                             }
                         }
+                    }
+                }
+                if (sourceMeta.sourceName.isNotBlank()) {
+                    item(key = "quran_source_attribution") {
+                        Text(
+                            text = buildString {
+                                append("المصدر: ")
+                                append(sourceMeta.sourceName)
+                                if (sourceMeta.license.isNotBlank()) {
+                                    append(" — ")
+                                    append(sourceMeta.license)
+                                }
+                                if (sourceMeta.licenseUrl.isNotBlank()) {
+                                    append("\n")
+                                    append(sourceMeta.licenseUrl)
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp, horizontal = 12.dp)
+                                .testTag("quran_source_attribution_text")
+                        )
                     }
                 }
             }

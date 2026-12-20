@@ -101,6 +101,7 @@ class AdhanAndPhoneStatesSuiteTest {
     @After
     fun tearDown() {
         AdhanAudioCache.deleteCachedFile(appContext, "alafasy")
+        ly.zadalmuslim.app.data.AdhanManifestRepository.resetCacheForTests()
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
     }
 
@@ -345,6 +346,21 @@ class AdhanAndPhoneStatesSuiteTest {
 
     @Test
     fun `audio cache rejects corrupt tiny files and accepts full mp3 offline`() {
+        // Test size-threshold logic against an unpinned manifest entry
+        ly.zadalmuslim.app.data.AdhanManifestRepository.testOverrideManifest =
+            ly.zadalmuslim.app.data.AdhanManifest(
+                muezzins = listOf(
+                    ly.zadalmuslim.app.model.MuezzinDownloadInfo(
+                        id = "alafasy",
+                        nameAr = "مشاري راشد العفاسي",
+                        originAr = "الكويت",
+                        audioUrl = null,
+                        fileName = "alafasy.mp3",
+                        sizeBytes = 0L,
+                        sha256 = ""
+                    )
+                )
+            )
         // Tiny corrupt file < 8KB must not be returned
         seedDummyCachedMp3("alafasy", sizeBytes = 512)
         assertNull("Files under 8KB must be treated as incomplete/corrupt", AdhanAudioCache.getCachedFile(appContext, "alafasy"))

@@ -1324,6 +1324,19 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deleteAllMuezzinAudio() {
+        val removed = AdhanAudioRepository.deleteAllDownloadedAudio(appContext)
+        _uiState.update {
+            it.copy(
+                snackbarMessage = if (removed > 0) {
+                    "تم حذف جميع أصوات الأذان المحمّلة ($removed ملف)."
+                } else {
+                    "لا توجد أصوات أذان محمّلة لحذفها."
+                }
+            )
+        }
+    }
+
     fun stopMuezzinPreview() {
         adhanPreviewPlayer.stop()
     }
@@ -1765,18 +1778,12 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val page = _uiState.value.settings.currentPage
-        val qariId = _uiState.value.settings.qariId
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { IslamicRepository.fetchPageAyahs(page) }
-            }.onSuccess { ayahs ->
-                mushafAudioPlayer.playPage(ayahs, qariId)
-            }.onFailure {
-                _uiState.update {
-                    it.copy(snackbarMessage = "تعذر تحميل آيات الصفحة — تحقق من اتصال الإنترنت")
-                }
-            }
-        }
+        val surahNumber = NusukCatalog.surahStartPages
+            .indexOfLast { it <= page }
+            .let { if (it >= 0) it + 1 else 1 }
+        val surahName = NusukCatalog.defaultSurahList
+            .firstOrNull { it.number == surahNumber }?.nameAr ?: "سورة $surahNumber"
+        toggleSurahRecitation(surahNumber, surahName)
     }
 
     fun setKhatmahTargetDays(days: Int) {

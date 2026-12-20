@@ -7,6 +7,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import ly.zadalmuslim.app.data.AdhanManifestRepository
+import ly.zadalmuslim.app.data.NusukPreferences
 import ly.zadalmuslim.app.data.quran.QuranDatabase
 import ly.zadalmuslim.app.data.quran.QuranRepository
 import ly.zadalmuslim.app.data.quran.RecitationAudioRepository
@@ -149,7 +151,7 @@ class QuranOfflineAndRecitationTest {
             !intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_TEST, false)
     }
 
-    // 1. Open Mushaf offline
+    // 1. Open Mushaf offline — seeds 114 surahs and complete 6236 ayahs from bundled Tanzil asset
     @Test
     fun test01_openMushafOfflineSeedsSurahsWithoutNetwork() {
         runBlocking {
@@ -157,7 +159,14 @@ class QuranOfflineAndRecitationTest {
             val meta = repo.ensureInitialized()
             val surahs = repo.surahsFlow.first()
             assertEquals(114, surahs.size)
-            assertFalse(meta.isLoaded)
+            assertTrue(meta.isLoaded)
+            assertTrue(meta.isComplete)
+            assertEquals(6236, meta.ayahCount)
+            assertEquals(114, meta.surahCount)
+            assertTrue(meta.sourceName.contains("Tanzil"))
+            assertTrue(meta.license.contains("CC BY 3.0"))
+            val hits = repo.searchAyahsOffline("الحمد لله")
+            assertTrue(hits.any { it.surahNumber == 1 && it.numberInSurah == 2 })
         }
     }
 
@@ -165,7 +174,6 @@ class QuranOfflineAndRecitationTest {
     @Test
     fun test02_displayAyahTextFromLocalRoomStorage() {
         runBlocking {
-            repo.ensureInitialized()
             val meta = repo.importQuranTextJson(sampleTestQuranJson())
             assertTrue(meta.isLoaded)
             assertEquals(4, meta.ayahCount)
@@ -193,7 +201,6 @@ class QuranOfflineAndRecitationTest {
     @Test
     fun test04_searchAyahOfflineNormalized() {
         runBlocking {
-            repo.ensureInitialized()
             repo.importQuranTextJson(sampleTestQuranJson())
             val hits = repo.searchAyahsOffline("الحمد لله")
             assertEquals(1, hits.size)
@@ -514,6 +521,112 @@ class QuranOfflineAndRecitationTest {
             player.stop()
 
             assertEquals(35, countRealPrayerAlarms())
+        }
+    }
+
+    // 18. Incomplete Quran text file is rejected when requireComplete = true
+    @Test
+    fun test18_incompleteQuranAssetIsRejectedAsNotLoaded() {
+        runBlocking {
+            val meta = repo.importQuranTextJson(sampleTestQuranJson(), requireComplete = true)
+            assertFalse(meta.isLoaded)
+            assertFalse(meta.isComplete)
+            assertEquals(4, meta.ayahCount)
+            assertTrue(meta.statusMessageAr.contains("6236"))
+            assertTrue(repo.getAyahsBySurah(1).isEmpty())
+        }
+    }
+
+    // 19. Quran reader font size and font family preferences persist
+    @Test
+    fun test19_quranFontSizeAndFamilyPersistInPreferences() {
+        val prefs = NusukPreferences(context)
+        prefs.update { it.copy(quranFontSizeSp = 28, quranFontFamilyId = "ibm_plex") }
+        val reloaded = NusukPreferences(context).load()
+        assertEquals(28, reloaded.quranFontSizeSp)
+        assertEquals("ibm_plex", reloaded.quranFontFamilyId)
+    }
+
+    // 20. Recitation supports HTTP Range resume (206) and clean deletion
+    @Test
+    fun test20_recitationResumeViaHttpRangeAndDelete() {
+        runBlocking {
+            val fullBytes = ByteArray(10_240) { idx -> (idx % 127).toByte() }
+            val splitAt = 4_096
+            val expectedSha = sha256(fullBytes)
+            val partFile = RecitationAudioRepository.getPartFile(context, "ar.alafasy", 2)
+            partFile.parentFile?.mkdirs()
+            partFile.writeBytes(fullBytes.copyOfRange(0, splitAt))
+
+            val seenRangeHeader = arrayOf<String?>(null)
+            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    val req = chain.request()
+                    seenRangeHeader[0] = req.header("Range")
+                    val remaining = fullBytes.copyOfRange(splitAt, fullBytes.size)
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(206)
+                        .message("Partial Content")
+                        .header("Content-Type", "audio/mpeg")
+                        .body(remaining.toResponseBody("audio/mpeg".toMediaType()))
+                        .build()
+                })
+                .build()
+            RecitationAudioRepository.networkCheckOverride = { true }
+
+            val entry = RecitationManifestEntry(
+                qariId = "ar.alafasy",
+                surahNumber = 2,
+                audioUrl = "https://example.com/recitations/surah_002.mp3",
+                sizeBytes = fullBytes.size.toLong(),
+                sha256 = expectedSha
+            )
+            val result = RecitationAudioRepository.downloadSurah(context, entry)
+            assertTrue(result is RecitationDownloadResult.Success)
+            assertEquals("bytes=$splitAt-", seenRangeHeader[0])
+            val validFile = RecitationAudioRepository.getValidLocalSurahFile(
+                context, "ar.alafasy", 2, fullBytes.size.toLong(), expectedSha
+            )
+            assertNotNull(validFile)
+            assertTrue(RecitationAudioRepository.deleteRecitation(context, "ar.alafasy", 2))
+            assertNull(RecitationAudioRepository.getValidLocalSurahFile(context, "ar.alafasy", 2))
+        }
+    }
+
+    // 21. Bundled verified manifests (Quran, Adhan PD, Recitations MP3Quran) pass integrity checks
+    @Test
+    fun test21_bundledVerifiedManifestsAndLicensesAreValid() {
+        val shaRegex = Regex("^[0-9a-f]{64}$")
+
+        AdhanManifestRepository.resetCacheForTests()
+        val adhanManifest = AdhanManifestRepository.loadManifest(context, forceReload = true)
+        assertEquals("system_alarm", adhanManifest.defaultMuezzinId)
+        val verifiedAdhans = adhanManifest.muezzins.filter { !it.audioUrl.isNullOrBlank() }
+        assertEquals(5, verifiedAdhans.size)
+        verifiedAdhans.forEach { m ->
+            assertTrue("Expected HTTPS URL for ${m.id}", AdhanManifestRepository.isValidHttpsUrl(m.audioUrl))
+            assertTrue("Expected sizeBytes > 0 for ${m.id}", m.sizeBytes > 0L)
+            assertTrue("Expected valid SHA-256 for ${m.id}", shaRegex.matches(m.sha256))
+            assertTrue("Expected Public Domain license for ${m.id}", m.license.contains("Public Domain"))
+            assertTrue("Expected HTTPS licenseUrl for ${m.id}", AdhanManifestRepository.isValidHttpsUrl(m.licenseUrl))
+        }
+
+        RecitationManifestRepository.resetCacheForTests()
+        val recManifest = RecitationManifestRepository.loadManifest(context, forceReload = true)
+        assertEquals(684, recManifest.entries.size)
+        val surah1Entries = recManifest.entries.filter { it.surahNumber == 1 }
+        assertEquals(6, surah1Entries.size)
+        surah1Entries.forEach { e ->
+            assertTrue("Expected HTTPS URL for ${e.key}", RecitationManifestRepository.isValidHttpsUrl(e.audioUrl))
+            assertTrue("Expected sizeBytes > 0 for ${e.key}", e.sizeBytes > 0L)
+            assertTrue("Expected valid SHA-256 for Surah 1 ${e.key}", shaRegex.matches(e.sha256))
+            assertTrue("Expected HTTPS licenseUrl for ${e.key}", RecitationManifestRepository.isValidHttpsUrl(e.licenseUrl))
+        }
+        recManifest.entries.forEach { e ->
+            assertTrue("Expected HTTPS URL for ${e.key}", RecitationManifestRepository.isValidHttpsUrl(e.audioUrl))
+            assertTrue("Expected sizeBytes > 0 for ${e.key}", e.sizeBytes > 0L)
         }
     }
 }

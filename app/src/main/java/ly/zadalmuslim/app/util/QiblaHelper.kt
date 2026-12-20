@@ -91,7 +91,7 @@ class CompassSensorMonitor(context: Context) : SensorEventListener {
     private val _needsCalibration = MutableStateFlow(false)
     val needsCalibration: StateFlow<Boolean> = _needsCalibration.asStateFlow()
 
-    private val _accuracyLevel = MutableStateFlow(SensorManager.SENSOR_STATUS_ACCURACY_HIGH)
+    private val _accuracyLevel = MutableStateFlow(SensorManager.SENSOR_STATUS_NO_CONTACT)
     val accuracyLevel: StateFlow<Int> = _accuracyLevel.asStateFlow()
 
     val hasAccelerometer: Boolean

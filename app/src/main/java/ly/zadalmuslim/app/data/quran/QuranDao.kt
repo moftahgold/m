@@ -40,6 +40,9 @@ interface QuranDao {
     @Query("SELECT COUNT(*) FROM ayahs")
     suspend fun countAyahs(): Int
 
+    @Query("SELECT COUNT(DISTINCT surahNumber) FROM ayahs")
+    suspend fun countDistinctAyahSurahs(): Int
+
     @Query("SELECT * FROM ayahs WHERE surahNumber = :surahNumber ORDER BY numberInSurah ASC")
     fun observeAyahsBySurah(surahNumber: Int): Flow<List<AyahEntity>>
 

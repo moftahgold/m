@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import ly.zadalmuslim.app.data.location.LocationRepository
 import ly.zadalmuslim.app.data.location.LocationSource
+import ly.zadalmuslim.app.data.mosque.MosqueDataSource
 import ly.zadalmuslim.app.data.mosque.MosqueEntity
 import ly.zadalmuslim.app.data.mosque.MosqueNavigationHelper
 import ly.zadalmuslim.app.data.mosque.MosqueRepository
@@ -16,6 +17,7 @@ import ly.zadalmuslim.app.data.mosque.MosqueSearchStatus
 import ly.zadalmuslim.app.model.PrayerKey
 import ly.zadalmuslim.app.nativealarm.AlarmScheduler
 import ly.zadalmuslim.app.nativealarm.BootReceiver
+import ly.zadalmuslim.app.network.IslamicRepository
 import ly.zadalmuslim.app.util.CompassSensorMonitor
 import ly.zadalmuslim.app.util.QiblaMath
 import okhttp3.Interceptor
@@ -412,5 +414,62 @@ class LocationQiblaAndMosquesTest {
                 }
             }
         }
+    }
+
+    // 19. Nominatim place search caches results and throttles rapid distinct queries
+    @Test
+    fun test19_nominatimPlacesSearchCachesResultsAndThrottlesRapidQueries() {
+        runBlocking {
+            IslamicRepository.resetPlacesCacheForTests()
+            val hits = AtomicInteger(0)
+            var fakeNow = 10_000L
+            IslamicRepository.clockMillis = { fakeNow }
+            IslamicRepository.httpClientOverride = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    hits.incrementAndGet()
+                    val json = """[{"name":"طرابلس","display_name":"طرابلس، ليبيا","lat":"32.8872","lon":"13.1913","address":{"city":"طرابلس","country":"ليبيا"}}]"""
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(json.toResponseBody("application/json".toMediaType()))
+                        .build()
+                })
+                .build()
+
+            val first = IslamicRepository.searchPlacesOnlineResult("طرابلس")
+            assertTrue(first.isSuccess)
+            assertEquals(1, hits.get())
+
+            // Same query hits TTL cache without calling network again
+            val second = IslamicRepository.searchPlacesOnlineResult("طرابلس")
+            assertTrue(second.isSuccess)
+            assertEquals(1, hits.get())
+
+            // Distinct query within 1.1s is throttled
+            fakeNow += 300L
+            val throttled = IslamicRepository.searchPlacesOnlineResult("بنغازي")
+            assertTrue(throttled.isFailure)
+            assertEquals(1, hits.get())
+
+            IslamicRepository.resetPlacesCacheForTests()
+        }
+    }
+
+    // 20. MosqueRepository implements MosqueDataSource and clamps radius to 500..15000m
+    @Test
+    fun test20_mosqueRadiusClampedTo500And15000AndImplementsDataSource() {
+        val dataSource: MosqueDataSource = mosqueRepo
+        assertTrue(dataSource is MosqueRepository)
+        assertTrue(mosqueRepo.cacheKeyFor(32.8872, 13.1913, 100).endsWith("_r500"))
+        assertTrue(mosqueRepo.cacheKeyFor(32.8872, 13.1913, 50_000).endsWith("_r15000"))
+    }
+
+    // 21. Compass initial accuracy is not falsely reported as HIGH before sensor callback
+    @Test
+    fun test21_compassInitialAccuracyIsNotFalselyHigh() {
+        val monitor = CompassSensorMonitor(context)
+        assertEquals(SensorManager.SENSOR_STATUS_NO_CONTACT, monitor.accuracyLevel.value)
     }
 }

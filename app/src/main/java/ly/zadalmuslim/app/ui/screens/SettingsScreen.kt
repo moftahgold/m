@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -112,7 +113,8 @@ fun SettingsScreen(
     onDownloadMuezzin: (String) -> Unit = {},
     onPauseMuezzinDownload: (String) -> Unit = {},
     onRetryMuezzinDownload: (String) -> Unit = {},
-    onDeleteMuezzinAudio: (String) -> Unit = {}
+    onDeleteMuezzinAudio: (String) -> Unit = {},
+    onDeleteAllMuezzinAudio: () -> Unit = {}
 ) {
     val activePreset = AppThemePreset.fromId(state.settings.themePresetId)
     val activePattern = IslamicPatternStyle.fromId(state.settings.patternStyleId)
@@ -738,6 +740,30 @@ fun SettingsScreen(
                             onDelete = { onDeleteMuezzinAudio(m.id) },
                             onOpenLicense = { url -> runCatching { uriHandler.openUri(url) } }
                         )
+                    }
+                    val hasRemovableAdhanAudio = state.muezzinCatalog.any { info ->
+                        !info.isDefault && info.id != "system_alarm" && run {
+                            val st = state.muezzinDownloadStates[info.id]
+                            st != null && (st.isOfflineReady || st.downloadedBytes > 0L)
+                        }
+                    }
+                    if (hasRemovableAdhanAudio) {
+                        TextButton(
+                            onClick = onDeleteAllMuezzinAudio,
+                            modifier = Modifier.testTag("settings_delete_all_adhan_audio_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "حذف جميع أصوات الأذان المحمّلة",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
 
                     Text(

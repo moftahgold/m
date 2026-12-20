@@ -58,7 +58,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val MOSQUE_RADIUS_OPTIONS = listOf(1000, 3000, 5000, 10000)
+private val MOSQUE_RADIUS_OPTIONS = listOf(500, 1000, 3000, 5000, 10000, 15000)
 
 @Composable
 internal fun NearbyMosquesSection(
@@ -135,7 +135,7 @@ internal fun NearbyMosquesSection(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     items(MOSQUE_RADIUS_OPTIONS, key = { it }) { radius ->
-                        val label = "${radius / 1000} كم"
+                        val label = if (radius < 1000) "$radius م" else "${radius / 1000} كم"
                         FilterChip(
                             selected = result.radiusMeters == radius,
                             onClick = { onSelectRadius(radius) },
@@ -373,6 +373,12 @@ private fun MosqueItemCard(
                                 )
                             }
                         }
+                        Text(
+                            text = String.format(Locale.US, "الإحداثيات: %.4f, %.4f", mosque.latitude, mosque.longitude),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            modifier = Modifier.testTag("mosque_coords_${mosque.id}")
+                        )
                     }
                 }
                 Surface(

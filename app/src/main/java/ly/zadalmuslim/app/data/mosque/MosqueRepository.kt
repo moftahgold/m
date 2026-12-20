@@ -28,7 +28,7 @@ import kotlin.math.sqrt
  * - Cleans expired cache files older than [MAX_CACHE_RETENTION_MS].
  * - Never touches AlarmManager / BootReceiver / QuranDatabase.
  */
-class MosqueRepository(context: Context) {
+class MosqueRepository(context: Context) : MosqueDataSource {
     private val appContext = context.applicationContext
     private val cacheDir: File by lazy {
         File(appContext.filesDir, CACHE_DIR_NAME).apply { mkdirs() }
@@ -128,11 +128,11 @@ class MosqueRepository(context: Context) {
         }
     }
 
-    suspend fun searchNearbyMosques(
+    override suspend fun searchNearbyMosques(
         latitude: Double,
         longitude: Double,
-        radiusMeters: Int = 3000,
-        forceRefresh: Boolean = false
+        radiusMeters: Int,
+        forceRefresh: Boolean
     ): MosqueSearchResult = withContext(Dispatchers.IO) {
         val safeRadius = radiusMeters.coerceIn(500, 15_000)
         val key = cacheKeyFor(latitude, longitude, safeRadius)

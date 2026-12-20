@@ -299,24 +299,37 @@ class MushafPageAudioPlayer {
         }
     }
 
-    fun playPage(ayahs: List<PageAyahAudioItem>, qariId: String) {
+    fun playPage(
+        ayahs: List<PageAyahAudioItem>,
+        qariId: String,
+        manifestStreamUrl: String? = null
+    ) {
         if (ayahs.isEmpty()) {
             _state.value = MushafAudioState(errorMessage = "لا توجد آيات صوتية لهذه الصفحة")
             return
         }
         stop()
+        val safeUrl = manifestStreamUrl?.trim().takeIf { !it.isNullOrBlank() && AdhanAudioCache.isHttpsUrl(it) }
+        if (safeUrl == null) {
+            _state.value = MushafAudioState(
+                isPlaying = false,
+                isLoading = false,
+                activeQariId = qariId,
+                errorMessage = "لا يوجد رابط تلاوة HTTPS مرخّص وموثّق في recitation_manifest.json لهذا القارئ."
+            )
+            return
+        }
         queue = ayahs
         currentQariId = qariId
-        playIndex(0)
+        playIndex(0, safeUrl)
     }
 
-    private fun playIndex(index: Int) {
+    private fun playIndex(index: Int, verifiedHttpsUrl: String) {
         if (index !in queue.indices) {
             stop()
             return
         }
         val item = queue[index]
-        val url = "https://cdn.islamic.network/quran/audio/128/$currentQariId/${item.globalNumber}.mp3"
 
         releasePlayerOnly()
         _state.value = MushafAudioState(
@@ -338,13 +351,13 @@ class MushafPageAudioPlayer {
         runCatching {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(attrs)
-                setDataSource(url)
+                setDataSource(verifiedHttpsUrl)
                 setOnPreparedListener {
                     _state.value = _state.value.copy(isLoading = false, isPlaying = true)
                     it.start()
                 }
                 setOnCompletionListener {
-                    playIndex(index + 1)
+                    playIndex(index + 1, verifiedHttpsUrl)
                 }
                 setOnErrorListener { _, _, _ ->
                     _state.value = MushafAudioState(
