@@ -175,10 +175,7 @@ object IslamicRepository {
     }
 
     private val defaultOkHttpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .build()
+        NetworkModule.clientWithTimeouts(connectTimeoutSeconds = 12, readTimeoutSeconds = 15)
     }
 
     private val okHttpClient: OkHttpClient

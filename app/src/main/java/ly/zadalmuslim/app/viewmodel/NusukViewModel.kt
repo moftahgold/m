@@ -14,7 +14,6 @@ import androidx.core.location.LocationManagerCompat
 import androidx.core.os.CancellationSignal
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import android.content.SharedPreferences
 import ly.zadalmuslim.app.data.AdhkarCatalog
 import ly.zadalmuslim.app.data.AdhanAudioRepository
 import ly.zadalmuslim.app.data.AdhanManifestRepository
@@ -157,17 +156,9 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     private val quranRepository = QuranRepository.getInstance(appContext)
     private val locationRepository = LocationRepository(appContext)
     private val mosqueRepository = MosqueRepository(appContext)
-    private val rawSharedPrefs: SharedPreferences =
-        appContext.getSharedPreferences("nusuk_prefs", Context.MODE_PRIVATE)
     private val adhanPreviewPlayer = AdhanPreviewPlayer(appContext)
     private val mushafAudioPlayer = MushafPageAudioPlayer()
     private val compassMonitor = CompassSensorMonitor(appContext)
-
-    private val logPrefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "adhan_execution_logs_json" || key == "diag_last_fired_info" || key == "diag_last_schedule_info") {
-            updateAlarmDiagnostics()
-        }
-    }
 
     private var rawTimings: Map<PrayerKey, String> = emptyMap()
     private var locationSearchJob: Job? = null
@@ -249,7 +240,11 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         // Immediately schedule prayer alarms + Kahf + Adhkar on launch (works even offline on first launch)
-        rawSharedPrefs.registerOnSharedPreferenceChangeListener(logPrefListener)
+        viewModelScope.launch {
+            prefs.diagnosticChangesFlow().collect {
+                updateAlarmDiagnostics()
+            }
+        }
         AlarmScheduler.rescheduleAll(appContext, rawTimings)
         updateAlarmDiagnostics()
         val manifestCatalog = AdhanManifestRepository.getAllMuezzins(appContext)
@@ -2051,7 +2046,6 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        rawSharedPrefs.unregisterOnSharedPreferenceChangeListener(logPrefListener)
         compassMonitor.stop()
         adhanPreviewPlayer.stop()
         mushafAudioPlayer.stop()

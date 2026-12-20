@@ -103,10 +103,10 @@ object RecitationAudioRepository {
     internal var networkCheckOverride: ((Context) -> Boolean)? = null
 
     private val defaultClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .build()
+        ly.zadalmuslim.app.network.NetworkModule.clientWithTimeouts(
+            connectTimeoutSeconds = 15,
+            readTimeoutSeconds = 45
+        )
     }
 
     private fun client(): OkHttpClient = httpClientOverride ?: defaultClient
@@ -477,7 +477,13 @@ object RecitationAudioRepository {
 
             targetFile.parentFile?.mkdirs()
             val existingPartBytes = if (partFile.exists() && partFile.length() > 0L) partFile.length() else 0L
-            val reqBuilder = Request.Builder().url(url!!)
+            val safeUrl = url?.takeIf { it.isNotBlank() }
+                ?: return@withContext RecitationDownloadResult.Failure(
+                    key,
+                    "رابط تحميل التلاوة غير متاح.",
+                    retryable = false
+                )
+            val reqBuilder = Request.Builder().url(safeUrl)
             if (existingPartBytes > 0L) {
                 reqBuilder.addHeader("Range", "bytes=$existingPartBytes-")
             }

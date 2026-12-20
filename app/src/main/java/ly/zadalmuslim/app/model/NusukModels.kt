@@ -88,28 +88,8 @@ enum class MushafEdition(val id: String, val labelAr: String) {
     MADANI_TAJWEED("madani_tajweed", "مصحف التجويد الملون (حفص)"),
     QURAN_CLASSIC("quran_classic", "المصحف المطبوع الكلاسيكي (حفص)");
 
-    fun pageImageUrls(page: Int, isDark: Boolean): List<String> {
-        val safePage = page.coerceIn(1, 604)
-        val p3 = safePage.toString().padStart(3, '0')
-        val mode = if (isDark) "dark" else "light"
-        return when (this) {
-            MADANI_ADAPTIVE -> listOf(
-                "https://cdn.jsdelivr.net/gh/SakinaDevGroup/mushaf-madani-cdn@main/$mode/p$safePage.png",
-                "https://android.quran.com/data/width_1024/page$p3.png",
-                "https://quran.islam-db.com/data/pages/quranpages_1024/images/page$p3.png"
-            )
-            MADANI_TAJWEED -> listOf(
-                "https://cdn.jsdelivr.net/gh/SakinaDevGroup/mushaf-tajweed-cdn@main/$mode/p$safePage.png",
-                "https://android.quran.com/data/width_1024/page$p3.png",
-                "https://quran.islam-db.com/data/pages/quranpages_1024/images/page$p3.png"
-            )
-            QURAN_CLASSIC -> listOf(
-                "https://android.quran.com/data/width_1024/page$p3.png",
-                "https://quran.islam-db.com/data/pages/quranpages_1024/images/page$p3.png",
-                "https://cdn.jsdelivr.net/gh/SakinaDevGroup/mushaf-madani-cdn@main/$mode/p$safePage.png"
-            )
-        }
-    }
+    fun pageImageUrls(page: Int, isDark: Boolean): List<String> =
+        MushafImageSources.urlsFor(this, page, isDark)
 
     companion object {
         fun fromId(id: String): MushafEdition =

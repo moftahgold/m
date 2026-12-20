@@ -78,10 +78,10 @@ object AdhanAudioRepository {
     internal var networkCheckOverride: ((Context) -> Boolean)? = null
 
     private val defaultClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build()
+        ly.zadalmuslim.app.network.NetworkModule.clientWithTimeouts(
+            connectTimeoutSeconds = 15,
+            readTimeoutSeconds = 30
+        )
     }
 
     private fun client(): OkHttpClient = httpClientOverride ?: defaultClient
@@ -327,7 +327,13 @@ object AdhanAudioRepository {
 
             targetFile.parentFile?.mkdirs()
             val existingPartBytes = if (partFile.exists() && partFile.length() > 0L) partFile.length() else 0L
-            val reqBuilder = Request.Builder().url(url!!)
+            val safeUrl = url?.takeIf { it.isNotBlank() }
+                ?: return@withContext AdhanDownloadResult.Failure(
+                    id,
+                    "رابط تحميل صوت الأذان غير متاح.",
+                    retryable = false
+                )
+            val reqBuilder = Request.Builder().url(safeUrl)
             if (existingPartBytes > 0L) {
                 reqBuilder.addHeader("Range", "bytes=$existingPartBytes-")
             }

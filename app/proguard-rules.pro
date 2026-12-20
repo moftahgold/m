@@ -1,36 +1,11 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Project ProGuard / R8 rules for Zad Al-Muslim (ly.zadalmuslim.app)
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
-
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
-
-# Preserve generic signatures, annotations, and nested classes for Retrofit / Moshi / Gson
+# Preserve generic signatures, annotations, and nested classes for Retrofit / Moshi
 -keepattributes Signature
 -keepattributes InnerClasses,EnclosingMethod
 -keepattributes *Annotation*
 
-# Preserve all network DTOs, data models, catalog, alarm receivers, services, and widget classes
--keep class ly.zadalmuslim.app.network.** { *; }
--keep class ly.zadalmuslim.app.model.** { *; }
--keep class ly.zadalmuslim.app.data.** { *; }
--keep class ly.zadalmuslim.app.nativealarm.** { *; }
--keep class ly.zadalmuslim.app.widget.** { *; }
+# Preserve Android components and WorkManager workers explicitly
 -keep class * extends android.content.BroadcastReceiver
 -keep class * extends android.app.Service
 -keep class * extends android.appwidget.AppWidgetProvider
@@ -38,7 +13,12 @@
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 
-# Moshi codegen & reflection
+# Preserve Room database classes and generated implementations
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+
+# Preserve Moshi DTOs (codegen + reflection adapters)
 -keep @com.squareup.moshi.JsonClass class * { *; }
 -keepclassmembers class * {
     @com.squareup.moshi.Json <fields>;
@@ -47,17 +27,20 @@
     public <init>(com.squareup.moshi.Moshi);
 }
 
-# Gson reflection safety rules
--keepclassmembers,allowobfuscation class * {
-    @com.google.gson.annotations.SerializedName <fields>;
-}
-
 # Retrofit service interfaces
 -keepclasseswithmembers,allowshrinking interface * {
     @retrofit2.http.* <methods>;
 }
+
+# Strip debug/info/verbose Android logs in release builds
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
+
 -dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement
 -dontwarn javax.annotation.**
 -dontwarn kotlin.Unit
 -dontwarn retrofit2.Platform$Java8
-

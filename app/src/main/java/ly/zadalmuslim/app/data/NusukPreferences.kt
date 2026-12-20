@@ -11,6 +11,9 @@ import ly.zadalmuslim.app.model.PrayerKey
 import org.json.JSONArray
 import org.json.JSONObject
 
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -99,11 +102,10 @@ class NusukPreferences(context: Context) {
 
     fun load(): NusukSettingsSnapshot {
         val rawTzId = prefs.getString("time_zone_id", null)
-        val effectiveTzId = if (NusukSettingsSnapshot.isValidTimeZoneId(rawTzId)) {
-            rawTzId!!.trim()
-        } else {
-            TimeZone.getDefault().id
-        }
+        val effectiveTzId = rawTzId
+            ?.takeIf { NusukSettingsSnapshot.isValidTimeZoneId(it) }
+            ?.trim()
+            ?: TimeZone.getDefault().id
         val today = todayKey(TimeZone.getTimeZone(effectiveTzId))
         val perPrayerMap = PrayerKey.entries
             .filter { it.hasAdhan }
@@ -497,7 +499,7 @@ class NusukPreferences(context: Context) {
                 compareByDescending<AdhanLogEntry> { it.firedAtMillis ?: 0L }
                     .thenByDescending { it.scheduledAtMillis }
             )
-            .take(30)
+            .take(MAX_ADHAN_LOGS)
         val arr = JSONArray()
         trimmed.forEach { e ->
             arr.put(
@@ -584,7 +586,23 @@ class NusukPreferences(context: Context) {
             .commit()
     }
 
+    fun diagnosticChangesFlow(): Flow<String> = callbackFlow {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_ADHAN_LOGS || key == KEY_DIAG_LAST_FIRED || key == KEY_DIAG_LAST_SCHEDULE) {
+                trySend(key)
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        awaitClose {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
+
     companion object {
+        const val MAX_ADHAN_LOGS = 200
+        const val KEY_ADHAN_LOGS = "adhan_execution_logs_json"
+        const val KEY_DIAG_LAST_FIRED = "diag_last_fired_info"
+        const val KEY_DIAG_LAST_SCHEDULE = "diag_last_schedule_info"
         private val LOG_LOCK = Any()
         private val DEDUP_LOCK = Any()
     }

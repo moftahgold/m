@@ -17,7 +17,7 @@ import androidx.room.RoomDatabase
         TafsirAyahEntity::class
     ],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class QuranDatabase : RoomDatabase() {
     abstract fun quranDao(): QuranDao
@@ -40,6 +40,7 @@ abstract class QuranDatabase : RoomDatabase() {
                     QuranDatabase::class.java,
                     DATABASE_NAME
                 )
+                    .addMigrations(*QuranMigrations.ALL)
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .build()
                     .also { instance = it }

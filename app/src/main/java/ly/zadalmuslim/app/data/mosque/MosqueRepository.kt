@@ -50,10 +50,10 @@ class MosqueRepository(context: Context) : MosqueDataSource {
     internal var clockMillis: () -> Long = { System.currentTimeMillis() }
 
     private val defaultClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .build()
+        ly.zadalmuslim.app.network.NetworkModule.clientWithTimeouts(
+            connectTimeoutSeconds = 12,
+            readTimeoutSeconds = 20
+        )
     }
 
     private fun client(): OkHttpClient = httpClientOverride ?: defaultClient
