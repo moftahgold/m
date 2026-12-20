@@ -357,6 +357,7 @@ class MainActivity : ComponentActivity() {
                                             onTestFullScreenAdhan = viewModel::launchFullScreenAdhanPreview,
                                             onTestRealAdhan5s = viewModel::scheduleRealSystemAdhanTest5s,
                                             onTestAllAdhans = viewModel::scheduleTestAllAdhans,
+                                            onTestAllAdhansWithRebootRestore = viewModel::scheduleTestAllAdhansWithRebootRestore,
                                             onRefreshAdhanLogs = viewModel::refreshAdhanLogs,
                                             onClearAdhanLogs = viewModel::clearAdhanLogs,
                                             onTestRealBubble5s = { viewModel.scheduleRealSystemBubbleTest5s("morning") },

@@ -205,6 +205,30 @@ internal fun NearbyMosquesSection(
                         }
                     }
                 }
+
+                if (result.centerLatitude != 0.0 || result.centerLongitude != 0.0) {
+                    OutlinedButton(
+                        onClick = {
+                            MosqueNavigationHelper.openNearbyMosquesInGoogleMaps(
+                                context,
+                                result.centerLatitude,
+                                result.centerLongitude
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("mosques_open_google_maps_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Directions,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("عرض المساجد في خرائط Google")
+                    }
+                }
             }
         }
 

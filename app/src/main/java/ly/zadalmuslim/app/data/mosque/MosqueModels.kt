@@ -89,4 +89,30 @@ object MosqueNavigationHelper {
             context.startActivity(fallbackIntent)
         }.isSuccess
     }
+
+    fun openNearbyMosquesInGoogleMaps(
+        context: Context,
+        latitude: Double,
+        longitude: Double
+    ): Boolean {
+        val latStr = "%.5f".format(java.util.Locale.US, latitude)
+        val lonStr = "%.5f".format(java.util.Locale.US, longitude)
+        val geoUri = Uri.parse("geo:$latStr,$lonStr?q=${Uri.encode("مساجد")}")
+        val mapsIntent = Intent(Intent.ACTION_VIEW, geoUri).apply {
+            setPackage("com.google.android.apps.maps")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { context.startActivity(mapsIntent) }.isSuccess) return true
+
+        val anyGeoIntent = Intent(Intent.ACTION_VIEW, geoUri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { context.startActivity(anyGeoIntent) }.isSuccess) return true
+
+        val webUrl = "https://www.google.com/maps/search/mosques/@$latStr,$lonStr,14z"
+        val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(webIntent) }.isSuccess
+    }
 }

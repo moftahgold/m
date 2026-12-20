@@ -187,6 +187,7 @@ class MosqueRepository(context: Context) : MosqueDataSource {
             .post("data=$query".toRequestBody("application/x-www-form-urlencoded; charset=utf-8".toMediaType()))
             .build()
 
+        var usedSource = MosqueEntity.SOURCE_OSM_OVERPASS
         val remoteResult = runCatching {
             client().newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
@@ -194,6 +195,31 @@ class MosqueRepository(context: Context) : MosqueDataSource {
                 }
                 val body = response.body?.string().orEmpty()
                 parseOverpassResponse(body, latitude, longitude)
+            }
+        }.recoverCatching { overpassErr ->
+            // Overpass public server frequently returns HTTP 502/429 under load; fall back to Nominatim bounded search
+            val deltaDeg = (safeRadius / 111_000.0).coerceIn(0.01, 0.25)
+            val west = String.format(Locale.US, "%.5f", longitude - deltaDeg)
+            val east = String.format(Locale.US, "%.5f", longitude + deltaDeg)
+            val north = String.format(Locale.US, "%.5f", latitude + deltaDeg)
+            val south = String.format(Locale.US, "%.5f", latitude - deltaDeg)
+            val nomUrl = "https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=ar" +
+                "&q=%D9%85%D8%B3%D8%AC%D8%AF&bounded=1&viewbox=$west,$north,$east,$south&limit=30"
+            val nomReq = Request.Builder()
+                .url(nomUrl)
+                .header("User-Agent", "ZadAlMuslimAndroid/1.0.1 (+https://ly.zadalmuslim.app)")
+                .get()
+                .build()
+            runCatching {
+                client().newCall(nomReq).execute().use { nomResp ->
+                    if (!nomResp.isSuccessful) throw IOException("Nominatim HTTP ${nomResp.code}")
+                    val nomBody = nomResp.body?.string().orEmpty()
+                    val parsed = parseNominatimMosques(nomBody, latitude, longitude, safeRadius)
+                    usedSource = "OpenStreetMap (Nominatim)"
+                    parsed
+                }
+            }.getOrElse {
+                throw overpassErr
             }
         }
 
@@ -206,24 +232,25 @@ class MosqueRepository(context: Context) : MosqueDataSource {
                     centerLatitude = latitude,
                     centerLongitude = longitude,
                     updatedAtMillis = clockMillis(),
-                    sourceName = MosqueEntity.SOURCE_OSM_OVERPASS,
+                    sourceName = usedSource,
                     isFromCache = false,
                     messageAr = if (mosques.isEmpty()) {
                         "لم يتم العثور على مساجد ضمن نطاق ${safeRadius / 1000.0} كم."
                     } else {
-                        "تم العثور على ${mosques.size} مسجد عبر OpenStreetMap."
+                        "تم العثور على ${mosques.size} مسجد عبر $usedSource."
                     }
                 )
                 saveCache(key, result)
                 pruneExpiredCache()
                 result
             },
-            onFailure = {
+            onFailure = { err ->
+                val reason = err.message?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                 if (cached != null) {
                     cached.copy(
                         status = MosqueSearchStatus.STALE_CACHE,
                         isFromCache = true,
-                        messageAr = "تعذّر التحديث من المصدر حاليًا — تم عرض نتائج محفوظة قديمة."
+                        messageAr = "تعذّر التحديث من المصدر حاليًا$reason — تم عرض نتائج محفوظة قديمة."
                     )
                 } else {
                     MosqueSearchResult(
@@ -231,11 +258,51 @@ class MosqueRepository(context: Context) : MosqueDataSource {
                         radiusMeters = safeRadius,
                         centerLatitude = latitude,
                         centerLongitude = longitude,
-                        messageAr = "تعذّر البحث عن المساجد القريبة حاليًا — حاول مرة أخرى لاحقًا."
+                        messageAr = "تعذّر البحث عن المساجد القريبة حاليًا$reason — يمكنك فتحها مباشرة في خرائط Google."
                     )
                 }
             }
         )
+    }
+
+    internal fun parseNominatimMosques(
+        rawJson: String,
+        originLat: Double,
+        originLon: Double,
+        maxRadiusMeters: Int
+    ): List<MosqueEntity> {
+        val arr = JSONArray(rawJson)
+        val results = mutableListOf<MosqueEntity>()
+        val seenKeys = mutableSetOf<String>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+            val lon = obj.optString("lon").toDoubleOrNull() ?: continue
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+            val dist = distanceMeters(originLat, originLon, lat, lon)
+            if (dist > maxRadiusMeters * 1.25) continue
+            val name = obj.optString("name").trim().ifBlank { "مسجد" }
+            val address = obj.optString("display_name").trim()
+                .split("،", ",")
+                .drop(1)
+                .take(2)
+                .joinToString("، ") { it.trim() }
+            val dedupKey = "${name.lowercase()}_${(lat * 10000).roundToInt()}_${(lon * 10000).roundToInt()}"
+            if (!seenKeys.add(dedupKey)) continue
+            val id = "nom_${obj.optLong("place_id", i.toLong())}"
+            results.add(
+                MosqueEntity(
+                    id = id,
+                    name = name,
+                    address = address,
+                    latitude = lat,
+                    longitude = lon,
+                    distanceMeters = dist,
+                    sourceName = "OpenStreetMap (Nominatim)"
+                )
+            )
+        }
+        return results.sortedBy { it.distanceMeters }
     }
 
     private fun buildOverpassQuery(lat: Double, lon: Double, radiusMeters: Int): String {

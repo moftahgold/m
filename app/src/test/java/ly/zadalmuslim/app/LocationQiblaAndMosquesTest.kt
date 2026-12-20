@@ -472,4 +472,57 @@ class LocationQiblaAndMosquesTest {
         val monitor = CompassSensorMonitor(context)
         assertEquals(SensorManager.SENSOR_STATUS_NO_CONTACT, monitor.accuracyLevel.value)
     }
+
+    // 22. Overpass HTTP 502 falls back to Nominatim bounded search and returns mosques
+    @Test
+    fun test22_overpass502FallsBackToNominatimAndParsesMosques() {
+        runBlocking {
+            val urls = mutableListOf<String>()
+            mosqueRepo.networkCheckOverride = { true }
+            mosqueRepo.httpClientOverride = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    val url = chain.request().url.toString()
+                    urls.add(url)
+                    if (url.contains("overpass")) {
+                        Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(502)
+                            .message("Bad Gateway")
+                            .body("Overpass at capacity".toResponseBody("text/plain".toMediaType()))
+                            .build()
+                    } else {
+                        val nomJson = """
+                            [
+                              {
+                                "place_id": 991,
+                                "name": "مسجد عمر بن الخطاب",
+                                "display_name": "مسجد عمر بن الخطاب، بنغازي، ليبيا",
+                                "lat": "32.1180",
+                                "lon": "20.0680",
+                                "category": "amenity",
+                                "type": "place_of_worship"
+                              }
+                            ]
+                        """.trimIndent()
+                        Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body(nomJson.toResponseBody("application/json".toMediaType()))
+                            .build()
+                    }
+                })
+                .build()
+
+            val result = mosqueRepo.searchNearbyMosques(32.1167, 20.0667, 3000, forceRefresh = true)
+            assertEquals(MosqueSearchStatus.SUCCESS, result.status)
+            assertEquals("OpenStreetMap (Nominatim)", result.sourceName)
+            assertEquals(1, result.mosques.size)
+            assertEquals("مسجد عمر بن الخطاب", result.mosques.first().name)
+            assertTrue(urls.any { it.contains("overpass") })
+            assertTrue(urls.any { it.contains("nominatim.openstreetmap.org") })
+        }
+    }
 }

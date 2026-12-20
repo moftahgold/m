@@ -1445,6 +1445,17 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
         appContext.startActivity(intent)
     }
 
+    private fun missingMuezzinAudioWarning(): String {
+        val selectedId = _uiState.value.settings.muezzinId
+        if (selectedId == "system_alarm") return ""
+        val cached = AdhanAudioCache.getCachedFile(appContext, selectedId)
+        return if (cached == null) {
+            "\nتنبيه: صوت المؤذن المختار غير محمّل محليًا بعد، لذلك سيعمل صوت منبه الهاتف الاحتياطي حتى تضغط «تحميل» بجانب المؤذن في الإعدادات."
+        } else {
+            ""
+        }
+    }
+
     fun scheduleRealSystemAdhanTest5s() {
         val audit = PermissionHelper.auditPermissions(appContext)
         _uiState.update { it.copy(permissionAudit = audit) }
@@ -1457,19 +1468,35 @@ class NusukViewModel(application: Application) : AndroidViewModel(application) {
                 "تمت جدولة الاختبار (5 ث) بوضع غير دقيق — فعّل إذن المنبهات الدقيقة من الإعدادات"
             else ->
                 "سيعمل الأذان الحقيقي خلال 5 ثوانٍ عبر منبه النظام — اقفل الشاشة أو اخرج من التطبيق الآن للمعاينة الفعلية"
-        }
+        } + missingMuezzinAudioWarning()
         _uiState.update { it.copy(snackbarMessage = msg) }
     }
 
     fun scheduleTestAllAdhans() {
+        scheduleTestAllAdhansInternal(enableRebootRestore = false)
+    }
+
+    fun scheduleTestAllAdhansWithRebootRestore() {
+        scheduleTestAllAdhansInternal(enableRebootRestore = true)
+    }
+
+    private fun scheduleTestAllAdhansInternal(enableRebootRestore: Boolean) {
         val audit = PermissionHelper.auditPermissions(appContext)
-        val entries = AlarmScheduler.scheduleTestAllAdhans(appContext)
+        val entries = AlarmScheduler.scheduleTestAllAdhans(
+            context = appContext,
+            enableDiagnosticRestore = enableRebootRestore
+        )
         updateAlarmDiagnostics()
-        val msg = if (!audit.notificationsGranted || !audit.exactAlarmGranted) {
+        val restoreNote = if (enableRebootRestore) {
+            " • سيتم استكمال الصلوات المتبقية تلقائيًا بعد إعادة التشغيل وفتح قفل الشاشة (خلال مدة الاختبار فقط)"
+        } else {
+            " • هذا الاختبار مؤقت ولا يُستأنف بعد إعادة التشغيل (بخلاف أذانات الصلوات الحقيقية الـ35)"
+        }
+        val msg = (if (!audit.notificationsGranted || !audit.exactAlarmGranted) {
             "تمت جدولة الصلوات الخمس (كل دقيقتين) بوضع مقيّد — فعّل «الإشعارات» و«المنبهات الدقيقة» أولاً"
         } else {
             "تمت جدولة اختبار الصلوات الخمس (${entries.size} أذانات) بفاصل دقيقتين بين كل أذان — تابع السجل أدناه"
-        }
+        }) + restoreNote + missingMuezzinAudioWarning()
         _uiState.update { it.copy(permissionAudit = audit, snackbarMessage = msg) }
     }
 

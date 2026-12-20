@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -84,6 +86,7 @@ fun SettingsScreen(
     onTestFullScreenAdhan: () -> Unit,
     onTestRealAdhan5s: () -> Unit = {},
     onTestAllAdhans: () -> Unit = {},
+    onTestAllAdhansWithRebootRestore: () -> Unit = {},
     onRefreshAdhanLogs: () -> Unit = {},
     onClearAdhanLogs: () -> Unit = {},
     onTestRealBubble5s: () -> Unit = {},
@@ -193,25 +196,27 @@ fun SettingsScreen(
                     ) {
                         Button(
                             onClick = onOpenPermissionsDialog,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("settings_open_permissions_btn"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
-                            Text("فحص وتفعيل")
+                            Text("فحص وتفعيل", textAlign = TextAlign.Center, maxLines = 2)
                         }
                         FilledTonalButton(
                             onClick = onSendPermissionGuides,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("settings_send_guides_btn"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Text("إشعارات الدليل")
+                            Text("إشعارات الدليل", textAlign = TextAlign.Center, maxLines = 2)
                         }
                     }
 
@@ -221,28 +226,30 @@ fun SettingsScreen(
                     ) {
                         FilledTonalButton(
                             onClick = { onTestOverlayBubble("morning") },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("settings_test_bubble_btn"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
-                            Text("تجربة الفقاعة")
+                            Text("تجربة الفقاعة", textAlign = TextAlign.Center, maxLines = 2)
                         }
 
                         FilledTonalButton(
                             onClick = onTestFullScreenAdhan,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("settings_test_adhan_btn"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
-                            Text("معاينة الأذان")
+                            Text("معاينة الأذان", textAlign = TextAlign.Center, maxLines = 2)
                         }
                     }
 
@@ -258,38 +265,61 @@ fun SettingsScreen(
                     ) {
                         Button(
                             onClick = onTestRealAdhan5s,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("settings_real_adhan_5s_btn"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Text("أذان حقيقي (5 ث)")
+                            Text("أذان حقيقي (5 ث)", textAlign = TextAlign.Center, maxLines = 2)
                         }
                         FilledTonalButton(
                             onClick = onTestRealBubble5s,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("settings_real_bubble_5s_btn"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Text("فقاعة حقيقية (5 ث)")
+                            Text("فقاعة حقيقية (5 ث)", textAlign = TextAlign.Center, maxLines = 2)
                         }
                     }
 
                     Button(
                         onClick = onTestAllAdhans,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("settings_test_all_adhans_btn"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(6.dp))
-                        Text("اختبار جميع الأذانات (كل دقيقتين)")
+                        Text("اختبار جميع الأذانات (كل دقيقتين)", textAlign = TextAlign.Center, maxLines = 2)
                     }
+
+                    OutlinedButton(
+                        onClick = onTestAllAdhansWithRebootRestore,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_test_all_adhans_reboot_btn"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("اختبار كل دقيقتين (مع استكمال بعد إعادة التشغيل)", textAlign = TextAlign.Center, maxLines = 2)
+                    }
+
+                    Text(
+                        text = "الاختبار العادي مؤقت ويتوقف عند إعادة تشغيل الهاتف، بينما أذانات الصلوات الحقيقية تُستعاد تلقائيًا بعد الإقلاع وفتح قفل الشاشة. لاختبار الاستعادة نفسه استخدم زر الاستكمال أعلاه.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     // Live Adhan execution log: scheduled time, fired time, audio started or error
                     Surface(
@@ -1144,20 +1174,22 @@ private fun MuezzinOptionRow(
                 }
 
                 // Preview button (48dp touch target)
+                val isUnavailable = downloadState.status == AdhanDownloadStatus.UNAVAILABLE
                 Surface(
                     onClick = onTogglePreview,
+                    enabled = !isUnavailable,
                     shape = CircleShape,
-                    color = if (isActive) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.surface
+                    color = when {
+                        isActive -> MaterialTheme.colorScheme.errorContainer
+                        isUnavailable -> MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
+                        else -> MaterialTheme.colorScheme.surface
                     },
                     border = BorderStroke(
                         1.dp,
-                        if (isActive) {
-                            MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                        } else {
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        when {
+                            isActive -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                            isUnavailable -> MaterialTheme.colorScheme.outline.copy(alpha = 0.12f)
+                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                         }
                     ),
                     modifier = Modifier
@@ -1179,8 +1211,16 @@ private fun MuezzinOptionRow(
                             )
                             else -> Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "معاينة صوت ${info.nameAr}",
-                                tint = MaterialTheme.colorScheme.primary,
+                                contentDescription = if (isUnavailable) {
+                                    "صوت ${info.nameAr} غير متوفر للمعاينة"
+                                } else {
+                                    "معاينة صوت ${info.nameAr}"
+                                },
+                                tint = if (isUnavailable) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
                                 modifier = Modifier.size(22.dp)
                             )
                         }
