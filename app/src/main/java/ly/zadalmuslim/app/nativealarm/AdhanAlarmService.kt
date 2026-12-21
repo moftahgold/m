@@ -149,7 +149,7 @@ class AdhanAlarmService : Service() {
 
         val primaryNotification = NotificationCompat.Builder(this, PermissionHelper.CHANNEL_ADHAN_ALARM)
             .setSmallIcon(R.drawable.ic_stat_mosque)
-            .setContentTitle("حان الآن موعد أذان $prayerName")
+            .setContentTitle(getString(R.string.alarm_adhan_title, prayerName))
             .setContentText("${muezzin.nameAr} • $cityName")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -159,7 +159,7 @@ class AdhanAlarmService : Service() {
             .setFullScreenIntent(fullScreenPending, true)
             .setContentIntent(fullScreenPending)
             .setDeleteIntent(stopPending)
-            .addAction(0, "إيقاف الأذان", stopPending)
+            .addAction(0, getString(R.string.adhan_alarm_stop), stopPending)
             .build()
 
         val notificationsAllowed = runCatching {
@@ -192,20 +192,24 @@ class AdhanAlarmService : Service() {
             val fgErr = buildString {
                 append(
                     foregroundResult.exceptionOrNull()?.let { err ->
-                        "لم يبدأ الصوت — تعذر بدء الخدمة الأمامية (${err.javaClass.simpleName}: ${err.message ?: "بدون تفاصيل"})"
-                    } ?: "لم يبدأ الصوت — تعذر بدء الخدمة الأمامية"
+                        getString(
+                            R.string.service_fgs_failed_error,
+                            err.javaClass.simpleName,
+                            err.message ?: getString(R.string.error_no_details)
+                        )
+                    } ?: getString(R.string.service_fgs_failed_generic)
                 )
-                if (!notificationsAllowed) append(" • إذن الإشعارات مرفوض")
+                if (!notificationsAllowed) append(" " + getString(R.string.service_fgs_failed_no_notif))
             }
             recordAudioOutcome(
-                audioStatus = "لم يبدأ الصوت (فشل بدء الخدمة الأمامية — إشعار طوارئ غير مضمون)",
+                audioStatus = getString(R.string.service_fgs_failed_status),
                 error = fgErr
             )
 
             // Post audible fallback notification and exit service immediately so Android never throws ForegroundServiceDidNotStartInTimeException
             val fallbackNotification = NotificationCompat.Builder(this, PermissionHelper.CHANNEL_ADHAN_FALLBACK)
                 .setSmallIcon(R.drawable.ic_stat_mosque)
-                .setContentTitle("حان الآن موعد أذان $prayerName")
+                .setContentTitle(getString(R.string.alarm_adhan_title, prayerName))
                 .setContentText("${muezzin.nameAr} • $cityName")
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -452,9 +456,9 @@ class AdhanAlarmService : Service() {
             if (startedResult.isSuccess) {
                 recordAudioOutcome(
                     audioStatus = if (muted) {
-                        "بدأ الصوت (محلي دون إنترنت • صامت 0% • $muezzinNameAr)"
+                        getString(R.string.service_audio_started_local_muted, muezzinNameAr)
                     } else {
-                        "بدأ الصوت (محلي دون إنترنت • $muezzinNameAr • ${cachedFile.name})"
+                        getString(R.string.service_audio_started_local, muezzinNameAr, cachedFile.name)
                     },
                     error = null
                 )
@@ -567,9 +571,9 @@ class AdhanAlarmService : Service() {
                     "AdhanAlarmService: fallback tone started source=$sourceLabel stream=STREAM_ALARM vol=$streamVol/$maxVol muted=$muted reason=$reason"
                 )
                 val statusLabel = when {
-                    muted -> "بدأ الصوت (صامت 0% - $sourceLabel)"
-                    sourceLabel == "raw:adhan_default" -> "بدأ الصوت (أذان افتراضي محلي • $streamVol/$maxVol)"
-                    else -> "بدأ الصوت (نغمة المنبه الاحتياطية • $sourceLabel • $streamVol/$maxVol)"
+                    muted -> getString(R.string.service_audio_started_muted, sourceLabel)
+                    sourceLabel == "raw:adhan_default" -> getString(R.string.service_audio_started_default_adhan, streamVol, maxVol)
+                    else -> getString(R.string.service_audio_started_fallback_alarm, sourceLabel, streamVol, maxVol)
                 }
                 recordAudioOutcome(
                     audioStatus = statusLabel,
@@ -593,7 +597,7 @@ class AdhanAlarmService : Service() {
             startToneGeneratorFallback(lastUriError, streamVol, maxVol)
         } else {
             Log.i(TAG, "AdhanAlarmService: playback path=muted (0%)")
-            recordAudioOutcome(audioStatus = "صامت (مستوى الصوت 0%)", error = lastUriError)
+            recordAudioOutcome(audioStatus = getString(R.string.service_audio_muted), error = lastUriError)
         }
     }
 
@@ -626,13 +630,13 @@ class AdhanAlarmService : Service() {
             toneLoopRunnable = loop
             mainHandler.post(loop)
             recordAudioOutcome(
-                audioStatus = "بدأ الصوت (نغمة طوارئ STREAM_ALARM • $streamVol/$maxVol)",
+                audioStatus = getString(R.string.service_audio_started_emergency, streamVol, maxVol),
                 error = priorError
             )
         }.onFailure { err ->
             Log.e(TAG, "AdhanAlarmService: ToneGenerator fallback failed", err)
             recordAudioOutcome(
-                audioStatus = "فشل تشغيل الصوت",
+                audioStatus = getString(R.string.service_audio_failed),
                 error = listOfNotNull(priorError, "ToneGenerator: ${err.message}").joinToString(" | ")
             )
             // Keep service notification & vibration active for 30s before stopping

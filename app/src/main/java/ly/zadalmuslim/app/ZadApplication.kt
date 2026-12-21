@@ -8,14 +8,19 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import ly.zadalmuslim.app.data.NusukPreferences
+import ly.zadalmuslim.app.di.AppContainer
+import ly.zadalmuslim.app.model.MushafImageSources
 import ly.zadalmuslim.app.model.NusukCatalog
 import ly.zadalmuslim.app.nativealarm.AdhanWorkScheduler
 import ly.zadalmuslim.app.nativealarm.AlarmScheduler
 import ly.zadalmuslim.app.nativealarm.PermissionHelper
 import ly.zadalmuslim.app.util.AdhanAudioCache
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 class ZadApplication : Application(), ImageLoaderFactory {
+
+    val container: AppContainer by lazy { AppContainer(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -32,6 +37,12 @@ class ZadApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
+            .okHttpClient(
+                container.okHttpClient.newBuilder()
+                    .connectTimeout(MushafImageSources.REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .readTimeout(MushafImageSources.REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .build()
+            )
             .respectCacheHeaders(false)
             .diskCachePolicy(CachePolicy.ENABLED)
             .memoryCachePolicy(CachePolicy.ENABLED)

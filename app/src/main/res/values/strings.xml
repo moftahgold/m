@@ -16,6 +16,13 @@
     <string name="time_format_12">نظام 12 ساعة (ص/م)</string>
     <string name="time_format_24">نظام 24 ساعة</string>
 
+    <string name="prayer_fajr">الفجر</string>
+    <string name="prayer_sunrise">الشروق</string>
+    <string name="prayer_dhuhr">الظهر</string>
+    <string name="prayer_asr">العصر</string>
+    <string name="prayer_maghrib">المغرب</string>
+    <string name="prayer_isha">العشاء</string>
+
     <string name="mushaf_title">المصحف الشريف</string>
     <string name="mushaf_edition_hafs">مصحف المدينة برواية حفص</string>
     <string name="tab_pages">الصفحات</string>
@@ -55,4 +62,131 @@
     <string name="adhkar_reminders_channel_name">تذكيرات الأذكار والمناسبات</string>
     <string name="permissions_guide_channel_name">دليل تفعيل الصلاحيات</string>
     <string name="widget_description">عرض الساعة ومواقيت الصلاة القادمة على الشاشة الرئيسية</string>
+
+    <!-- Download statuses -->
+    <string name="download_status_available">جاهز للتحميل اليدوي</string>
+    <string name="download_status_queued">في قائمة الانتظار</string>
+    <string name="download_status_downloading">جارٍ التحميل</string>
+    <string name="download_status_paused">متوقف مؤقتاً</string>
+    <string name="download_status_verifying">جارٍ التحقق من الملف</string>
+    <string name="download_status_downloaded">محمّل محلياً</string>
+    <string name="download_status_failed">فشل التحميل</string>
+    <string name="download_status_unavailable">غير مهيّأ برابط HTTPS مرخّص</string>
+
+    <!-- Common values -->
+    <string name="error_no_details">بدون تفاصيل</string>
+    <string name="value_yes">نعم</string>
+    <string name="value_no">لا</string>
+    <string name="value_restricted">مقيدة</string>
+    <string name="value_fallback_notif">إشعار بديل</string>
+
+    <!-- BootReceiver -->
+    <string name="boot_reschedule_failed_summary">فشل إعادة جدولة الأذان بعد الإقلاع (%1$s): %2$s</string>
+    <string name="boot_recovery_label">استعادة بعد الإقلاع</string>
+    <string name="boot_reschedule_failed_status">فشل إعادة الجدولة بعد الإقلاع</string>
+
+    <!-- AlarmReceiver -->
+    <string name="alarm_service_blocked">حظر بدء خدمة الأذان (%1$s: %2$s)</string>
+    <string name="alarm_tag_test">اختبار %1$s</string>
+    <string name="alarm_tag_adhan">أذان %1$s</string>
+    <string name="alarm_last_fired_status">آخر تنفيذ (%1$s): %2$s • الخدمة=%3$s • دقيق=%4$s</string>
+    <string name="alarm_test_title">اختبار منبه الأذان (%1$s)</string>
+    <string name="alarm_adhan_title">حان الآن موعد أذان %1$s</string>
+    <string name="alarm_pre_reminder_title">اقترب موعد صلاة %1$s</string>
+    <string name="alarm_pre_reminder_body">متبقي %1$d دقائق على دخول وقت الصلاة — تهيأ للوضوء</string>
+    <string name="alarm_pre_reminder_status">آخر تنفيذ (%1$s): تنبيه قبل %2$s بـ %3$d د</string>
+    <string name="alarm_kahf_title">جمعة مباركة • تذكير سورة الكهف</string>
+    <string name="alarm_kahf_body">اضغط لفتح سورة الكهف مباشرة في المصحف، وأكثر من الصلاة على النبي ﷺ</string>
+    <string name="alarm_bubble_status">آخر تنفيذ (%1$s): فقاعة %2$s • عائمة=%3$s</string>
+    <string name="alarm_adhkar_evening">أذكار المساء</string>
+    <string name="alarm_adhkar_morning">أذكار الصباح</string>
+    <string name="alarm_adhkar_reminder_title">تذكير %1$s</string>
+    <string name="alarm_adhkar_reminder_body">اضغط لقراءة %1$s وتحصين يومك</string>
+    <string name="alarm_open_adhkar">فتح الأذكار</string>
+
+    <!-- AdhanAlarmService -->
+    <string name="service_fgs_failed_error">لم يبدأ الصوت — تعذر بدء الخدمة الأمامية (%1$s: %2$s)</string>
+    <string name="service_fgs_failed_generic">لم يبدأ الصوت — تعذر بدء الخدمة الأمامية</string>
+    <string name="service_fgs_failed_no_notif">• إذن الإشعارات مرفوض</string>
+    <string name="service_fgs_failed_status">لم يبدأ الصوت (فشل بدء الخدمة الأمامية — إشعار طوارئ غير مضمون)</string>
+    <string name="service_local_system_ringtone">محلي: نغمة النظام</string>
+    <string name="service_audio_started_local_muted">بدأ الصوت (محلي دون إنترنت • صامت 0%% • %1$s)</string>
+    <string name="service_audio_started_local">بدأ الصوت (محلي دون إنترنت • %1$s • %2$s)</string>
+    <string name="service_audio_started_muted">بدأ الصوت (صامت 0%% - %1$s)</string>
+    <string name="service_audio_started_default_adhan">بدأ الصوت (أذان افتراضي محلي • %1$d/%2$d)</string>
+    <string name="service_audio_started_fallback_alarm">بدأ الصوت (نغمة المنبه الاحتياطية • %1$s • %2$d/%3$d)</string>
+    <string name="service_audio_muted">صامت (مستوى الصوت 0%%)</string>
+    <string name="service_audio_started_emergency">بدأ الصوت (نغمة طوارئ STREAM_ALARM • %1$d/%2$d)</string>
+    <string name="service_audio_failed">فشل تشغيل الصوت</string>
+
+    <!-- AlarmScheduler -->
+    <string name="scheduler_waiting_2m">في انتظار التنفيذ (كل دقيقتين)</string>
+    <string name="scheduler_restored_after_reboot">تمت الاستعادة بعد إعادة التشغيل (وضع التشخيص)</string>
+    <string name="scheduler_waiting_5s">في انتظار التنفيذ (اختبار 5 ث)</string>
+    <string name="scheduler_mode_exact_full">دقيق (AlarmClock)</string>
+    <string name="scheduler_mode_inexact_full">مقيّد (منبه غير دقيق لغياب الإذن)</string>
+    <string name="scheduler_summary_line">مجدول: %1$d أذان (7 أيام) • %2$d تنبيه مسبق • %3$d فقاعة (%4$s)</string>
+    <string name="scheduler_mode_exact">دقيق</string>
+    <string name="scheduler_mode_inexact">مقيد بغياب إذن المنبهات</string>
+    <string name="scheduler_waiting_mode">في انتظار التنفيذ (%1$s)</string>
+    <string name="scheduler_next_scheduled">الأذان القادم المجدول في الساعة %1$s (%2$s • %3$s)</string>
+    <string name="scheduler_auto_disabled">الأذان التلقائي متوقف من الإعدادات</string>
+
+    <!-- ViewModel messages -->
+    <string name="msg_tasbih_total_reset">تم تصفير العداد الإجمالي للمسبحة</string>
+    <string name="msg_bookmark_saved_page">تم حفظ العلامة عند الصفحة %1$d</string>
+    <string name="msg_ayah_bookmark_added">تم حفظ علامة: %1$s، آية %2$d</string>
+    <string name="msg_ayah_bookmark_removed">تمت إزالة العلامة: %1$s، آية %2$d</string>
+    <string name="msg_bookmark_deleted">تم حذف العلامة المرجعية</string>
+    <string name="msg_recitation_no_https">لا يوجد رابط HTTPS مرخّص مهيّأ لهذه التلاوة في recitation_manifest.json بعد.</string>
+    <string name="msg_recitation_download_queued">تم جدولة تحميل التلاوة للاستماع دون إنترنت.</string>
+    <string name="msg_recitation_deleted">تم حذف ملف التلاوة المحلي.</string>
+    <string name="msg_recitation_delete_failed">تعذّر حذف ملف التلاوة.</string>
+    <string name="msg_recitations_deleted_all">تم حذف %1$d من ملفات التلاوات المحمّلة.</string>
+    <string name="msg_khatmah_completed">ما شاء الله! أتممت الختمة المباركة (604 صفحات)</string>
+    <string name="msg_khatmah_daily_done">أحسنت! أتممت ورد اليوم (%1$d صفحات)</string>
+    <string name="msg_khatmah_page_logged">تم تسجيل قراءة الصفحة (%1$d/%2$d اليوم)</string>
+    <string name="msg_khatmah_reset">تم تصفير خطة الختمة للبدء من جديد</string>
+    <string name="msg_location_denied">تم رفض إذن الموقع — يمكنك اختيار المدينة يدويًا أو استخدام آخر موقع محفوظ.</string>
+    <string name="msg_mosques_location_denied">إذن الموقع مرفوض — يتم استخدام المدينة المختارة (%1$s).</string>
+    <string name="msg_enable_location_first">يرجى تفعيل صلاحية الموقع أولًا — يمكنك أيضًا اختيار المدينة يدويًا أو استخدام آخر موقع محفوظ.</string>
+    <string name="msg_location_throttled">تم طلب الموقع قبل قليل — انتظر لحظات قبل إعادة المحاولة.</string>
+    <string name="msg_location_fetching">جارٍ تحديد الموقع...</string>
+    <string name="msg_gps_fallback_saved">تعذر الحصول على إشارة GPS حاليًا — تم استخدام آخر موقع صالح محفوظ.</string>
+    <string name="msg_gps_unavailable">تعذر الحصول على إشارة GPS — تأكد من تفعيل خدمة الموقع أو اختر المدينة يدويًا.</string>
+    <string name="msg_location_updated">تم تحديث الموقع: %1$s</string>
+    <string name="msg_saved_location_cleared">تم حذف الموقع المحفوظ وذاكرة المساجد المؤقتة.</string>
+    <string name="msg_no_saved_gps">لا يوجد موقع GPS محفوظ بعد — اختر مدينة أو فعّل الموقع.</string>
+    <string name="msg_mosques_searching">جارٍ البحث عن المساجد القريبة...</string>
+    <string name="msg_place_search_offline">أنت غير متصل بالإنترنت — يمكنك اختيار مدينة من القائمة أو إدخال الإحداثيات يدوياً</string>
+    <string name="msg_place_search_empty">لم يتم العثور على نتائج مطابقة — جرّب اسماً آخر أو أدخل الإحداثيات</string>
+    <string name="msg_location_selected">تم تحديد الموقع: %1$s</string>
+    <string name="msg_muezzin_no_https">لا يوجد رابط HTTPS مرخّص مهيّأ لهذا المؤذن حاليًا؛ سيعمل الصوت الافتراضي المحلي.</string>
+    <string name="msg_muezzin_download_wifi">تمت جدولة تحميل %1$s عند توفر Wi-Fi.</string>
+    <string name="msg_muezzin_download_queued">تمت جدولة تحميل %1$s.</string>
+    <string name="msg_muezzin_deleted">تم حذف الملف المحلي لصوت %1$s.</string>
+    <string name="msg_muezzin_delete_failed">تعذّر حذف الملف المحلي لصوت %1$s.</string>
+    <string name="msg_muezzin_deleted_all">تم حذف جميع أصوات الأذان المحمّلة (%1$d ملف).</string>
+    <string name="msg_muezzin_none_to_delete">لا توجد أصوات أذان محمّلة لحذفها.</string>
+    <string name="msg_enable_notif_for_guide">يرجى تفعيل صلاحية الإشعارات أولاً لإرسال إشعارات الدليل</string>
+    <string name="msg_all_permissions_granted">جميع الصلاحيات الأساسية مفعلة بالفعل</string>
+    <string name="msg_guide_notifs_sent">تم إرسال إشعارات تفصيلية بشرح تفعيل الصلاحيات المتبقية</string>
+    <string name="msg_prayer_offline_cache">يتم استخدام آخر بيانات محفوظة بسبب عدم توفر الإنترنت. (آخر تحديث: %1$s)</string>
+    <string name="msg_prayer_offline_local">وضع عدم الاتصال: يتم حساب المواقيت محلياً بدقة</string>
+    <string name="msg_prayer_offsets_reset">تمت إعادة ضبط أوقات الصلوات إلى التوقيت الأصلي</string>
+    <string name="msg_missing_muezzin_warning">تنبيه: صوت المؤذن المختار غير محمّل محليًا بعد، لذلك سيعمل صوت منبه الهاتف الاحتياطي حتى تضغط «تحميل» بجانب المؤذن في الإعدادات.</string>
+    <string name="msg_adhan_test_5s_restricted">تمت جدولة اختبار بعد 5 ثوانٍ بوضع مقيّد — يرجى تفعيل «الإشعارات» و«المنبهات الدقيقة» أولاً لضمان العمل في الخلفية</string>
+    <string name="msg_adhan_test_5s_inexact">تمت جدولة الاختبار (5 ث) بوضع غير دقيق — فعّل إذن المنبهات الدقيقة من الإعدادات</string>
+    <string name="msg_adhan_test_5s_ready">سيعمل الأذان الحقيقي خلال 5 ثوانٍ عبر منبه النظام — اقفل الشاشة أو اخرج من التطبيق الآن للمعاينة الفعلية</string>
+    <string name="msg_test_all_reboot_on">سيتم استكمال الصلوات المتبقية تلقائيًا بعد إعادة التشغيل وفتح قفل الشاشة (خلال مدة الاختبار فقط)</string>
+    <string name="msg_test_all_reboot_off">هذا الاختبار مؤقت ولا يُستأنف بعد إعادة التشغيل (بخلاف أذانات الصلوات الحقيقية الـ35)</string>
+    <string name="msg_test_all_restricted">تمت جدولة الصلوات الخمس (كل دقيقتين) بوضع مقيّد — فعّل «الإشعارات» و«المنبهات الدقيقة» أولاً</string>
+    <string name="msg_test_all_ready">تمت جدولة اختبار الصلوات الخمس (%1$d أذانات) بفاصل دقيقتين بين كل أذان — تابع السجل أدناه</string>
+    <string name="msg_bubble_test_5s_no_overlay">تمت جدولة تذكير الأذكار بعد 5 ثوانٍ (سيصل كإشعار لأن صلاحية «الظهور فوق التطبيقات» غير مفعلة)</string>
+    <string name="msg_bubble_test_5s_inexact">تمت جدولة اختبار الفقاعة بعد 5 ثوانٍ بوضع غير دقيق — فعّل المنبهات الدقيقة لضمان التوقيت</string>
+    <string name="msg_bubble_test_5s_ready">ستظهر فقاعة الأذكار خلال 5 ثوانٍ عبر النظام — يمكنك الخروج للشاشة الرئيسية الآن للتأكد</string>
+    <string name="msg_enable_overlay_for_bubble">يرجى تفعيل صلاحية الظهور فوق التطبيقات لتشغيل فقاعة الشاشة</string>
+    <string name="msg_bubble_shown">تم إظهار فقاعة الأذكار فوق شاشة الهاتف — ستبقى حتى تضغط عليها</string>
+    <string name="msg_bubble_failed">تعذر تشغيل الخدمة العائمة حالياً — تم إرسال تنبيه الأذكار بدلاً منها</string>
+    <string name="msg_adhan_logs_cleared">تم مسح سجل تنفيذ الأذان</string>
 </resources>

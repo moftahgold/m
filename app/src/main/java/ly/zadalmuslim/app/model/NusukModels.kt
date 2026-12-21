@@ -1,24 +1,28 @@
 package ly.zadalmuslim.app.model
 
-enum class NusukTab(val labelAr: String) {
-    PRAYER("الصلاة"),
-    MUSHAF("المصحف"),
-    QIBLA("القبلة"),
-    ADHKAR("الأذكار"),
-    SETTINGS("الإعدادات")
+import androidx.annotation.StringRes
+import ly.zadalmuslim.app.R
+
+enum class NusukTab(val labelAr: String, @StringRes val labelResId: Int) {
+    PRAYER("الصلاة", R.string.nav_prayer),
+    MUSHAF("المصحف", R.string.nav_mushaf),
+    QIBLA("القبلة", R.string.nav_qibla),
+    ADHKAR("الأذكار", R.string.nav_adhkar),
+    SETTINGS("الإعدادات", R.string.nav_settings)
 }
 
 enum class PrayerKey(
     val apiKey: String,
     val nameAr: String,
-    val hasAdhan: Boolean
+    val hasAdhan: Boolean,
+    @StringRes val labelResId: Int
 ) {
-    FAJR("Fajr", "الفجر", true),
-    SUNRISE("Sunrise", "الشروق", false),
-    DHUHR("Dhuhr", "الظهر", true),
-    ASR("Asr", "العصر", true),
-    MAGHRIB("Maghrib", "المغرب", true),
-    ISHA("Isha", "العشاء", true)
+    FAJR("Fajr", "الفجر", true, R.string.prayer_fajr),
+    SUNRISE("Sunrise", "الشروق", false, R.string.prayer_sunrise),
+    DHUHR("Dhuhr", "الظهر", true, R.string.prayer_dhuhr),
+    ASR("Asr", "العصر", true, R.string.prayer_asr),
+    MAGHRIB("Maghrib", "المغرب", true, R.string.prayer_maghrib),
+    ISHA("Isha", "العشاء", true, R.string.prayer_isha)
 }
 
 data class PrayerUiItem(

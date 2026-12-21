@@ -113,17 +113,19 @@ class BootReceiver : BroadcastReceiver() {
             Log.i(TAG, "BootReceiver: rescheduleAll succeeded (action=$action scheduledAdhans=$scheduledCount)")
         } else {
             val err = rescheduleResult.exceptionOrNull()
-            val errMsg = "${err?.javaClass?.simpleName ?: "Exception"}: ${err?.message ?: "بدون تفاصيل"}"
+            val errMsg = "${err?.javaClass?.simpleName ?: "Exception"}: ${err?.message ?: context.getString(ly.zadalmuslim.app.R.string.error_no_details)}"
             Log.e(TAG, "BootReceiver: AlarmScheduler.rescheduleAll FAILED for action=$action — boot recovery NOT successful", err)
             runCatching {
-                prefs.saveLastAlarmScheduleInfo("فشل إعادة جدولة الأذان بعد الإقلاع ($action): $errMsg")
+                prefs.saveLastAlarmScheduleInfo(
+                    context.getString(ly.zadalmuslim.app.R.string.boot_reschedule_failed_summary, action.orEmpty(), errMsg)
+                )
                 prefs.recordAdhanAudioOutcome(
                     id = "boot_reschedule_error_${System.currentTimeMillis() / 60_000L}",
                     prayerKey = "BOOT",
-                    prayerNameAr = "استعادة بعد الإقلاع",
+                    prayerNameAr = context.getString(ly.zadalmuslim.app.R.string.boot_recovery_label),
                     isTest = false,
                     scheduledAtMillis = System.currentTimeMillis(),
-                    audioStatus = "فشل إعادة الجدولة بعد الإقلاع",
+                    audioStatus = context.getString(ly.zadalmuslim.app.R.string.boot_reschedule_failed_status),
                     error = errMsg
                 )
             }.onFailure { logErr ->

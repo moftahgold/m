@@ -89,7 +89,9 @@ import ly.zadalmuslim.app.viewmodel.NusukViewModel
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: NusukViewModel by viewModels()
+    private val viewModel: NusukViewModel by viewModels {
+        (application as ZadApplication).container.nusukViewModelFactory(application)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

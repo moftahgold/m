@@ -271,7 +271,11 @@ class AlarmReceiver : BroadcastReceiver() {
         }
         val serviceStarted = serviceResult.isSuccess
         val serviceError = serviceResult.exceptionOrNull()?.let { err ->
-            "حظر بدء خدمة الأذان (${err.javaClass.simpleName}: ${err.message ?: "بدون تفاصيل"})"
+            context.getString(
+                R.string.alarm_service_blocked,
+                err.javaClass.simpleName,
+                err.message ?: context.getString(R.string.error_no_details)
+            )
         }
 
         runCatching {
@@ -307,8 +311,17 @@ class AlarmReceiver : BroadcastReceiver() {
         val timeFmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).apply {
             timeZone = settings.resolvedTimeZone()
         }.format(java.util.Date(firedAtMillis))
-        val tagLabel = if (isTest) "اختبار ${prayerKey.nameAr}" else "أذان ${prayerKey.nameAr}"
-        val statusMsg = "آخر تنفيذ ($timeFmt): $tagLabel • الخدمة=${if (serviceStarted) "نعم" else "مقيدة"} • دقيق=${if (canExact) "نعم" else "لا"}"
+        val tagLabel = context.getString(
+            if (isTest) R.string.alarm_tag_test else R.string.alarm_tag_adhan,
+            prayerKey.nameAr
+        )
+        val statusMsg = context.getString(
+            R.string.alarm_last_fired_status,
+            timeFmt,
+            tagLabel,
+            context.getString(if (serviceStarted) R.string.value_yes else R.string.value_restricted),
+            context.getString(if (canExact) R.string.value_yes else R.string.value_no)
+        )
         runCatching { prefs.saveLastAlarmFiredInfo(statusMsg) }
             .onFailure { err -> Log.w(TAG, "AlarmReceiver: saveLastAlarmFiredInfo failed", err) }
 
@@ -362,7 +375,10 @@ class AlarmReceiver : BroadcastReceiver() {
             val notification = NotificationCompat.Builder(context, fallbackChannel)
                 .setSmallIcon(R.drawable.ic_stat_mosque)
                 .setContentTitle(
-                    if (isTest) "اختبار منبه الأذان (${prayerKey.nameAr})" else "حان الآن موعد أذان ${prayerKey.nameAr}"
+                    context.getString(
+                        if (isTest) R.string.alarm_test_title else R.string.alarm_adhan_title,
+                        prayerKey.nameAr
+                    )
                 )
                 .setContentText("${muezzin.nameAr} • ${settings.cityNameAr}")
                 .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -416,8 +432,8 @@ class AlarmReceiver : BroadcastReceiver() {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = NotificationCompat.Builder(context, PermissionHelper.CHANNEL_ADHKAR_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat_mosque)
-            .setContentTitle("اقترب موعد صلاة ${prayerKey.nameAr}")
-            .setContentText("متبقي $effectiveMinutes دقائق على دخول وقت الصلاة — تهيأ للوضوء")
+            .setContentTitle(context.getString(R.string.alarm_pre_reminder_title, prayerKey.nameAr))
+            .setContentText(context.getString(R.string.alarm_pre_reminder_body, effectiveMinutes))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
@@ -431,7 +447,7 @@ class AlarmReceiver : BroadcastReceiver() {
         }.format(java.util.Date())
         runCatching {
             NusukPreferences(context).saveLastAlarmFiredInfo(
-                "آخر تنفيذ ($timeFmt): تنبيه قبل ${prayerKey.nameAr} بـ $effectiveMinutes د"
+                context.getString(R.string.alarm_pre_reminder_status, timeFmt, prayerKey.nameAr, effectiveMinutes)
             )
         }.onFailure { err ->
             Log.w(TAG, "AlarmReceiver: saveLastAlarmFiredInfo pre-reminder failed", err)
@@ -452,8 +468,8 @@ class AlarmReceiver : BroadcastReceiver() {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = NotificationCompat.Builder(context, PermissionHelper.CHANNEL_ADHKAR_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat_mosque)
-            .setContentTitle("جمعة مباركة • تذكير سورة الكهف")
-            .setContentText("اضغط لفتح سورة الكهف مباشرة في المصحف، وأكثر من الصلاة على النبي ﷺ")
+            .setContentTitle(context.getString(R.string.alarm_kahf_title))
+            .setContentText(context.getString(R.string.alarm_kahf_body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pi)
@@ -495,10 +511,17 @@ class AlarmReceiver : BroadcastReceiver() {
         val timeFmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).apply {
             timeZone = prefs.load().resolvedTimeZone()
         }.format(java.util.Date())
-        val catLabel = if (category == "evening") "أذكار المساء" else "أذكار الصباح"
+        val catLabel = context.getString(
+            if (category == "evening") R.string.alarm_adhkar_evening else R.string.alarm_adhkar_morning
+        )
         runCatching {
             NusukPreferences(context).saveLastAlarmFiredInfo(
-                "آخر تنفيذ ($timeFmt): فقاعة $catLabel • عائمة=${if (startedOverlayService) "نعم" else "إشعار بديل"}"
+                context.getString(
+                    R.string.alarm_bubble_status,
+                    timeFmt,
+                    catLabel,
+                    context.getString(if (startedOverlayService) R.string.value_yes else R.string.value_fallback_notif)
+                )
             )
         }.onFailure { err ->
             Log.w(TAG, "AlarmReceiver: saveLastAlarmFiredInfo bubble failed", err)
@@ -515,7 +538,9 @@ class AlarmReceiver : BroadcastReceiver() {
         fun postAdhkarFallbackNotification(context: Context, category: String) {
             PermissionHelper.ensureNotificationChannels(context)
             val isEvening = category == "evening"
-            val label = if (isEvening) "أذكار المساء" else "أذكار الصباح"
+            val label = context.getString(
+                if (isEvening) R.string.alarm_adhkar_evening else R.string.alarm_adhkar_morning
+            )
             val notifId = if (isEvening) 4002 else 4001
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -530,14 +555,14 @@ class AlarmReceiver : BroadcastReceiver() {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val n = NotificationCompat.Builder(context, PermissionHelper.CHANNEL_ADHKAR_REMINDERS)
                 .setSmallIcon(R.drawable.ic_stat_mosque)
-                .setContentTitle("تذكير $label")
-                .setContentText("اضغط لقراءة $label وتحصين يومك")
+                .setContentTitle(context.getString(R.string.alarm_adhkar_reminder_title, label))
+                .setContentText(context.getString(R.string.alarm_adhkar_reminder_body, label))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(false)
                 .setAutoCancel(true)
                 .setContentIntent(pi)
-                .addAction(0, "فتح الأذكار", pi)
+                .addAction(0, context.getString(R.string.alarm_open_adhkar), pi)
                 .build()
             runCatching { nm.notify(notifId, n) }
                 .onFailure { err -> Log.e(TAG, "AlarmReceiver: postAdhkarFallbackNotification failed id=$notifId", err) }

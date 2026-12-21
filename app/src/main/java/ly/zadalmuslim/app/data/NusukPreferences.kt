@@ -8,12 +8,10 @@ import ly.zadalmuslim.app.model.IslamicPatternStyle
 import ly.zadalmuslim.app.model.MushafEdition
 import ly.zadalmuslim.app.model.NusukCatalog
 import ly.zadalmuslim.app.model.PrayerKey
-import org.json.JSONArray
 import org.json.JSONObject
 
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
+import ly.zadalmuslim.app.data.diagnostics.AdhanDiagnosticsRepository
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -88,8 +86,11 @@ data class NusukSettingsSnapshot(
 }
 
 class NusukPreferences(context: Context) {
+    private val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences("nusuk_prefs", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences("nusuk_prefs", Context.MODE_PRIVATE)
+    val diagnosticsRepository: AdhanDiagnosticsRepository =
+        AdhanDiagnosticsRepository.getInstance(appContext)
 
     private fun dateKey(
         nowMillis: Long = System.currentTimeMillis(),
@@ -354,34 +355,21 @@ class NusukPreferences(context: Context) {
     }
 
     fun saveLastAlarmScheduleInfo(summary: String) {
-        prefs.edit().putString("diag_last_schedule_info", summary).apply()
+        diagnosticsRepository.saveLastScheduleInfo(summary)
     }
 
     fun loadLastAlarmScheduleInfo(): String =
-        prefs.getString("diag_last_schedule_info", "") ?: ""
+        diagnosticsRepository.getLastScheduleInfoSnapshot()
 
     fun saveLastAlarmFiredInfo(summary: String) {
-        prefs.edit().putString("diag_last_fired_info", summary).apply()
+        diagnosticsRepository.saveLastFiredInfo(summary)
     }
 
     fun loadLastAlarmFiredInfo(): String =
-        prefs.getString("diag_last_fired_info", "") ?: ""
+        diagnosticsRepository.getLastFiredInfoSnapshot()
 
     fun recordAdhanScheduled(entry: AdhanLogEntry) {
-        synchronized(LOG_LOCK) {
-            val current = loadAdhanLogsInternal().toMutableList()
-            val idx = current.indexOfFirst { it.id == entry.id }
-            if (idx >= 0) {
-                val existing = current[idx]
-                current[idx] = existing.copy(
-                    scheduledAtMillis = entry.scheduledAtMillis,
-                    audioStatus = existing.audioStatus ?: entry.audioStatus
-                )
-            } else {
-                current.add(0, entry)
-            }
-            saveAdhanLogsInternal(current)
-        }
+        diagnosticsRepository.recordScheduled(entry)
     }
 
     fun recordAdhanFired(
@@ -393,31 +381,15 @@ class NusukPreferences(context: Context) {
         firedAtMillis: Long,
         error: String? = null
     ) {
-        synchronized(LOG_LOCK) {
-            val current = loadAdhanLogsInternal().toMutableList()
-            val idx = current.indexOfFirst { it.id == id }
-            if (idx >= 0) {
-                val existing = current[idx]
-                current[idx] = existing.copy(
-                    firedAtMillis = firedAtMillis,
-                    error = error ?: existing.error
-                )
-            } else {
-                current.add(
-                    0,
-                    AdhanLogEntry(
-                        id = id,
-                        prayerKey = prayerKey,
-                        prayerNameAr = prayerNameAr,
-                        isTest = isTest,
-                        scheduledAtMillis = scheduledAtMillis,
-                        firedAtMillis = firedAtMillis,
-                        error = error
-                    )
-                )
-            }
-            saveAdhanLogsInternal(current)
-        }
+        diagnosticsRepository.recordFired(
+            id = id,
+            prayerKey = prayerKey,
+            prayerNameAr = prayerNameAr,
+            isTest = isTest,
+            scheduledAtMillis = scheduledAtMillis,
+            firedAtMillis = firedAtMillis,
+            error = error
+        )
     }
 
     fun recordAdhanAudioOutcome(
@@ -429,93 +401,22 @@ class NusukPreferences(context: Context) {
         audioStatus: String?,
         error: String?
     ) {
-        synchronized(LOG_LOCK) {
-            val current = loadAdhanLogsInternal().toMutableList()
-            val idx = current.indexOfFirst { it.id == id }
-            if (idx >= 0) {
-                val existing = current[idx]
-                current[idx] = existing.copy(
-                    audioStatus = audioStatus ?: existing.audioStatus,
-                    error = error ?: existing.error
-                )
-            } else {
-                current.add(
-                    0,
-                    AdhanLogEntry(
-                        id = id,
-                        prayerKey = prayerKey,
-                        prayerNameAr = prayerNameAr,
-                        isTest = isTest,
-                        scheduledAtMillis = scheduledAtMillis,
-                        firedAtMillis = System.currentTimeMillis(),
-                        audioStatus = audioStatus,
-                        error = error
-                    )
-                )
-            }
-            saveAdhanLogsInternal(current)
-        }
+        diagnosticsRepository.recordAudioOutcome(
+            id = id,
+            prayerKey = prayerKey,
+            prayerNameAr = prayerNameAr,
+            isTest = isTest,
+            scheduledAtMillis = scheduledAtMillis,
+            audioStatus = audioStatus,
+            error = error
+        )
     }
 
-    fun loadAdhanLogs(): List<AdhanLogEntry> = synchronized(LOG_LOCK) {
-        loadAdhanLogsInternal()
-    }
+    fun loadAdhanLogs(): List<AdhanLogEntry> =
+        diagnosticsRepository.getLogsSnapshot()
 
     fun clearAdhanLogs() {
-        synchronized(LOG_LOCK) {
-            prefs.edit().remove("adhan_execution_logs_json").apply()
-        }
-    }
-
-    private fun loadAdhanLogsInternal(): List<AdhanLogEntry> {
-        val raw = prefs.getString("adhan_execution_logs_json", null) ?: return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id", "")
-                    if (id.isBlank()) continue
-                    add(
-                        AdhanLogEntry(
-                            id = id,
-                            prayerKey = obj.optString("prayer_key", ""),
-                            prayerNameAr = obj.optString("prayer_name_ar", ""),
-                            isTest = obj.optBoolean("is_test", false),
-                            scheduledAtMillis = obj.optLong("scheduled_at", 0L),
-                            firedAtMillis = obj.optLong("fired_at", 0L).takeIf { it > 0L },
-                            audioStatus = obj.optString("audio_status", "").takeIf { it.isNotBlank() },
-                            error = obj.optString("error", "").takeIf { it.isNotBlank() }
-                        )
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun saveAdhanLogsInternal(entries: List<AdhanLogEntry>) {
-        val trimmed = entries
-            .sortedWith(
-                compareByDescending<AdhanLogEntry> { it.firedAtMillis ?: 0L }
-                    .thenByDescending { it.scheduledAtMillis }
-            )
-            .take(MAX_ADHAN_LOGS)
-        val arr = JSONArray()
-        trimmed.forEach { e ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", e.id)
-                    put("prayer_key", e.prayerKey)
-                    put("prayer_name_ar", e.prayerNameAr)
-                    put("is_test", e.isTest)
-                    put("scheduled_at", e.scheduledAtMillis)
-                    if (e.firedAtMillis != null) put("fired_at", e.firedAtMillis)
-                    if (e.audioStatus != null) put("audio_status", e.audioStatus)
-                    if (e.error != null) put("error", e.error)
-                }
-            )
-        }
-        prefs.edit().putString("adhan_execution_logs_json", arr.toString()).apply()
+        diagnosticsRepository.clearLogs()
     }
 
     /**
@@ -555,55 +456,24 @@ class NusukPreferences(context: Context) {
     }
 
     fun saveDiagnosticAdhanTestState(state: DiagnosticAdhanTestState) {
-        prefs.edit()
-            .putBoolean("diag_test_enabled", state.testEnabled)
-            .putBoolean("diag_test_mode_enabled", state.diagnosticModeEnabled)
-            .putLong("diag_test_start_time", state.testStartTime)
-            .putInt("diag_test_next_prayer_index", state.nextPrayerIndex.coerceAtLeast(0))
-            .putInt("diag_test_remaining_prayers", state.remainingTestPrayers.coerceAtLeast(0))
-            .putLong("diag_test_interval_millis", state.testIntervalMillis.coerceAtLeast(0L))
-            .commit()
+        diagnosticsRepository.saveTestState(state)
     }
 
     fun loadDiagnosticAdhanTestState(): DiagnosticAdhanTestState =
-        DiagnosticAdhanTestState(
-            testEnabled = prefs.getBoolean("diag_test_enabled", false),
-            testStartTime = prefs.getLong("diag_test_start_time", 0L),
-            nextPrayerIndex = prefs.getInt("diag_test_next_prayer_index", 0),
-            remainingTestPrayers = prefs.getInt("diag_test_remaining_prayers", 0),
-            testIntervalMillis = prefs.getLong("diag_test_interval_millis", 2L * 60_000L),
-            diagnosticModeEnabled = prefs.getBoolean("diag_test_mode_enabled", false)
-        )
+        diagnosticsRepository.getTestStateSnapshot()
 
     fun clearDiagnosticAdhanTestState() {
-        prefs.edit()
-            .remove("diag_test_enabled")
-            .remove("diag_test_mode_enabled")
-            .remove("diag_test_start_time")
-            .remove("diag_test_next_prayer_index")
-            .remove("diag_test_remaining_prayers")
-            .remove("diag_test_interval_millis")
-            .commit()
+        diagnosticsRepository.clearTestState()
     }
 
-    fun diagnosticChangesFlow(): Flow<String> = callbackFlow {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == KEY_ADHAN_LOGS || key == KEY_DIAG_LAST_FIRED || key == KEY_DIAG_LAST_SCHEDULE) {
-                trySend(key)
-            }
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        awaitClose {
-            prefs.unregisterOnSharedPreferenceChangeListener(listener)
-        }
-    }
+    fun diagnosticChangesFlow(): Flow<String> =
+        diagnosticsRepository.observeDiagnosticChanges()
 
     companion object {
-        const val MAX_ADHAN_LOGS = 200
-        const val KEY_ADHAN_LOGS = "adhan_execution_logs_json"
-        const val KEY_DIAG_LAST_FIRED = "diag_last_fired_info"
-        const val KEY_DIAG_LAST_SCHEDULE = "diag_last_schedule_info"
-        private val LOG_LOCK = Any()
+        const val MAX_ADHAN_LOGS = AdhanDiagnosticsRepository.MAX_ADHAN_LOGS
+        const val KEY_ADHAN_LOGS = AdhanDiagnosticsRepository.KEY_ADHAN_LOGS
+        const val KEY_DIAG_LAST_FIRED = AdhanDiagnosticsRepository.KEY_DIAG_LAST_FIRED
+        const val KEY_DIAG_LAST_SCHEDULE = AdhanDiagnosticsRepository.KEY_DIAG_LAST_SCHEDULE
         private val DEDUP_LOCK = Any()
     }
 }

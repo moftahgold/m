@@ -173,7 +173,7 @@ object AlarmScheduler {
                 prayerNameAr = key.nameAr,
                 isTest = true,
                 scheduledAtMillis = triggerMillis,
-                audioStatus = "في انتظار التنفيذ (كل دقيقتين)"
+                audioStatus = context.getString(ly.zadalmuslim.app.R.string.scheduler_waiting_2m)
             )
         }
         entries.reversed().forEach { prefs.recordAdhanScheduled(it) }
@@ -270,7 +270,7 @@ object AlarmScheduler {
                     prayerNameAr = key.nameAr,
                     isTest = true,
                     scheduledAtMillis = triggerMillis,
-                    audioStatus = "تمت الاستعادة بعد إعادة التشغيل (وضع التشخيص)"
+                    audioStatus = context.getString(ly.zadalmuslim.app.R.string.scheduler_restored_after_reboot)
                 )
             )
         }
@@ -329,7 +329,7 @@ object AlarmScheduler {
                 prayerNameAr = prayerKey.nameAr,
                 isTest = true,
                 scheduledAtMillis = triggerMillis,
-                audioStatus = "في انتظار التنفيذ (اختبار 5 ث)"
+                audioStatus = context.getString(ly.zadalmuslim.app.R.string.scheduler_waiting_5s)
             )
         )
         return DiagnosticAlarmScheduleResult(triggerMillis, canExact)
@@ -407,8 +407,18 @@ object AlarmScheduler {
         val prefs = NusukPreferences(context)
         val scheduleNote = prefs.loadLastAlarmScheduleInfo()
         val lastFiredNote = prefs.loadLastAlarmFiredInfo()
-        val modeText = if (canExact) "دقيق (AlarmClock)" else "مقيّد (منبه غير دقيق لغياب الإذن)"
-        val baseLine = "مجدول: $adhanCount أذان (7 أيام) • $preCount تنبيه مسبق • $bubbleCount فقاعة ($modeText)"
+        val modeText = context.getString(
+            if (canExact) ly.zadalmuslim.app.R.string.scheduler_mode_exact_full
+            else ly.zadalmuslim.app.R.string.scheduler_mode_inexact_full
+        )
+        val baseLine = String.format(
+            Locale.US,
+            context.getString(ly.zadalmuslim.app.R.string.scheduler_summary_line),
+            adhanCount,
+            preCount,
+            bubbleCount,
+            modeText
+        )
         val summaryLine = buildString {
             append(baseLine)
             if (scheduleNote.isNotBlank()) {
@@ -727,7 +737,10 @@ object AlarmScheduler {
         val scheduleNote = if (soonestKey != null && soonestAdhanMillis < Long.MAX_VALUE) {
             val fmt = SimpleDateFormat("HH:mm", Locale.US).apply { this.timeZone = timeZone }
             val timeStr = fmt.format(Date(soonestAdhanMillis))
-            val modeLabel = if (canExact) "دقيق" else "مقيد بغياب إذن المنبهات"
+            val modeLabel = context.getString(
+                if (canExact) ly.zadalmuslim.app.R.string.scheduler_mode_exact
+                else ly.zadalmuslim.app.R.string.scheduler_mode_inexact
+            )
             prefs.recordAdhanScheduled(
                 AdhanLogEntry(
                     id = "real_${soonestKey.name}_${soonestAdhanMillis / 60_000L}",
@@ -735,12 +748,17 @@ object AlarmScheduler {
                     prayerNameAr = soonestKey.nameAr,
                     isTest = false,
                     scheduledAtMillis = soonestAdhanMillis,
-                    audioStatus = "في انتظار التنفيذ ($modeLabel)"
+                    audioStatus = context.getString(ly.zadalmuslim.app.R.string.scheduler_waiting_mode, modeLabel)
                 )
             )
-            "الأذان القادم المجدول في الساعة $timeStr (${soonestKey.nameAr} • $modeLabel)"
+            context.getString(
+                ly.zadalmuslim.app.R.string.scheduler_next_scheduled,
+                timeStr,
+                soonestKey.nameAr,
+                modeLabel
+            )
         } else {
-            "الأذان التلقائي متوقف من الإعدادات"
+            context.getString(ly.zadalmuslim.app.R.string.scheduler_auto_disabled)
         }
         prefs.saveLastAlarmScheduleInfo(scheduleNote)
         Log.i(

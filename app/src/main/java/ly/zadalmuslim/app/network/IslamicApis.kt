@@ -355,7 +355,7 @@ object IslamicRepository {
         val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=ar&addressdetails=1&limit=8&q=$encoded"
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "ZadAlMuslimAndroid/1.0.1 (+https://ly.zadalmuslim.app)")
+            .header("User-Agent", NetworkModule.DEFAULT_USER_AGENT)
             .build()
 
         runCatching {

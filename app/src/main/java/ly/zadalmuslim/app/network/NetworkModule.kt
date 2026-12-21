@@ -1,5 +1,6 @@
 package ly.zadalmuslim.app.network
 
+import ly.zadalmuslim.app.BuildConfig
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -11,7 +12,8 @@ import java.util.concurrent.TimeUnit
  * to minimize memory footprint, TLS handshakes, and background threads.
  */
 object NetworkModule {
-    const val DEFAULT_USER_AGENT = "ZadAlMuslimAndroid/1.0.2 (+https://ly.zadalmuslim.app)"
+    val DEFAULT_USER_AGENT: String =
+        "ZadAlMuslimAndroid/${BuildConfig.VERSION_NAME} (+https://ly.zadalmuslim.app)"
 
     val baseClient: OkHttpClient by lazy {
         OkHttpClient.Builder()

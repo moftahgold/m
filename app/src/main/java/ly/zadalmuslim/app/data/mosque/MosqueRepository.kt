@@ -183,7 +183,7 @@ class MosqueRepository(context: Context) : MosqueDataSource {
         val query = buildOverpassQuery(latitude, longitude, safeRadius)
         val request = Request.Builder()
             .url(OVERPASS_ENDPOINT_HTTPS)
-            .header("User-Agent", "ZadAlMuslimAndroid/1.0.1 (+https://ly.zadalmuslim.app)")
+            .header("User-Agent", ly.zadalmuslim.app.network.NetworkModule.DEFAULT_USER_AGENT)
             .post("data=$query".toRequestBody("application/x-www-form-urlencoded; charset=utf-8".toMediaType()))
             .build()
 
@@ -207,7 +207,7 @@ class MosqueRepository(context: Context) : MosqueDataSource {
                 "&q=%D9%85%D8%B3%D8%AC%D8%AF&bounded=1&viewbox=$west,$north,$east,$south&limit=30"
             val nomReq = Request.Builder()
                 .url(nomUrl)
-                .header("User-Agent", "ZadAlMuslimAndroid/1.0.1 (+https://ly.zadalmuslim.app)")
+                .header("User-Agent", ly.zadalmuslim.app.network.NetworkModule.DEFAULT_USER_AGENT)
                 .get()
                 .build()
             runCatching {

@@ -23,15 +23,15 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-enum class AdhanDownloadStatus {
-    NOT_DOWNLOADED,
-    QUEUED,
-    DOWNLOADING,
-    PAUSED,
-    VERIFYING,
-    DOWNLOADED,
-    FAILED,
-    UNAVAILABLE
+enum class AdhanDownloadStatus(@androidx.annotation.StringRes val labelResId: Int) {
+    NOT_DOWNLOADED(ly.zadalmuslim.app.R.string.download_status_available),
+    QUEUED(ly.zadalmuslim.app.R.string.download_status_queued),
+    DOWNLOADING(ly.zadalmuslim.app.R.string.download_status_downloading),
+    PAUSED(ly.zadalmuslim.app.R.string.download_status_paused),
+    VERIFYING(ly.zadalmuslim.app.R.string.download_status_verifying),
+    DOWNLOADED(ly.zadalmuslim.app.R.string.download_status_downloaded),
+    FAILED(ly.zadalmuslim.app.R.string.download_status_failed),
+    UNAVAILABLE(ly.zadalmuslim.app.R.string.download_status_unavailable)
 }
 
 data class MuezzinDownloadState(

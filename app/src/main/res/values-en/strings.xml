@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Zad Al-Muslim</string>
+    <string name="nav_prayer">Prayer</string>
+    <string name="nav_mushaf">Quran</string>
+    <string name="nav_qibla">Qibla</string>
+    <string name="nav_adhkar">Adhkar</string>
+    <string name="nav_settings">Settings</string>
+
+    <string name="prayer_title">Prayer Times</string>
+    <string name="next_prayer">Next Prayer</string>
+    <string name="select_city">Select City</string>
+    <string name="use_gps">Detect My Location</string>
+    <string name="test_adhan">Preview Adhan Screen</string>
+    <string name="muezzin_label">Muezzin</string>
+    <string name="time_format_12">12-Hour Format (AM/PM)</string>
+    <string name="time_format_24">24-Hour Format</string>
+
+    <string name="prayer_fajr">Fajr</string>
+    <string name="prayer_sunrise">Sunrise</string>
+    <string name="prayer_dhuhr">Dhuhr</string>
+    <string name="prayer_asr">Asr</string>
+    <string name="prayer_maghrib">Maghrib</string>
+    <string name="prayer_isha">Isha</string>
+
+    <string name="mushaf_title">Holy Quran</string>
+    <string name="mushaf_edition_hafs">Madani Mushaf (Hafs)</string>
+    <string name="tab_pages">Pages</string>
+    <string name="tab_surahs">Surahs (114)</string>
+    <string name="tab_juzs">Juzs (30)</string>
+    <string name="search_surah_hint">Search surah by name or number...</string>
+    <string name="page_number_label">Page</string>
+    <string name="bookmark_saved">Bookmark saved</string>
+    <string name="play_page_audio">Recite Page</string>
+    <string name="stop_audio">Stop Recitation</string>
+
+    <string name="qibla_title">Qibla Direction</string>
+    <string name="qibla_aligned">You are facing the Qibla</string>
+    <string name="qibla_rotate_hint">Rotate your phone flat until the needle aligns with the Kaaba</string>
+    <string name="qibla_angle">Qibla Angle</string>
+    <string name="distance_kaaba">Distance to Kaaba</string>
+
+    <string name="adhkar_title">Adhkar &amp; Tasbih</string>
+    <string name="adhkar_morning">Morning Adhkar</string>
+    <string name="adhkar_evening">Evening Adhkar</string>
+    <string name="adhkar_tasbih">Tasbih</string>
+    <string name="tasbih_reset">Reset Counter</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="permissions_section">Permissions &amp; Alerts</string>
+    <string name="appearance_section">Appearance &amp; Patterns</string>
+    <string name="adhan_section">Adhan &amp; Timing</string>
+    <string name="mushaf_section">Quran &amp; Reciter</string>
+
+    <string name="adhan_alarm_stop">Stop Adhan</string>
+    <string name="adhan_alarm_open_app">Open App</string>
+    <string name="adhan_alarm_volume">Adhan Volume</string>
+
+    <string name="bubble_fgs_channel_name">Floating Adhkar Bubble</string>
+    <string name="adhan_channel_name">Prayer &amp; Adhan Alerts</string>
+    <string name="adhan_fallback_channel_name">Fallback Adhan Alarm</string>
+    <string name="adhkar_reminders_channel_name">Adhkar &amp; Occasions Reminders</string>
+    <string name="permissions_guide_channel_name">Permissions Guide</string>
+    <string name="widget_description">Shows clock and upcoming prayer times on the home screen</string>
+
+    <!-- Download statuses -->
+    <string name="download_status_available">Ready for manual download</string>
+    <string name="download_status_queued">Queued</string>
+    <string name="download_status_downloading">Downloading</string>
+    <string name="download_status_paused">Paused</string>
+    <string name="download_status_verifying">Verifying file</string>
+    <string name="download_status_downloaded">Downloaded locally</string>
+    <string name="download_status_failed">Download failed</string>
+    <string name="download_status_unavailable">No licensed HTTPS URL configured</string>
+
+    <!-- Common values -->
+    <string name="error_no_details">No details</string>
+    <string name="value_yes">Yes</string>
+    <string name="value_no">No</string>
+    <string name="value_restricted">Restricted</string>
+    <string name="value_fallback_notif">Fallback notification</string>
+
+    <!-- BootReceiver -->
+    <string name="boot_reschedule_failed_summary">Failed to reschedule Adhan after boot (%1$s): %2$s</string>
+    <string name="boot_recovery_label">Post-boot recovery</string>
+    <string name="boot_reschedule_failed_status">Post-boot reschedule failed</string>
+
+    <!-- AlarmReceiver -->
+    <string name="alarm_service_blocked">Adhan service start blocked (%1$s: %2$s)</string>
+    <string name="alarm_tag_test">Test %1$s</string>
+    <string name="alarm_tag_adhan">Adhan %1$s</string>
+    <string name="alarm_last_fired_status">Last fired (%1$s): %2$s • Service=%3$s • Exact=%4$s</string>
+    <string name="alarm_test_title">Adhan Alarm Test (%1$s)</string>
+    <string name="alarm_adhan_title">It is now time for %1$s Adhan</string>
+    <string name="alarm_pre_reminder_title">%1$s prayer is approaching</string>
+    <string name="alarm_pre_reminder_body">%1$d minutes remaining until prayer time — prepare for wudu</string>
+    <string name="alarm_pre_reminder_status">Last fired (%1$s): Reminder %3$d min before %2$s</string>
+    <string name="alarm_kahf_title">Blessed Friday • Surah Al-Kahf Reminder</string>
+    <string name="alarm_kahf_body">Tap to open Surah Al-Kahf in the Quran, and send blessings upon the Prophet ﷺ</string>
+    <string name="alarm_bubble_status">Last fired (%1$s): %2$s bubble • Overlay=%3$s</string>
+    <string name="alarm_adhkar_evening">Evening Adhkar</string>
+    <string name="alarm_adhkar_morning">Morning Adhkar</string>
+    <string name="alarm_adhkar_reminder_title">%1$s Reminder</string>
+    <string name="alarm_adhkar_reminder_body">Tap to read %1$s</string>
+    <string name="alarm_open_adhkar">Open Adhkar</string>
+
+    <!-- AdhanAlarmService -->
+    <string name="service_fgs_failed_error">Audio did not start — foreground service failed (%1$s: %2$s)</string>
+    <string name="service_fgs_failed_generic">Audio did not start — foreground service failed</string>
+    <string name="service_fgs_failed_no_notif">• Notification permission denied</string>
+    <string name="service_fgs_failed_status">Audio did not start (foreground service failed — fallback notification not guaranteed)</string>
+    <string name="service_local_system_ringtone">Local: system ringtone</string>
+    <string name="service_audio_started_local_muted">Audio started (offline local • muted 0%% • %1$s)</string>
+    <string name="service_audio_started_local">Audio started (offline local • %1$s • %2$s)</string>
+    <string name="service_audio_started_muted">Audio started (muted 0%% - %1$s)</string>
+    <string name="service_audio_started_default_adhan">Audio started (local default Adhan • %1$d/%2$d)</string>
+    <string name="service_audio_started_fallback_alarm">Audio started (fallback alarm • %1$s • %2$d/%3$d)</string>
+    <string name="service_audio_muted">Muted (volume 0%%)</string>
+    <string name="service_audio_started_emergency">Audio started (emergency STREAM_ALARM • %1$d/%2$d)</string>
+    <string name="service_audio_failed">Audio playback failed</string>
+
+    <!-- AlarmScheduler -->
+    <string name="scheduler_waiting_2m">Waiting to run (every 2 minutes)</string>
+    <string name="scheduler_restored_after_reboot">Restored after reboot (diagnostic mode)</string>
+    <string name="scheduler_waiting_5s">Waiting to run (5s test)</string>
+    <string name="scheduler_mode_exact_full">Exact (AlarmClock)</string>
+    <string name="scheduler_mode_inexact_full">Restricted (inexact alarm — permission missing)</string>
+    <string name="scheduler_summary_line">Scheduled: %1$d Adhans (7 days) • %2$d pre-reminders • %3$d bubbles (%4$s)</string>
+    <string name="scheduler_mode_exact">Exact</string>
+    <string name="scheduler_mode_inexact">Restricted (exact alarm permission missing)</string>
+    <string name="scheduler_waiting_mode">Waiting to run (%1$s)</string>
+    <string name="scheduler_next_scheduled">Next Adhan scheduled at %1$s (%2$s • %3$s)</string>
+    <string name="scheduler_auto_disabled">Automatic Adhan is disabled in Settings</string>
+
+    <!-- ViewModel messages -->
+    <string name="msg_tasbih_total_reset">Tasbih total counter reset</string>
+    <string name="msg_bookmark_saved_page">Bookmark saved at page %1$d</string>
+    <string name="msg_ayah_bookmark_added">Bookmark added: %1$s, ayah %2$d</string>
+    <string name="msg_ayah_bookmark_removed">Bookmark removed: %1$s, ayah %2$d</string>
+    <string name="msg_bookmark_deleted">Bookmark deleted</string>
+    <string name="msg_recitation_no_https">No licensed HTTPS URL is configured for this recitation yet.</string>
+    <string name="msg_recitation_download_queued">Recitation download queued for offline listening.</string>
+    <string name="msg_recitation_deleted">Local recitation file deleted.</string>
+    <string name="msg_recitation_delete_failed">Could not delete recitation file.</string>
+    <string name="msg_recitations_deleted_all">Deleted %1$d downloaded recitation files.</string>
+    <string name="msg_khatmah_completed">MashaAllah! You completed the full Khatmah (604 pages)</string>
+    <string name="msg_khatmah_daily_done">Well done! Daily goal completed (%1$d pages)</string>
+    <string name="msg_khatmah_page_logged">Page logged (%1$d/%2$d today)</string>
+    <string name="msg_khatmah_reset">Khatmah plan reset</string>
+    <string name="msg_location_denied">Location permission denied — choose a city manually or use last saved location.</string>
+    <string name="msg_mosques_location_denied">Location permission denied — using selected city (%1$s).</string>
+    <string name="msg_enable_location_first">Enable location permission first — or pick a city manually.</string>
+    <string name="msg_location_throttled">Location requested recently — wait a moment before retrying.</string>
+    <string name="msg_location_fetching">Detecting location...</string>
+    <string name="msg_gps_fallback_saved">No GPS signal — using last valid saved location.</string>
+    <string name="msg_gps_unavailable">No GPS signal — turn on location services or choose a city manually.</string>
+    <string name="msg_location_updated">Location updated: %1$s</string>
+    <string name="msg_saved_location_cleared">Saved location and mosque cache cleared.</string>
+    <string name="msg_no_saved_gps">No saved GPS location yet — pick a city or enable location.</string>
+    <string name="msg_mosques_searching">Searching for nearby mosques...</string>
+    <string name="msg_place_search_offline">Offline — pick a city from the list or enter coordinates manually</string>
+    <string name="msg_place_search_empty">No matching results found — try another name or enter coordinates</string>
+    <string name="msg_location_selected">Location selected: %1$s</string>
+    <string name="msg_muezzin_no_https">No licensed HTTPS URL configured for this muezzin yet; local default will play.</string>
+    <string name="msg_muezzin_download_wifi">Download queued for %1$s on Wi-Fi.</string>
+    <string name="msg_muezzin_download_queued">Download queued for %1$s.</string>
+    <string name="msg_muezzin_deleted">Deleted local audio for %1$s.</string>
+    <string name="msg_muezzin_delete_failed">Could not delete local audio for %1$s.</string>
+    <string name="msg_muezzin_deleted_all">Deleted all downloaded Adhan files (%1$d).</string>
+    <string name="msg_muezzin_none_to_delete">No downloaded Adhan files to delete.</string>
+    <string name="msg_enable_notif_for_guide">Enable notifications first to send guide notifications</string>
+    <string name="msg_all_permissions_granted">All essential permissions are already granted</string>
+    <string name="msg_guide_notifs_sent">Sent guide notifications explaining remaining permissions</string>
+    <string name="msg_prayer_offline_cache">Using saved prayer times offline (last updated: %1$s)</string>
+    <string name="msg_prayer_offline_local">Offline mode: calculating prayer times locally</string>
+    <string name="msg_prayer_offsets_reset">Prayer time offsets reset to default</string>
+    <string name="msg_missing_muezzin_warning">Note: Selected muezzin is not downloaded locally yet; fallback alarm sound will play until you tap Download in Settings.</string>
+    <string name="msg_adhan_test_5s_restricted">5s test scheduled in restricted mode — enable Notifications and Exact Alarms first</string>
+    <string name="msg_adhan_test_5s_inexact">5s test scheduled (inexact) — enable Exact Alarms permission in Settings</string>
+    <string name="msg_adhan_test_5s_ready">Real system Adhan will fire in 5s — lock your screen or leave the app to preview</string>
+    <string name="msg_test_all_reboot_on">Remaining test prayers will resume automatically after reboot and unlock (test window only)</string>
+    <string name="msg_test_all_reboot_off">Temporary test: will not resume after reboot (unlike the 35 real prayer alarms)</string>
+    <string name="msg_test_all_restricted">Scheduled 5 prayers (every 2 min) in restricted mode — enable Notifications and Exact Alarms first</string>
+    <string name="msg_test_all_ready">Scheduled 5-prayer test (%1$d alarms), 2 minutes apart — check log below</string>
+    <string name="msg_bubble_test_5s_no_overlay">Adhkar reminder scheduled in 5s (notification fallback because Overlay permission is off)</string>
+    <string name="msg_bubble_test_5s_inexact">Bubble test scheduled in 5s (inexact) — enable Exact Alarms for precision</string>
+    <string name="msg_bubble_test_5s_ready">Adhkar bubble will appear in 5s via system alarm — go to the home screen to check</string>
+    <string name="msg_enable_overlay_for_bubble">Enable Display Over Other Apps permission to show the floating bubble</string>
+    <string name="msg_bubble_shown">Adhkar bubble displayed — it stays until you tap it</string>
+    <string name="msg_bubble_failed">Could not start floating bubble service — sent notification instead</string>
+    <string name="msg_adhan_logs_cleared">Adhan execution log cleared</string>
+</resources>
