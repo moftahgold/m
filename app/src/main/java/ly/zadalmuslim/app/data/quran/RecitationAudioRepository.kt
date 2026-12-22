@@ -94,9 +94,6 @@ object RecitationAudioRepository {
     const val META_EXTENSION = ".meta.json"
 
     @Volatile
-    internal var httpClientOverride: OkHttpClient? = null
-
-    @Volatile
     internal var allowInsecureLoopbackForTests: Boolean = false
 
     @Volatile
@@ -109,8 +106,6 @@ object RecitationAudioRepository {
         )
     }
 
-    private fun client(): OkHttpClient = httpClientOverride ?: defaultClient
-
     private val mutexes = ConcurrentHashMap<String, Mutex>()
     private val activeCalls = ConcurrentHashMap<String, Call>()
     private val pauseFlags = ConcurrentHashMap<String, AtomicBoolean>()
@@ -120,7 +115,6 @@ object RecitationAudioRepository {
     val downloadStates: StateFlow<Map<String, RecitationDownloadState>> = _downloadStates.asStateFlow()
 
     internal fun resetForTests() {
-        httpClientOverride = null
         allowInsecureLoopbackForTests = false
         networkCheckOverride = null
         activeCalls.values.forEach { runCatching { it.cancel() } }
@@ -403,7 +397,8 @@ object RecitationAudioRepository {
         context: Context,
         entry: RecitationManifestEntry,
         forceRedownload: Boolean = false,
-        onProgress: ((progressPercent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
+        onProgress: ((progressPercent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
+        httpClient: OkHttpClient = defaultClient
     ): RecitationDownloadResult = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val qariId = RecitationManifestRepository.sanitizeQariId(entry.qariId)
@@ -500,7 +495,7 @@ object RecitationAudioRepository {
                 )
             }
 
-            val call = client().newCall(reqBuilder.build())
+            val call = httpClient.newCall(reqBuilder.build())
             activeCalls[key] = call
 
             var serverExpectedSizeBytes = entry.sizeBytes

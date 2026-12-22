@@ -28,13 +28,8 @@ abstract class QuranDatabase : RoomDatabase() {
         @Volatile
         private var instance: QuranDatabase? = null
 
-        @Volatile
-        internal var testOverride: QuranDatabase? = null
-
         fun getInstance(context: Context): QuranDatabase {
-            testOverride?.let { return it }
             return instance ?: synchronized(this) {
-                testOverride?.let { return it }
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     QuranDatabase::class.java,
@@ -55,7 +50,6 @@ abstract class QuranDatabase : RoomDatabase() {
         }
 
         internal fun resetForTests() {
-            testOverride = null
             instance?.close()
             instance = null
         }

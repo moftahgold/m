@@ -69,9 +69,6 @@ object AdhanAudioRepository {
     private const val TAG = "ZadAlarm"
 
     @Volatile
-    internal var httpClientOverride: OkHttpClient? = null
-
-    @Volatile
     internal var allowInsecureLoopbackForTests: Boolean = false
 
     @Volatile
@@ -84,8 +81,6 @@ object AdhanAudioRepository {
         )
     }
 
-    private fun client(): OkHttpClient = httpClientOverride ?: defaultClient
-
     private val muezzinMutexes = ConcurrentHashMap<String, Mutex>()
     private val activeCalls = ConcurrentHashMap<String, Call>()
     private val pauseFlags = ConcurrentHashMap<String, AtomicBoolean>()
@@ -95,7 +90,6 @@ object AdhanAudioRepository {
     val downloadStates: StateFlow<Map<String, MuezzinDownloadState>> = _downloadStates.asStateFlow()
 
     internal fun resetForTests() {
-        httpClientOverride = null
         allowInsecureLoopbackForTests = false
         networkCheckOverride = null
         activeCalls.values.forEach { runCatching { it.cancel() } }
@@ -255,7 +249,8 @@ object AdhanAudioRepository {
         context: Context,
         info: MuezzinDownloadInfo,
         forceRedownload: Boolean = false,
-        onProgress: ((progressPercent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
+        onProgress: ((progressPercent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
+        httpClient: OkHttpClient = defaultClient
     ): AdhanDownloadResult = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val id = info.id
@@ -351,7 +346,7 @@ object AdhanAudioRepository {
                 )
             }
 
-            val call = client().newCall(reqBuilder.build())
+            val call = httpClient.newCall(reqBuilder.build())
             activeCalls[id] = call
 
             call.execute().use { response ->

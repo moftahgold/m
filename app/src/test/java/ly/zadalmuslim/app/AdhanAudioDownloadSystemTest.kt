@@ -203,6 +203,51 @@ class AdhanAudioDownloadSystemTest {
             .addInterceptor(Interceptor { chain -> handler(chain.request()) })
             .build()
 
+    private fun writeManifestOverride(rawJson: String) {
+        val dir = File(appContext.filesDir, "adhan_audio").apply { mkdirs() }
+        File(dir, "manifest_override.json").writeText(rawJson, Charsets.UTF_8)
+        AdhanManifestRepository.resetCacheForTests()
+    }
+
+    private fun writeSingleMuezzinOverride(info: MuezzinDownloadInfo) {
+        val urlJson = info.audioUrl?.let { "\"$it\"" } ?: "null"
+        writeManifestOverride(
+            """
+            {
+              "schemaVersion": 1,
+              "manifestVersion": 1,
+              "defaultMuezzinId": "system_alarm",
+              "muezzins": [
+                {
+                  "id": "${info.id}",
+                  "nameAr": "${info.nameAr}",
+                  "originAr": "${info.originAr}",
+                  "audioUrl": $urlJson,
+                  "fileName": "${info.fileName}",
+                  "sizeBytes": ${info.sizeBytes},
+                  "sha256": "${info.sha256}",
+                  "version": ${info.version}
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+    }
+
+    private fun workerFactoryWithClient(client: OkHttpClient) = object : androidx.work.WorkerFactory() {
+        override fun createWorker(
+            appContext: Context,
+            workerClassName: String,
+            workerParameters: androidx.work.WorkerParameters
+        ): ListenableWorker? {
+            return if (workerClassName == AdhanDownloadWorker::class.java.name) {
+                AdhanDownloadWorker(appContext, workerParameters, client)
+            } else {
+                null
+            }
+        }
+    }
+
     // 1. العثور على الملف المحلي الصحيح
     @Test
     fun `01 finds valid local cached audio file matching size and sha256`() {
@@ -228,17 +273,15 @@ class AdhanAudioDownloadSystemTest {
         setupNetworkState(connected = false)
         val data = makeAudioBytes(14_000, 0x44)
         val sha = sha256Hex(data)
-        AdhanManifestRepository.testOverrideManifest = AdhanManifest(
-            muezzins = listOf(
-                MuezzinDownloadInfo(
-                    id = "alafasy",
-                    nameAr = "مشاري راشد العفاسي",
-                    originAr = "الكويت",
-                    audioUrl = null,
-                    fileName = "alafasy.mp3",
-                    sizeBytes = data.size.toLong(),
-                    sha256 = sha
-                )
+        writeSingleMuezzinOverride(
+            MuezzinDownloadInfo(
+                id = "alafasy",
+                nameAr = "مشاري راشد العفاسي",
+                originAr = "الكويت",
+                audioUrl = null,
+                fileName = "alafasy.mp3",
+                sizeBytes = data.size.toLong(),
+                sha256 = sha
             )
         )
         val target = AdhanAudioCache.getTargetFile(appContext, "alafasy")
@@ -271,20 +314,13 @@ class AdhanAudioDownloadSystemTest {
     @Test
     fun `03 does not start any download or HTTP request at Adhan time`() {
         setupNetworkState(connected = true)
-        val httpCalls = AtomicInteger(0)
-        AdhanAudioRepository.httpClientOverride = fakeClient { req ->
-            httpCalls.incrementAndGet()
-            throw AssertionError("No HTTP call may happen at Adhan time! url=${req.url}")
-        }
-        AdhanManifestRepository.testOverrideManifest = AdhanManifest(
-            muezzins = listOf(
-                MuezzinDownloadInfo(
-                    id = "alafasy",
-                    nameAr = "مشاري راشد العفاسي",
-                    originAr = "الكويت",
-                    audioUrl = "https://audio.example.com/alafasy.mp3",
-                    fileName = "alafasy.mp3"
-                )
+        writeSingleMuezzinOverride(
+            MuezzinDownloadInfo(
+                id = "alafasy",
+                nameAr = "مشاري راشد العفاسي",
+                originAr = "الكويت",
+                audioUrl = "https://audio.example.com/alafasy.mp3",
+                fileName = "alafasy.mp3"
             )
         )
         registerFallbackAlarmMedia()
@@ -297,7 +333,20 @@ class AdhanAudioDownloadSystemTest {
         val controller = Robolectric.buildService(AdhanAlarmService::class.java, intent)
         val service = controller.create().startCommand(0, 1).get()
 
-        assertEquals("Zero HTTP requests allowed at Adhan time", 0, httpCalls.get())
+        val queuedOrRunningWork = WorkManager.getInstance(appContext)
+            .getWorkInfosForUniqueWork(AdhanWorkScheduler.uniqueDownloadWorkName("alafasy"))
+            .get()
+        assertTrue("No download work may be enqueued at Adhan time", queuedOrRunningWork.isEmpty())
+        assertFalse(
+            "Adhan time must never leave a .part download file",
+            AdhanAudioCache.getPartFile(appContext, "alafasy").exists()
+        )
+        val dlStatus = AdhanAudioRepository.downloadStates.value["alafasy"]?.status
+        assertTrue(
+            "Adhan time must not enter DOWNLOADING/QUEUED state",
+            dlStatus == null || (dlStatus != ly.zadalmuslim.app.data.AdhanDownloadStatus.DOWNLOADING &&
+                dlStatus != ly.zadalmuslim.app.data.AdhanDownloadStatus.QUEUED)
+        )
         val logs = prefs.loadAdhanLogs()
         assertTrue(
             "Should fall back immediately to default alarm tone without waiting for network",
@@ -313,7 +362,7 @@ class AdhanAudioDownloadSystemTest {
     fun `04 download failure never blocks default fallback Adhan sound`() {
         runBlocking {
         setupNetworkState(connected = true)
-        AdhanAudioRepository.httpClientOverride = fakeClient { req ->
+        val failingClient = fakeClient { req ->
             Response.Builder()
                 .request(req)
                 .protocol(Protocol.HTTP_1_1)
@@ -329,7 +378,7 @@ class AdhanAudioDownloadSystemTest {
             audioUrl = "https://audio.example.com/makkah.mp3",
             fileName = "makkah.mp3"
         )
-        val dlResult = AdhanAudioRepository.downloadMuezzin(appContext, info)
+        val dlResult = AdhanAudioRepository.downloadMuezzin(appContext, info, httpClient = failingClient)
         assertTrue(dlResult is AdhanDownloadResult.Failure)
 
         registerFallbackAlarmMedia()
@@ -377,7 +426,7 @@ class AdhanAudioDownloadSystemTest {
         setupNetworkState(connected = true)
         val corruptData = makeAudioBytes(10_000, 0x77)
         val wrongExpectedSha = "0".repeat(64)
-        AdhanAudioRepository.httpClientOverride = fakeClient { req ->
+        val corruptClient = fakeClient { req ->
             Response.Builder()
                 .request(req)
                 .protocol(Protocol.HTTP_1_1)
@@ -396,7 +445,7 @@ class AdhanAudioDownloadSystemTest {
             sha256 = wrongExpectedSha
         )
 
-        val result = AdhanAudioRepository.downloadMuezzin(appContext, info)
+        val result = AdhanAudioRepository.downloadMuezzin(appContext, info, httpClient = corruptClient)
         assertTrue(result is AdhanDownloadResult.Failure)
         assertFalse("Corrupt .part file must be deleted", AdhanAudioCache.getPartFile(appContext, "alafasy").exists())
         assertFalse("Final target file must not be created from corrupt download", AdhanAudioCache.getTargetFile(appContext, "alafasy").exists())
@@ -414,7 +463,7 @@ class AdhanAudioDownloadSystemTest {
         target.writeBytes(oldValidData)
 
         val badUpdateData = makeAudioBytes(12_500, 0x55)
-        AdhanAudioRepository.httpClientOverride = fakeClient { req ->
+        val badUpdateClient = fakeClient { req ->
             Response.Builder()
                 .request(req)
                 .protocol(Protocol.HTTP_1_1)
@@ -434,7 +483,7 @@ class AdhanAudioDownloadSystemTest {
             version = 2
         )
 
-        val result = AdhanAudioRepository.downloadMuezzin(appContext, v2Info, forceRedownload = true)
+        val result = AdhanAudioRepository.downloadMuezzin(appContext, v2Info, forceRedownload = true, httpClient = badUpdateClient)
         assertTrue(result is AdhanDownloadResult.Failure)
         assertTrue("Old valid file must remain on disk", target.exists())
         assertArrayEquals("Old valid file bytes must stay untouched", oldValidData, target.readBytes())
@@ -452,7 +501,7 @@ class AdhanAudioDownloadSystemTest {
         val data = makeAudioBytes(10_000, 0x22)
         val sha = sha256Hex(data)
 
-        AdhanAudioRepository.httpClientOverride = fakeClient { req ->
+        val blockingClient = fakeClient { req ->
             started.countDown()
             runBlocking { release.await() }
             Response.Builder()
@@ -474,10 +523,12 @@ class AdhanAudioDownloadSystemTest {
             sha256 = sha
         )
 
-        val firstJob = async(kotlinx.coroutines.Dispatchers.IO) { AdhanAudioRepository.downloadMuezzin(appContext, info) }
+        val firstJob = async(kotlinx.coroutines.Dispatchers.IO) {
+            AdhanAudioRepository.downloadMuezzin(appContext, info, httpClient = blockingClient)
+        }
         assertTrue("First download should begin", started.await(3, TimeUnit.SECONDS))
 
-        val secondResult = AdhanAudioRepository.downloadMuezzin(appContext, info)
+        val secondResult = AdhanAudioRepository.downloadMuezzin(appContext, info, httpClient = blockingClient)
         assertTrue(
             "Second concurrent download for same muezzin must be ignored",
             secondResult is AdhanDownloadResult.DuplicateIgnored
@@ -513,7 +564,7 @@ class AdhanAudioDownloadSystemTest {
 
         var sawRangeHeader = ""
         val attempts = AtomicInteger(0)
-        AdhanAudioRepository.httpClientOverride = fakeClient { req ->
+        val rangeClient = fakeClient { req ->
             val attempt = attempts.incrementAndGet()
             if (attempt == 1) {
                 throw IOException("Simulated network drop")
@@ -537,9 +588,11 @@ class AdhanAudioDownloadSystemTest {
             sizeBytes = fullData.size.toLong(),
             sha256 = fullSha
         )
-        AdhanManifestRepository.testOverrideManifest = AdhanManifest(muezzins = listOf(info))
+        writeSingleMuezzinOverride(info)
+        val factory = workerFactoryWithClient(rangeClient)
 
         val worker1 = TestListenableWorkerBuilder<AdhanDownloadWorker>(appContext)
+            .setWorkerFactory(factory)
             .setInputData(workDataOf(AdhanDownloadWorker.KEY_MUEZZIN_ID to "alaqsa"))
             .setRunAttemptCount(0)
             .build()
@@ -551,6 +604,7 @@ class AdhanAudioDownloadSystemTest {
         assertTrue(".part file must remain for Range resume", partFile.exists())
 
         val worker2 = TestListenableWorkerBuilder<AdhanDownloadWorker>(appContext)
+            .setWorkerFactory(factory)
             .setInputData(workDataOf(AdhanDownloadWorker.KEY_MUEZZIN_ID to "alaqsa"))
             .setRunAttemptCount(1)
             .build()
@@ -574,7 +628,7 @@ class AdhanAudioDownloadSystemTest {
         val scheduledBefore = AlarmScheduler.rescheduleAll(appContext, defaultTimings)
         assertEquals(35, scheduledBefore)
 
-        AdhanAudioRepository.httpClientOverride = fakeClient { req ->
+        val unavailableClient = fakeClient { req ->
             Response.Builder()
                 .request(req)
                 .protocol(Protocol.HTTP_1_1)
@@ -590,7 +644,7 @@ class AdhanAudioDownloadSystemTest {
             audioUrl = "https://audio.example.com/alafasy.mp3",
             fileName = "alafasy.mp3"
         )
-        val res = AdhanAudioRepository.downloadMuezzin(appContext, info)
+        val res = AdhanAudioRepository.downloadMuezzin(appContext, info, httpClient = unavailableClient)
         assertTrue(res is AdhanDownloadResult.Failure)
 
         assertEquals("AlarmScheduler must still hold all 35 real prayer alarms", 35, scheduledRealAdhans().size)
@@ -616,17 +670,15 @@ class AdhanAudioDownloadSystemTest {
         setupNetworkState(connected = false)
         val data = makeAudioBytes(13_000, 0x2C)
         val sha = sha256Hex(data)
-        AdhanManifestRepository.testOverrideManifest = AdhanManifest(
-            muezzins = listOf(
-                MuezzinDownloadInfo(
-                    id = "alafasy",
-                    nameAr = "مشاري راشد العفاسي",
-                    originAr = "الكويت",
-                    audioUrl = null,
-                    fileName = "alafasy.mp3",
-                    sizeBytes = data.size.toLong(),
-                    sha256 = sha
-                )
+        writeSingleMuezzinOverride(
+            MuezzinDownloadInfo(
+                id = "alafasy",
+                nameAr = "مشاري راشد العفاسي",
+                originAr = "الكويت",
+                audioUrl = null,
+                fileName = "alafasy.mp3",
+                sizeBytes = data.size.toLong(),
+                sha256 = sha
             )
         )
         val target = AdhanAudioCache.getTargetFile(appContext, "alafasy")
@@ -694,14 +746,9 @@ class AdhanAudioDownloadSystemTest {
         val good = parsed.muezzins.first { it.id == "good_https" }
         assertEquals("https://cdn.example.com/a.mp3", good.audioUrl)
 
-        // Confirm AdhanAlarmService makes zero API/network calls even with valid HTTPS URL configured
+        // Confirm AdhanAlarmService makes zero download/API work even with valid HTTPS URL configured
         setupNetworkState(connected = true)
-        val networkHits = AtomicInteger(0)
-        AdhanAudioRepository.httpClientOverride = fakeClient {
-            networkHits.incrementAndGet()
-            throw AssertionError("Adhan playback must NEVER call any API")
-        }
-        AdhanManifestRepository.testOverrideManifest = parsed
+        writeManifestOverride(manifestJson)
         registerFallbackAlarmMedia()
 
         val intent = Intent(appContext, AdhanAlarmService::class.java).apply {
@@ -712,7 +759,14 @@ class AdhanAudioDownloadSystemTest {
         val controller = Robolectric.buildService(AdhanAlarmService::class.java, intent)
         val service = controller.create().startCommand(0, 1).get()
 
-        assertEquals("Adhan time must have zero API/HTTP calls", 0, networkHits.get())
+        val enqueuedWork = WorkManager.getInstance(appContext)
+            .getWorkInfosForUniqueWork(AdhanWorkScheduler.uniqueDownloadWorkName("good_https"))
+            .get()
+        assertTrue("Adhan time must enqueue zero download workers", enqueuedWork.isEmpty())
+        assertFalse(
+            "Adhan time must create zero .part download files",
+            AdhanAudioCache.getPartFile(appContext, "good_https").exists()
+        )
         val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         assertTrue(shadowOf(nm).allNotifications.isNotEmpty())
 

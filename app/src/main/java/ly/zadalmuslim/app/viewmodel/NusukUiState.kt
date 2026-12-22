@@ -86,4 +86,84 @@ data class NusukUiState(
     val adhanLogs: List<AdhanLogEntry> = emptyList(),
     val showPermissionsOnboardingDialog: Boolean = false,
     val snackbarMessage: String? = null
-)
+) {
+    companion object {
+        fun combine(
+            currentTab: NusukTab,
+            isMushafFullscreen: Boolean,
+            showTasbihStandalone: Boolean,
+            settings: NusukSettingsSnapshot,
+            prayer: PrayerUiState,
+            quran: QuranUiState,
+            settingsUi: SettingsUiState,
+            qibla: QiblaUiState,
+            mosques: MosquesUiState,
+            tasbih: TasbihUiState,
+            snackbarMessage: String? = null
+        ): NusukUiState = NusukUiState(
+            currentTab = currentTab,
+            isMushafFullscreen = isMushafFullscreen,
+            showTasbihStandalone = showTasbihStandalone,
+            tasbihTargetReachedPulse = tasbih.tasbihTargetReachedPulse,
+            settings = settings,
+            liveClockText = prayer.liveClockText,
+            prayerItems = prayer.prayerItems,
+            nextPrayerNameAr = prayer.nextPrayerNameAr,
+            nextPrayerRemaining = prayer.nextPrayerRemaining,
+            hijriDate = prayer.hijriDate,
+            gregorianDate = prayer.gregorianDate,
+            isFridayToday = prayer.isFridayToday,
+            isLoadingPrayers = prayer.isLoadingPrayers,
+            prayerError = prayer.prayerError,
+            lastTimingsUpdatedMillis = prayer.lastTimingsUpdatedMillis,
+            isUsingSavedCacheOffline = prayer.isUsingSavedCacheOffline,
+            isPreviewingAdhan = settingsUi.isPreviewingAdhan,
+            isPreviewLoadingAdhan = settingsUi.isPreviewLoadingAdhan,
+            previewingMuezzinId = settingsUi.previewingMuezzinId,
+            muezzinCatalog = settingsUi.muezzinCatalog,
+            muezzinDownloadStates = settingsUi.muezzinDownloadStates,
+            surahList = quran.surahList,
+            surahSearchQuery = quran.surahSearchQuery,
+            quranSourceMeta = quran.quranSourceMeta,
+            activeReaderSurahNumber = quran.activeReaderSurahNumber,
+            activeReaderTargetAyah = quran.activeReaderTargetAyah,
+            activeReaderAyahs = quran.activeReaderAyahs,
+            ayahSearchHits = quran.ayahSearchHits,
+            quranBookmarks = quran.quranBookmarks,
+            readingProgress = quran.readingProgress,
+            recitationDownloadStates = quran.recitationDownloadStates,
+            showMushafStorage = quran.showMushafStorage,
+            quranDbSizeBytes = quran.quranDbSizeBytes,
+            totalRecitationsSizeBytes = quran.totalRecitationsSizeBytes,
+            downloadedRecitations = quran.downloadedRecitations,
+            mushafAudioState = quran.mushafAudioState,
+            qiblaBearingDeg = qibla.qiblaBearingDeg,
+            distanceToKaabaKm = qibla.distanceToKaabaKm,
+            compassAzimuthDeg = qibla.compassAzimuthDeg,
+            hasCompassSensor = qibla.hasCompassSensor,
+            compassNeedsCalibration = qibla.compassNeedsCalibration,
+            magneticDeclinationDeg = qibla.magneticDeclinationDeg,
+            isQiblaAligned = qibla.isQiblaAligned,
+            isFetchingGps = mosques.isFetchingGps,
+            gpsStatusMessage = mosques.gpsStatusMessage,
+            locationState = mosques.locationState,
+            mosqueSearchResult = mosques.mosqueSearchResult,
+            locationSearchQuery = mosques.locationSearchQuery,
+            locationSearchResults = mosques.locationSearchResults,
+            isSearchingLocation = mosques.isSearchingLocation,
+            locationSearchError = mosques.locationSearchError,
+            selectedAdhkarCategory = tasbih.selectedAdhkarCategory,
+            adhkarRemainingMap = tasbih.adhkarRemainingMap,
+            permissionAudit = settingsUi.permissionAudit,
+            diagnosticSummaryText = prayer.diagnosticSummaryText,
+            adhanLogs = prayer.adhanLogs,
+            showPermissionsOnboardingDialog = settingsUi.showPermissionsOnboardingDialog,
+            snackbarMessage = snackbarMessage
+                ?: mosques.snackbarMessage
+                ?: settingsUi.snackbarMessage
+                ?: prayer.snackbarMessage
+                ?: quran.snackbarMessage
+                ?: tasbih.snackbarMessage
+        )
+    }
+}

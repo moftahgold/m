@@ -28,7 +28,12 @@ import kotlin.math.sqrt
  * - Cleans expired cache files older than [MAX_CACHE_RETENTION_MS].
  * - Never touches AlarmManager / BootReceiver / QuranDatabase.
  */
-class MosqueRepository(context: Context) : MosqueDataSource {
+class MosqueRepository(
+    context: Context,
+    private val httpClient: OkHttpClient = defaultOverpassClient(),
+    private val isOnlineProvider: (Context) -> Boolean = AdhanAudioCache::isNetworkConnected,
+    private val clock: () -> Long = { System.currentTimeMillis() }
+) : MosqueDataSource {
     private val appContext = context.applicationContext
     private val cacheDir: File by lazy {
         File(appContext.filesDir, CACHE_DIR_NAME).apply { mkdirs() }
@@ -40,26 +45,9 @@ class MosqueRepository(context: Context) : MosqueDataSource {
     @Volatile
     private var lastRemoteKey: String = ""
 
-    @Volatile
-    internal var httpClientOverride: OkHttpClient? = null
+    private fun client(): OkHttpClient = httpClient
 
-    @Volatile
-    internal var networkCheckOverride: ((Context) -> Boolean)? = null
-
-    @Volatile
-    internal var clockMillis: () -> Long = { System.currentTimeMillis() }
-
-    private val defaultClient: OkHttpClient by lazy {
-        ly.zadalmuslim.app.network.NetworkModule.clientWithTimeouts(
-            connectTimeoutSeconds = 12,
-            readTimeoutSeconds = 20
-        )
-    }
-
-    private fun client(): OkHttpClient = httpClientOverride ?: defaultClient
-
-    private fun isOnline(): Boolean =
-        networkCheckOverride?.invoke(appContext) ?: AdhanAudioCache.isNetworkConnected(appContext)
+    private fun isOnline(): Boolean = isOnlineProvider(appContext)
 
     fun cacheKeyFor(latitude: Double, longitude: Double, radiusMeters: Int): String {
         val latBucket = (latitude * 100.0).roundToInt()
@@ -118,7 +106,7 @@ class MosqueRepository(context: Context) : MosqueDataSource {
     }
 
     fun pruneExpiredCache() {
-        val now = clockMillis()
+        val now = clock()
         runCatching {
             cacheDir.listFiles()?.forEach { file ->
                 if (file.isFile && now - file.lastModified() > MAX_CACHE_RETENTION_MS) {
@@ -136,7 +124,7 @@ class MosqueRepository(context: Context) : MosqueDataSource {
     ): MosqueSearchResult = withContext(Dispatchers.IO) {
         val safeRadius = radiusMeters.coerceIn(500, 15_000)
         val key = cacheKeyFor(latitude, longitude, safeRadius)
-        val now = clockMillis()
+        val now = clock()
         val cached = loadCached(latitude, longitude, safeRadius)
         val isCacheFresh = cached != null && cached.updatedAtMillis > 0L &&
             (now - cached.updatedAtMillis) in 0L..CACHE_TTL_MS
@@ -231,7 +219,7 @@ class MosqueRepository(context: Context) : MosqueDataSource {
                     radiusMeters = safeRadius,
                     centerLatitude = latitude,
                     centerLongitude = longitude,
-                    updatedAtMillis = clockMillis(),
+                    updatedAtMillis = clock(),
                     sourceName = usedSource,
                     isFromCache = false,
                     messageAr = if (mosques.isEmpty()) {
@@ -417,6 +405,15 @@ class MosqueRepository(context: Context) : MosqueDataSource {
         const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L // 6 hours
         const val MAX_CACHE_RETENTION_MS = 7L * 24L * 60L * 60L * 1000L // 7 days
         const val MIN_REQUEST_INTERVAL_MS = 15_000L // 15s debounce/throttle
+
+        private val sharedDefaultClient: OkHttpClient by lazy {
+            ly.zadalmuslim.app.network.NetworkModule.clientWithTimeouts(
+                connectTimeoutSeconds = 12,
+                readTimeoutSeconds = 20
+            )
+        }
+
+        fun defaultOverpassClient(): OkHttpClient = sharedDefaultClient
 
         fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
             val earthRadiusM = 6_371_000.0

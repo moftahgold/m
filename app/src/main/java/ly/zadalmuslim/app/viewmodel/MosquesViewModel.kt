@@ -9,22 +9,24 @@ import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.core.os.CancellationSignal
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ly.zadalmuslim.app.R
-import ly.zadalmuslim.app.data.NusukPreferences
 import ly.zadalmuslim.app.data.NusukSettingsSnapshot
+import ly.zadalmuslim.app.data.SettingsRepository
 import ly.zadalmuslim.app.data.location.LocationRepository
 import ly.zadalmuslim.app.data.location.LocationSource
 import ly.zadalmuslim.app.data.mosque.MosqueRepository
@@ -42,26 +44,26 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Feature ViewModel owning location selection (GPS, manual city, search, coordinates)
- * and nearby mosques discovery/cache.
+ * Independent [ViewModel] owning location selection (GPS, manual city, search, coordinates)
+ * and nearby mosques discovery/cache. Writes location updates to [SettingsRepository];
+ * [PrayerViewModel] and [QiblaViewModel] react automatically with zero callbacks.
  */
 class MosquesViewModel(
     private val appContext: Context,
-    private val prefs: NusukPreferences,
-    private val scope: CoroutineScope,
-    private val uiState: MutableStateFlow<NusukUiState>,
-    private val updateSettings: ((NusukSettingsSnapshot) -> NusukSettingsSnapshot) -> Unit,
-    private val onLocationChanged: (lat: Double, lon: Double, tz: TimeZone, isCityChange: Boolean) -> Unit
+    private val settingsRepository: SettingsRepository
 ) : ViewModel() {
 
     private val locationRepository = LocationRepository(appContext)
     private val mosqueRepository = MosqueRepository(appContext)
     private var locationSearchJob: Job? = null
 
-    fun initialize() {
-        scope.launch {
+    private val _uiState = MutableStateFlow(MosquesUiState())
+    val uiState: StateFlow<MosquesUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
             locationRepository.state.collect { locState ->
-                uiState.update {
+                _uiState.update {
                     it.copy(
                         locationState = locState,
                         isFetchingGps = locState.isFetching,
@@ -70,21 +72,20 @@ class MosquesViewModel(
                 }
             }
         }
-        scope.launch(Dispatchers.IO) {
-            val s = uiState.value.settings
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = settingsRepository.current
             val cached = mosqueRepository.loadCached(s.latitude, s.longitude, 3000)
             if (cached != null) {
-                uiState.update { it.copy(mosqueSearchResult = cached) }
+                _uiState.update { it.copy(mosqueSearchResult = cached) }
             }
         }
     }
 
     fun selectCity(city: CityPreset) {
-        prefs.clearCachedTimings()
+        settingsRepository.preferences.clearCachedTimings()
         val cityTzId = city.timeZoneId.takeIf { NusukSettingsSnapshot.isValidTimeZoneId(it) }
             ?: TimeZone.getDefault().id
-        val cityTz = TimeZone.getTimeZone(cityTzId)
-        updateSettings {
+        settingsRepository.update {
             it.copy(
                 cityId = city.id,
                 cityNameAr = city.nameAr,
@@ -96,10 +97,10 @@ class MosquesViewModel(
             )
         }
         locationRepository.selectManualCity(city.nameAr)
-        scope.launch(Dispatchers.IO) {
-            val radius = uiState.value.mosqueSearchResult.radiusMeters
+        viewModelScope.launch(Dispatchers.IO) {
+            val radius = _uiState.value.mosqueSearchResult.radiusMeters
             val cached = mosqueRepository.loadCached(city.latitude, city.longitude, radius)
-            uiState.update {
+            _uiState.update {
                 it.copy(
                     mosqueSearchResult = cached ?: MosqueSearchResult(
                         status = MosqueSearchStatus.IDLE,
@@ -110,24 +111,22 @@ class MosquesViewModel(
                 )
             }
         }
-        onLocationChanged(city.latitude, city.longitude, cityTz, true)
     }
 
     fun onLocationPermissionResult(granted: Boolean) {
-        val audit = PermissionHelper.auditPermissions(appContext)
-        uiState.update { it.copy(permissionAudit = audit) }
         if (granted) {
             requestGpsLocation()
         } else {
             locationRepository.markPermissionDenied()
-            uiState.update {
+            val cityName = settingsRepository.current.cityNameAr
+            _uiState.update {
                 it.copy(
                     isFetchingGps = false,
                     gpsStatusMessage = appContext.getString(R.string.msg_location_denied),
                     mosqueSearchResult = if (it.mosqueSearchResult.mosques.isEmpty()) {
                         it.mosqueSearchResult.copy(
                             status = MosqueSearchStatus.LOCATION_DENIED,
-                            messageAr = appContext.getString(R.string.msg_mosques_location_denied, it.settings.cityNameAr)
+                            messageAr = appContext.getString(R.string.msg_mosques_location_denied, cityName)
                         )
                     } else it.mosqueSearchResult
                 )
@@ -141,22 +140,21 @@ class MosquesViewModel(
         if (!audit.locationGranted) {
             val msg = appContext.getString(R.string.msg_enable_location_first)
             locationRepository.markPermissionDenied(msg)
-            uiState.update {
+            _uiState.update {
                 it.copy(
-                    permissionAudit = audit,
                     isFetchingGps = false,
-                    showPermissionsOnboardingDialog = true,
-                    gpsStatusMessage = msg
+                    gpsStatusMessage = msg,
+                    permissionRequestTrigger = it.permissionRequestTrigger + 1
                 )
             }
             return
         }
         if (locationRepository.shouldThrottleRequest()) {
-            uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_location_throttled)) }
+            _uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_location_throttled)) }
             return
         }
         locationRepository.markFetching()
-        uiState.update { it.copy(isFetchingGps = true, gpsStatusMessage = appContext.getString(R.string.msg_location_fetching)) }
+        _uiState.update { it.copy(isFetchingGps = true, gpsStatusMessage = appContext.getString(R.string.msg_location_fetching)) }
 
         val gmsAvailable = runCatching {
             GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(appContext) ==
@@ -169,7 +167,7 @@ class MosquesViewModel(
 
         var completed = false
         val cts = CancellationTokenSource()
-        val timeoutJob = scope.launch {
+        val timeoutJob = viewModelScope.launch {
             delay(5500L)
             if (!completed) {
                 completed = true
@@ -210,7 +208,7 @@ class MosquesViewModel(
         if (activeProvider != null) {
             var resolved = false
             val cancelSignal = CancellationSignal()
-            val timeoutJob = scope.launch {
+            val timeoutJob = viewModelScope.launch {
                 delay(5500L)
                 if (!resolved) {
                     resolved = true
@@ -253,18 +251,24 @@ class MosquesViewModel(
             if (saved != null) {
                 val msg = appContext.getString(R.string.msg_gps_fallback_saved)
                 locationRepository.markUnavailable(msg)
-                uiState.update { it.copy(isFetchingGps = false, gpsStatusMessage = msg) }
-                onLocationChanged(saved.latitude, saved.longitude, uiState.value.settings.resolvedTimeZone(), false)
+                _uiState.update { it.copy(isFetchingGps = false, gpsStatusMessage = msg) }
+                settingsRepository.update {
+                    it.copy(
+                        latitude = saved.latitude,
+                        longitude = saved.longitude,
+                        isGpsActive = true
+                    )
+                }
             } else {
                 val msg = appContext.getString(R.string.msg_gps_unavailable)
                 locationRepository.markProviderDisabled(msg)
-                uiState.update { it.copy(isFetchingGps = false, gpsStatusMessage = msg) }
+                _uiState.update { it.copy(isFetchingGps = false, gpsStatusMessage = msg) }
             }
         }
     }
 
     private fun applyDetectedLocation(location: Location) {
-        scope.launch {
+        viewModelScope.launch {
             val resolvedCity = withContext(Dispatchers.IO) {
                 runCatching {
                     @Suppress("DEPRECATION")
@@ -275,9 +279,9 @@ class MosquesViewModel(
                 }.getOrNull()
             } ?: "موقعي الحالي (${(location.latitude * 100).roundToInt() / 100.0})"
 
-            prefs.clearCachedTimings()
+            settingsRepository.preferences.clearCachedTimings()
             val deviceTz = TimeZone.getDefault()
-            updateSettings {
+            settingsRepository.update {
                 it.copy(
                     cityId = "gps",
                     cityNameAr = resolvedCity,
@@ -294,20 +298,19 @@ class MosquesViewModel(
                 labelAr = resolvedCity,
                 source = LocationSource.GPS
             )
-            uiState.update {
+            _uiState.update {
                 it.copy(
                     isFetchingGps = false,
                     gpsStatusMessage = appContext.getString(R.string.msg_location_updated, resolvedCity)
                 )
             }
-            onLocationChanged(location.latitude, location.longitude, deviceTz, true)
         }
     }
 
     fun clearSavedLocation() {
         locationRepository.clearSavedLocation()
         mosqueRepository.clearAllCache()
-        uiState.update {
+        _uiState.update {
             it.copy(
                 mosqueSearchResult = MosqueSearchResult(
                     status = MosqueSearchStatus.IDLE,
@@ -321,7 +324,7 @@ class MosquesViewModel(
     fun useSavedLocationForQibla() {
         val saved = locationRepository.loadLastValidLocation()
         if (saved == null) {
-            uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_no_saved_gps)) }
+            _uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_no_saved_gps)) }
             return
         }
         selectCustomLocation(saved.labelAr.ifBlank { "آخر موقع محفوظ" }, saved.latitude, saved.longitude)
@@ -329,14 +332,14 @@ class MosquesViewModel(
 
     fun setMosqueSearchRadius(radiusMeters: Int) {
         val safeRadius = radiusMeters.coerceIn(500, 15_000)
-        uiState.update { it.copy(mosqueSearchResult = it.mosqueSearchResult.copy(radiusMeters = safeRadius)) }
+        _uiState.update { it.copy(mosqueSearchResult = it.mosqueSearchResult.copy(radiusMeters = safeRadius)) }
         searchNearbyMosques(forceRefresh = false)
     }
 
     fun searchNearbyMosques(forceRefresh: Boolean = false) {
-        val settings = uiState.value.settings
-        val radius = uiState.value.mosqueSearchResult.radiusMeters.coerceIn(500, 15_000)
-        uiState.update {
+        val settings = settingsRepository.current
+        val radius = _uiState.value.mosqueSearchResult.radiusMeters.coerceIn(500, 15_000)
+        _uiState.update {
             it.copy(
                 mosqueSearchResult = it.mosqueSearchResult.copy(
                     status = MosqueSearchStatus.LOADING,
@@ -345,14 +348,14 @@ class MosquesViewModel(
                 )
             )
         }
-        scope.launch {
+        viewModelScope.launch {
             val result = mosqueRepository.searchNearbyMosques(
                 latitude = settings.latitude,
                 longitude = settings.longitude,
                 radiusMeters = radius,
                 forceRefresh = forceRefresh
             )
-            uiState.update { it.copy(mosqueSearchResult = result) }
+            _uiState.update { it.copy(mosqueSearchResult = result) }
         }
     }
 
@@ -360,7 +363,7 @@ class MosquesViewModel(
         val trimmed = query.trim()
         locationSearchJob?.cancel()
         if (trimmed.isBlank()) {
-            uiState.update {
+            _uiState.update {
                 it.copy(locationSearchQuery = query, locationSearchResults = emptyList(), isSearchingLocation = false, locationSearchError = null)
             }
             return
@@ -377,7 +380,7 @@ class MosquesViewModel(
             )
         }
         val immediate = buildList { if (parsedCoords != null) add(parsedCoords); addAll(localMatches) }
-        uiState.update {
+        _uiState.update {
             it.copy(
                 locationSearchQuery = query,
                 locationSearchResults = immediate,
@@ -386,10 +389,10 @@ class MosquesViewModel(
             )
         }
         if (trimmed.length < 2 || parsedCoords != null) return
-        locationSearchJob = scope.launch {
+        locationSearchJob = viewModelScope.launch {
             delay(500L)
             if (!AdhanAudioCache.isNetworkConnected(appContext)) {
-                uiState.update {
+                _uiState.update {
                     it.copy(
                         isSearchingLocation = false,
                         locationSearchError = if (immediate.isEmpty()) appContext.getString(R.string.msg_place_search_offline) else null
@@ -418,7 +421,7 @@ class MosquesViewModel(
                 if (!dup) acc.add(item)
                 acc
             }
-            uiState.update {
+            _uiState.update {
                 it.copy(
                     locationSearchResults = merged,
                     isSearchingLocation = false,
@@ -435,8 +438,8 @@ class MosquesViewModel(
             "موقع مخصص (${(safeLat * 100).roundToInt() / 100.0}, ${(safeLon * 100).roundToInt() / 100.0})"
         }
         val fallbackTz = TimeZone.getDefault()
-        prefs.clearCachedTimings()
-        updateSettings {
+        settingsRepository.preferences.clearCachedTimings()
+        settingsRepository.update {
             it.copy(
                 cityId = "custom_${(safeLat * 100).roundToInt()}_${(safeLon * 100).roundToInt()}",
                 cityNameAr = cleanName,
@@ -446,17 +449,16 @@ class MosquesViewModel(
                 isGpsActive = false
             )
         }
-        uiState.update {
+        _uiState.update {
             it.copy(
                 isFetchingGps = false,
                 gpsStatusMessage = appContext.getString(R.string.msg_location_selected, cleanName),
                 locationSearchQuery = "",
                 locationSearchResults = emptyList(),
-                locationSearchError = null,
-                lastTimingsUpdatedMillis = 0L,
-                isUsingSavedCacheOffline = false
+                locationSearchError = null
             )
         }
-        onLocationChanged(safeLat, safeLon, fallbackTz, true)
     }
+
+    fun clearSnackbar() = _uiState.update { it.copy(snackbarMessage = null) }
 }

@@ -204,17 +204,25 @@ class AdhanDiagnosticsRepository internal constructor(
     }
 
     fun recordScheduled(entry: AdhanLogEntry) {
+        val inferred = if (entry.statusCode == null) AdhanDiagnosticStatus.inferFromText(entry.audioStatus) else null
+        val enriched = if (inferred != null) {
+            entry.copy(statusCode = inferred.first, statusArgs = inferred.second)
+        } else {
+            entry
+        }
         val updated = synchronized(lock) {
             val current = cachedLogs.get().toMutableList()
-            val idx = current.indexOfFirst { it.id == entry.id }
+            val idx = current.indexOfFirst { it.id == enriched.id }
             val merged = if (idx >= 0) {
                 val existing = current[idx]
                 existing.copy(
-                    scheduledAtMillis = entry.scheduledAtMillis,
-                    audioStatus = existing.audioStatus ?: entry.audioStatus
+                    scheduledAtMillis = enriched.scheduledAtMillis,
+                    audioStatus = existing.audioStatus ?: enriched.audioStatus,
+                    statusCode = existing.statusCode ?: enriched.statusCode,
+                    statusArgs = existing.statusArgs ?: enriched.statusArgs
                 ).also { current[idx] = it }
             } else {
-                entry.also { current.add(0, it) }
+                enriched.also { current.add(0, it) }
             }
             cachedLogs.set(trimLogs(current))
             merged
@@ -272,8 +280,13 @@ class AdhanDiagnosticsRepository internal constructor(
         isTest: Boolean,
         scheduledAtMillis: Long,
         audioStatus: String?,
-        error: String?
+        error: String?,
+        statusCode: String? = null,
+        statusArgs: String? = null
     ) {
+        val inferred = if (statusCode == null) AdhanDiagnosticStatus.inferFromText(audioStatus) else null
+        val resolvedCode = statusCode ?: inferred?.first
+        val resolvedArgs = statusArgs ?: inferred?.second
         val updated = synchronized(lock) {
             val current = cachedLogs.get().toMutableList()
             val idx = current.indexOfFirst { it.id == id }
@@ -281,7 +294,9 @@ class AdhanDiagnosticsRepository internal constructor(
                 val existing = current[idx]
                 existing.copy(
                     audioStatus = audioStatus ?: existing.audioStatus,
-                    error = error ?: existing.error
+                    error = error ?: existing.error,
+                    statusCode = resolvedCode ?: existing.statusCode,
+                    statusArgs = resolvedArgs ?: existing.statusArgs
                 ).also { current[idx] = it }
             } else {
                 AdhanLogEntry(
@@ -292,7 +307,9 @@ class AdhanDiagnosticsRepository internal constructor(
                     scheduledAtMillis = scheduledAtMillis,
                     firedAtMillis = System.currentTimeMillis(),
                     audioStatus = audioStatus,
-                    error = error
+                    error = error,
+                    statusCode = resolvedCode,
+                    statusArgs = resolvedArgs
                 ).also { current.add(0, it) }
             }
             cachedLogs.set(trimLogs(current))

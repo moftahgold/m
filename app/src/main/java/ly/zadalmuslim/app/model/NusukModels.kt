@@ -480,5 +480,7 @@ data class AdhanLogEntry(
     val scheduledAtMillis: Long,
     val firedAtMillis: Long? = null,
     val audioStatus: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    val statusCode: String? = null,
+    val statusArgs: String? = null
 )

@@ -148,12 +148,6 @@ data class GlobalPlaceResult(
 )
 
 object IslamicRepository {
-    @Volatile
-    internal var httpClientOverride: OkHttpClient? = null
-
-    @Volatile
-    internal var clockMillis: () -> Long = { System.currentTimeMillis() }
-
     private const val PLACES_CACHE_TTL_MS = 15L * 60L * 1000L // 15 minutes
     private const val PLACES_MIN_INTERVAL_MS = 1_100L // Nominatim policy: max ~1 req/sec
     private const val PLACES_CACHE_MAX_ENTRIES = 40
@@ -170,8 +164,6 @@ object IslamicRepository {
     internal fun resetPlacesCacheForTests() {
         placesCache.clear()
         lastPlacesRequestMillis = 0L
-        httpClientOverride = null
-        clockMillis = { System.currentTimeMillis() }
     }
 
     private val defaultOkHttpClient: OkHttpClient by lazy {
@@ -179,7 +171,7 @@ object IslamicRepository {
     }
 
     private val okHttpClient: OkHttpClient
-        get() = httpClientOverride ?: defaultOkHttpClient
+        get() = defaultOkHttpClient
 
     private val aladhanApi: AladhanApiService by lazy {
         Retrofit.Builder()
@@ -336,11 +328,15 @@ object IslamicRepository {
     suspend fun searchPlacesOnline(query: String): List<GlobalPlaceResult> =
         searchPlacesOnlineResult(query).getOrDefault(emptyList())
 
-    suspend fun searchPlacesOnlineResult(query: String): Result<List<GlobalPlaceResult>> = withContext(Dispatchers.IO) {
+    suspend fun searchPlacesOnlineResult(
+        query: String,
+        httpClient: OkHttpClient = defaultOkHttpClient,
+        clock: () -> Long = { System.currentTimeMillis() }
+    ): Result<List<GlobalPlaceResult>> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.length < 2) return@withContext Result.success(emptyList())
         val cacheKey = trimmed.lowercase(Locale.ROOT)
-        val now = clockMillis()
+        val now = clock()
         val cached = placesCache[cacheKey]
         if (cached != null && (now - cached.timestampMillis) in 0L..PLACES_CACHE_TTL_MS) {
             return@withContext Result.success(cached.results)
@@ -359,7 +355,7 @@ object IslamicRepository {
             .build()
 
         runCatching {
-            okHttpClient.newCall(request).execute().use { response ->
+            httpClient.newCall(request).execute().use { response ->
                 when (response.code) {
                     in 200..299 -> Unit
                     429 -> throw IllegalStateException("تم تجاوز حد البحث المؤقت — حاول بعد لحظات")
@@ -405,7 +401,7 @@ object IslamicRepository {
                     val oldestKey = placesCache.entries.minByOrNull { it.value.timestampMillis }?.key
                     if (oldestKey != null) placesCache.remove(oldestKey)
                 }
-                placesCache[cacheKey] = CachedPlaceSearch(timestampMillis = clockMillis(), results = results)
+                placesCache[cacheKey] = CachedPlaceSearch(timestampMillis = clock(), results = results)
                 results
             }
         }

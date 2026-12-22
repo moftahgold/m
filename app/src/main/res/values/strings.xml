@@ -189,4 +189,114 @@
     <string name="msg_bubble_shown">تم إظهار فقاعة الأذكار فوق شاشة الهاتف — ستبقى حتى تضغط عليها</string>
     <string name="msg_bubble_failed">تعذر تشغيل الخدمة العائمة حالياً — تم إرسال تنبيه الأذكار بدلاً منها</string>
     <string name="msg_adhan_logs_cleared">تم مسح سجل تنفيذ الأذان</string>
+
+    <!-- Widget placeholders -->
+    <string name="widget_city_placeholder">زاد المسلم • طرابلس</string>
+    <string name="widget_hijri_placeholder">التقويم الهجري</string>
+    <string name="widget_next_prayer_placeholder">الصلاة القادمة: الفجر</string>
+    <string name="widget_time_placeholder">--:--</string>
+    <string name="widget_prayers_strip_placeholder">الفجر --:--  •  الظهر --:--  •  العصر --:--  •  المغرب --:--  •  العشاء --:--</string>
+
+    <!-- Notification channel descriptions -->
+    <string name="channel_desc_adhan">تنبيهات الأذان الكاملة عند دخول وقت الصلاة</string>
+    <string name="channel_desc_adhan_fallback">صوت تنبيه احتياطي للأذان عند تقييد التشغيل في الخلفية</string>
+    <string name="channel_desc_adhkar">تذكيرات أذكار الصباح والمساء وسورة الكهف</string>
+    <string name="channel_desc_bubble">إبقاء فقاعة تذكير الأذكار العائمة نشطة حتى يفتحها المستخدم</string>
+    <string name="channel_desc_guide">خطوات تفعيل صلاحيات الأذان والفقاعة العائمة والموقع</string>
+
+    <!-- OEM compatibility hints -->
+    <string name="oem_hint_xiaomi">أجهزة شاومي (MIUI / HyperOS): لضمان الأذان والفقاعات، فعّل 1) التشغيل التلقائي 2) البطارية: لا توجد قيود 3) أذونات أخرى: العرض على شاشة القفل + النوافذ المنبثقة أثناء التشغيل بالخلفية.</string>
+    <string name="oem_hint_huawei">أجهزة هواوي وهونر: أوقف «إدارة التطبيقات تلقائياً» في إعدادات البطارية، وفعّل التشغيل في الخلفية والتشغيل التلقائي.</string>
+    <string name="oem_hint_oppo">أجهزة أوبو وريلمي وون بلس: فعّل «السماح بالنشاط في الخلفية» و«التشغيل التلقائي» من إدارة البطارية.</string>
+    <string name="oem_hint_vivo">أجهزة فيفو: فعّل «استهلاك الطاقة العالي في الخلفية» والتشغيل التلقائي لضمان ظهور الأذان.</string>
+    <string name="oem_hint_samsung">أجهزة سامسونج (One UI): أضف التطبيق إلى «التطبيقات غير الموضوعة في وضع السكون» واختر «غير مقيد» للبطارية.</string>
+    <string name="oem_hint_transsion">أجهزة تكنو وإنفنكس: فعّل «التشغيل التلقائي» واستثنِ التطبيق من توفير البطارية.</string>
+    <string name="oem_hint_generic">لضمان عمل الأذان والفقاعات بدقة على جميع الإصدارات، فعّل الإشعارات والمنبهات الدقيقة واستثنِ التطبيق من تحسينات البطارية.</string>
+
+    <!-- Next critical permission labels -->
+    <string name="perm_next_notifications">تفعيل الإشعارات الآن</string>
+    <string name="perm_next_exact_alarm">تفعيل المنبهات الدقيقة الآن</string>
+    <string name="perm_next_fullscreen">تفعيل شاشة القفل الآن</string>
+    <string name="perm_next_battery">استثناء البطارية (لا توجد قيود)</string>
+    <string name="perm_next_overlay">تفعيل الظهور فوق التطبيقات</string>
+
+    <!-- Permission guide notifications -->
+    <string name="perm_guide_overlay_title">تفعيل فقاعة الأذكار العائمة</string>
+    <string name="perm_guide_overlay_text">اضغط هنا للسماح بالظهور فوق التطبيقات الأخرى</string>
+    <string name="perm_guide_overlay_big">لإظهار فقاعة أذكار الصباح والمساء فوق شاشة الهاتف: اضغط على هذا الإشعار، ثم ابحث عن «زاد المسلم» وفعّل خيار «السماح بالعرض فوق التطبيقات الأخرى».</string>
+    <string name="perm_guide_exact_title">تفعيل منبه الأذان الدقيق</string>
+    <string name="perm_guide_exact_text">اضغط هنا للسماح بضبط المنبهات في وقت الصلاة تماماً</string>
+    <string name="perm_guide_exact_big">لضمان رفع الأذان في الثانية الدقيقة لدخول وقت الصلاة: اضغط على هذا الإشعار وفعّل «السماح بضبط المنبهات والتذكيرات».</string>
+    <string name="perm_guide_fullscreen_title">تفعيل نافذة الأذان بملء الشاشة</string>
+    <string name="perm_guide_fullscreen_text">اضغط هنا للسماح بفتح شاشة الأذان على شاشة القفل</string>
+    <string name="perm_guide_fullscreen_big">لتظهر نافذة الأذان كاملة عند دخول وقت الصلاة حتى لو كان الهاتف مقفلاً: اضغط على هذا الإشعار وفعّل «إشعارات ملء الشاشة».</string>
+    <string name="perm_guide_location_title">تفعيل صلاحية الموقع للقبلة والمواقيت</string>
+    <string name="perm_guide_location_text">اضغط هنا لتفعيل الموقع من إعدادات التطبيق</string>
+    <string name="perm_guide_location_big">لحساب زاوية القبلة بدقة ومواقيت الصلاة لمدينتك تلقائياً: اضغط على هذا الإشعار -&gt; الأذونات -&gt; الموقع -&gt; السماح أثناء استخدام التطبيق.</string>
+
+    <!-- Diagnostics log UI -->
+    <string name="settings_log_title">سجل تنفيذ الأذان (%1$d)</string>
+    <string name="settings_log_audio_prefix">الصوت: %1$s</string>
+    <string name="settings_log_clear">مسح السجل</string>
+    <string name="settings_log_empty">لا توجد أحداث مسجّلة بعد.</string>
+
+    <!-- Plurals for counts -->
+    <plurals name="plural_minutes">
+        <item quantity="zero">الآن</item>
+        <item quantity="one">دقيقة واحدة</item>
+        <item quantity="two">دقيقتان</item>
+        <item quantity="few">%d دقائق</item>
+        <item quantity="many">%d دقيقة</item>
+        <item quantity="other">%d دقيقة</item>
+    </plurals>
+    <plurals name="plural_times">
+        <item quantity="zero">0 مرة</item>
+        <item quantity="one">مرة واحدة</item>
+        <item quantity="two">مرتان</item>
+        <item quantity="few">%d مرات</item>
+        <item quantity="many">%d مرة</item>
+        <item quantity="other">%d مرة</item>
+    </plurals>
+    <plurals name="plural_pages">
+        <item quantity="zero">0 صفحة</item>
+        <item quantity="one">صفحة واحدة</item>
+        <item quantity="two">صفحتان</item>
+        <item quantity="few">%d صفحات</item>
+        <item quantity="many">%d صفحة</item>
+        <item quantity="other">%d صفحة</item>
+    </plurals>
+    <plurals name="plural_files">
+        <item quantity="zero">0 ملف</item>
+        <item quantity="one">ملف واحد</item>
+        <item quantity="two">ملفان</item>
+        <item quantity="few">%d ملفات</item>
+        <item quantity="many">%d ملفاً</item>
+        <item quantity="other">%d ملف</item>
+    </plurals>
+
+    <!-- Prayer missing-permission banner & common labels -->
+    <string name="prayer_enable_permissions">تفعيل الصلاحيات</string>
+    <string name="prayer_missing_notif">الإشعارات</string>
+    <string name="prayer_missing_exact">المنبهات الدقيقة</string>
+    <string name="prayer_missing_fullscreen">شاشة القفل</string>
+    <string name="prayer_missing_overlay">الظهور فوق التطبيقات</string>
+    <string name="prayer_missing_battery">استثناء البطارية</string>
+
+    <!-- Log row labels -->
+    <string name="settings_log_refresh">تحديث</string>
+    <string name="settings_log_waiting">في الانتظار</string>
+    <string name="settings_log_kind_test">تجربة</string>
+    <string name="settings_log_kind_real">حقيقي</string>
+    <string name="settings_log_times">المجدول: %1$s • التنفيذ: %2$s</string>
+    <string name="settings_log_error_prefix">خطأ: %1$s</string>
+    <string name="settings_log_empty_hint">لا توجد سجلات بعد — اضغط «اختبار جميع الأذانات (كل دقيقتين)» أو «أذان حقيقي (5 ث)» لعرض وقت الجدولة والتنفيذ وحالة الصوت.</string>
+
+    <!-- Muezzin display names -->
+    <string name="muezzin_system_alarm">نغمة منبه الهاتف الافتراضية</string>
+    <string name="muezzin_alafasy">مشاري راشد العفاسي</string>
+    <string name="muezzin_makkah">أذان الحرم المكي الشريف</string>
+    <string name="muezzin_madinah">أذان المسجد النبوي الشريف</string>
+    <string name="muezzin_abdulbasit">عبد الباسط عبد الصمد</string>
+    <string name="muezzin_aqsa">أذان المسجد الأقصى المبارك</string>
+    <string name="muezzin_mukhtar">مختار حاج سليمان</string>
 </resources>

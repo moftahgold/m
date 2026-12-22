@@ -138,6 +138,17 @@ class LocationQiblaAndMosquesTest {
         })
         .build()
 
+    private fun newMosqueRepo(
+        httpClient: OkHttpClient = MosqueRepository.defaultOverpassClient(),
+        isOnline: () -> Boolean = { true },
+        clock: () -> Long = { System.currentTimeMillis() }
+    ): MosqueRepository = MosqueRepository(
+        context = context,
+        httpClient = httpClient,
+        isOnlineProvider = { isOnline() },
+        clock = clock
+    )
+
     // 1. Permission denied state
     @Test
     fun test01_locationPermissionDeniedHandledGracefully() {
@@ -232,18 +243,20 @@ class LocationQiblaAndMosquesTest {
     fun test09_validMosqueCacheServedWithoutNetworkCall() {
         runBlocking {
             val calls = AtomicInteger(0)
-            mosqueRepo.networkCheckOverride = { true }
-            mosqueRepo.httpClientOverride = mockOverpassClient(calls)
             var fakeNow = 1_000_000L
-            mosqueRepo.clockMillis = { fakeNow }
+            val repo = newMosqueRepo(
+                httpClient = mockOverpassClient(calls),
+                isOnline = { true },
+                clock = { fakeNow }
+            )
 
-            val first = mosqueRepo.searchNearbyMosques(32.8872, 13.1913, 3000)
+            val first = repo.searchNearbyMosques(32.8872, 13.1913, 3000)
             assertEquals(MosqueSearchStatus.SUCCESS, first.status)
             assertEquals(2, first.mosques.size)
             assertEquals(1, calls.get())
 
             fakeNow += 60_000L
-            val second = mosqueRepo.searchNearbyMosques(32.8872, 13.1913, 3000)
+            val second = repo.searchNearbyMosques(32.8872, 13.1913, 3000)
             assertEquals(MosqueSearchStatus.SUCCESS, second.status)
             assertTrue(second.isFromCache)
             assertEquals(1, calls.get())
@@ -256,16 +269,22 @@ class LocationQiblaAndMosquesTest {
         runBlocking {
             val calls = AtomicInteger(0)
             var fakeNow = 1_000_000L
-            mosqueRepo.clockMillis = { fakeNow }
-            mosqueRepo.networkCheckOverride = { true }
-            mosqueRepo.httpClientOverride = mockOverpassClient(calls)
+            val onlineRepo = newMosqueRepo(
+                httpClient = mockOverpassClient(calls),
+                isOnline = { true },
+                clock = { fakeNow }
+            )
 
-            val initial = mosqueRepo.searchNearbyMosques(32.8872, 13.1913, 3000)
+            val initial = onlineRepo.searchNearbyMosques(32.8872, 13.1913, 3000)
             assertEquals(2, initial.mosques.size)
 
             fakeNow += MosqueRepository.CACHE_TTL_MS + 60_000L
-            mosqueRepo.httpClientOverride = mockOverpassClient(calls, code = 503, throwIo = true)
-            val fallback = mosqueRepo.searchNearbyMosques(32.8872, 13.1913, 3000)
+            val failingRepo = newMosqueRepo(
+                httpClient = mockOverpassClient(calls, code = 503, throwIo = true),
+                isOnline = { true },
+                clock = { fakeNow }
+            )
+            val fallback = failingRepo.searchNearbyMosques(32.8872, 13.1913, 3000)
             assertEquals(MosqueSearchStatus.STALE_CACHE, fallback.status)
             assertTrue(fallback.isFromCache)
             assertEquals(2, fallback.mosques.size)
@@ -277,15 +296,20 @@ class LocationQiblaAndMosquesTest {
     fun test11_apiFailureWithoutCacheReturnsCleanErrorState() {
         runBlocking {
             val calls = AtomicInteger(0)
-            mosqueRepo.networkCheckOverride = { true }
-            mosqueRepo.httpClientOverride = mockOverpassClient(calls, throwIo = true)
+            val failingRepo = newMosqueRepo(
+                httpClient = mockOverpassClient(calls, throwIo = true),
+                isOnline = { true }
+            )
 
-            val result = mosqueRepo.searchNearbyMosques(32.8872, 13.1913, 3000)
+            val result = failingRepo.searchNearbyMosques(32.8872, 13.1913, 3000)
             assertEquals(MosqueSearchStatus.ERROR, result.status)
             assertTrue(result.mosques.isEmpty())
 
-            mosqueRepo.networkCheckOverride = { false }
-            val offlineResult = mosqueRepo.searchNearbyMosques(31.2001, 29.9187, 3000)
+            val offlineRepo = newMosqueRepo(
+                httpClient = mockOverpassClient(calls, throwIo = true),
+                isOnline = { false }
+            )
+            val offlineResult = offlineRepo.searchNearbyMosques(31.2001, 29.9187, 3000)
             assertEquals(MosqueSearchStatus.NO_INTERNET, offlineResult.status)
         }
     }
@@ -296,13 +320,15 @@ class LocationQiblaAndMosquesTest {
         runBlocking {
             val calls = AtomicInteger(0)
             var fakeNow = 5_000_000L
-            mosqueRepo.clockMillis = { fakeNow }
-            mosqueRepo.networkCheckOverride = { true }
-            mosqueRepo.httpClientOverride = mockOverpassClient(calls)
+            val repo = newMosqueRepo(
+                httpClient = mockOverpassClient(calls),
+                isOnline = { true },
+                clock = { fakeNow }
+            )
 
-            mosqueRepo.searchNearbyMosques(32.8872, 13.1913, 3000, forceRefresh = true)
+            repo.searchNearbyMosques(32.8872, 13.1913, 3000, forceRefresh = true)
             fakeNow += 2_000L
-            mosqueRepo.searchNearbyMosques(32.8872, 13.1913, 3000, forceRefresh = true)
+            repo.searchNearbyMosques(32.8872, 13.1913, 3000, forceRefresh = true)
             assertEquals(1, calls.get())
         }
     }
@@ -334,9 +360,11 @@ class LocationQiblaAndMosquesTest {
             AlarmScheduler.rescheduleAll(context, defaultTestTimings)
             assertEquals(35, countRealPrayerAlarms())
 
-            mosqueRepo.networkCheckOverride = { true }
-            mosqueRepo.httpClientOverride = mockOverpassClient(AtomicInteger(), throwIo = true)
-            val result = mosqueRepo.searchNearbyMosques(32.8872, 13.1913, 3000, forceRefresh = true)
+            val failingRepo = newMosqueRepo(
+                httpClient = mockOverpassClient(AtomicInteger(), throwIo = true),
+                isOnline = { true }
+            )
+            val result = failingRepo.searchNearbyMosques(32.8872, 13.1913, 3000, forceRefresh = true)
             assertEquals(MosqueSearchStatus.ERROR, result.status)
 
             assertEquals(35, countRealPrayerAlarms())
@@ -369,9 +397,6 @@ class LocationQiblaAndMosquesTest {
     @Test
     fun test17_bootReceiverRestoresAlarmsWithoutNetworkCalls() {
         val calls = AtomicInteger(0)
-        mosqueRepo.networkCheckOverride = { false }
-        mosqueRepo.httpClientOverride = mockOverpassClient(calls, throwIo = true)
-
         BootReceiver.rescheduleAllAction = { ctx ->
             AlarmScheduler.rescheduleAll(ctx, defaultTestTimings)
         }
@@ -423,8 +448,7 @@ class LocationQiblaAndMosquesTest {
             IslamicRepository.resetPlacesCacheForTests()
             val hits = AtomicInteger(0)
             var fakeNow = 10_000L
-            IslamicRepository.clockMillis = { fakeNow }
-            IslamicRepository.httpClientOverride = OkHttpClient.Builder()
+            val fakeClient = OkHttpClient.Builder()
                 .addInterceptor(Interceptor { chain ->
                     hits.incrementAndGet()
                     val json = """[{"name":"طرابلس","display_name":"طرابلس، ليبيا","lat":"32.8872","lon":"13.1913","address":{"city":"طرابلس","country":"ليبيا"}}]"""
@@ -438,18 +462,30 @@ class LocationQiblaAndMosquesTest {
                 })
                 .build()
 
-            val first = IslamicRepository.searchPlacesOnlineResult("طرابلس")
+            val first = IslamicRepository.searchPlacesOnlineResult(
+                query = "طرابلس",
+                httpClient = fakeClient,
+                clock = { fakeNow }
+            )
             assertTrue(first.isSuccess)
             assertEquals(1, hits.get())
 
             // Same query hits TTL cache without calling network again
-            val second = IslamicRepository.searchPlacesOnlineResult("طرابلس")
+            val second = IslamicRepository.searchPlacesOnlineResult(
+                query = "طرابلس",
+                httpClient = fakeClient,
+                clock = { fakeNow }
+            )
             assertTrue(second.isSuccess)
             assertEquals(1, hits.get())
 
             // Distinct query within 1.1s is throttled
             fakeNow += 300L
-            val throttled = IslamicRepository.searchPlacesOnlineResult("بنغازي")
+            val throttled = IslamicRepository.searchPlacesOnlineResult(
+                query = "بنغازي",
+                httpClient = fakeClient,
+                clock = { fakeNow }
+            )
             assertTrue(throttled.isFailure)
             assertEquals(1, hits.get())
 
@@ -478,8 +514,7 @@ class LocationQiblaAndMosquesTest {
     fun test22_overpass502FallsBackToNominatimAndParsesMosques() {
         runBlocking {
             val urls = mutableListOf<String>()
-            mosqueRepo.networkCheckOverride = { true }
-            mosqueRepo.httpClientOverride = OkHttpClient.Builder()
+            val fallbackClient = OkHttpClient.Builder()
                 .addInterceptor(Interceptor { chain ->
                     val url = chain.request().url.toString()
                     urls.add(url)
@@ -515,8 +550,9 @@ class LocationQiblaAndMosquesTest {
                     }
                 })
                 .build()
+            val repo = newMosqueRepo(httpClient = fallbackClient, isOnline = { true })
 
-            val result = mosqueRepo.searchNearbyMosques(32.1167, 20.0667, 3000, forceRefresh = true)
+            val result = repo.searchNearbyMosques(32.1167, 20.0667, 3000, forceRefresh = true)
             assertEquals(MosqueSearchStatus.SUCCESS, result.status)
             assertEquals("OpenStreetMap (Nominatim)", result.sourceName)
             assertEquals(1, result.mosques.size)

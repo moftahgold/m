@@ -189,4 +189,114 @@
     <string name="msg_bubble_shown">Adhkar bubble displayed — it stays until you tap it</string>
     <string name="msg_bubble_failed">Could not start floating bubble service — sent notification instead</string>
     <string name="msg_adhan_logs_cleared">Adhan execution log cleared</string>
+
+    <!-- Widget placeholders -->
+    <string name="widget_city_placeholder">Zad Al-Muslim • Tripoli</string>
+    <string name="widget_hijri_placeholder">Hijri Calendar</string>
+    <string name="widget_next_prayer_placeholder">Next Prayer: Fajr</string>
+    <string name="widget_time_placeholder">--:--</string>
+    <string name="widget_prayers_strip_placeholder">Fajr --:--  •  Dhuhr --:--  •  Asr --:--  •  Maghrib --:--  •  Isha --:--</string>
+
+    <!-- Notification channel descriptions -->
+    <string name="channel_desc_adhan">Full Adhan alerts when prayer time arrives</string>
+    <string name="channel_desc_adhan_fallback">Fallback alarm sound when background playback is restricted</string>
+    <string name="channel_desc_adhkar">Morning/Evening Adhkar and Surah Al-Kahf reminders</string>
+    <string name="channel_desc_bubble">Keeps the floating Adhkar reminder bubble active until opened</string>
+    <string name="channel_desc_guide">Steps to enable Adhan, bubble, and location permissions</string>
+
+    <!-- OEM compatibility hints -->
+    <string name="oem_hint_xiaomi">Xiaomi (MIUI / HyperOS): For reliable Adhan &amp; bubbles, enable 1) Autostart 2) Battery: No restrictions 3) Other permissions: Show on Lock screen + Background pop-ups.</string>
+    <string name="oem_hint_huawei">Huawei / Honor: Disable automatic app management in Battery settings and enable Background launch &amp; Auto-launch.</string>
+    <string name="oem_hint_oppo">OPPO / Realme / OnePlus: Enable Allow background activity and Auto-launch in Battery settings.</string>
+    <string name="oem_hint_vivo">Vivo: Enable High background power consumption and Autostart for reliable Adhan alerts.</string>
+    <string name="oem_hint_samsung">Samsung (One UI): Add the app to Never sleeping apps and set Battery usage to Unrestricted.</string>
+    <string name="oem_hint_transsion">Tecno / Infinix: Enable Auto-start and exempt the app from battery optimization.</string>
+    <string name="oem_hint_generic">For accurate Adhan and bubble alerts on all Android versions, enable Notifications, Exact Alarms, and exempt the app from battery optimization.</string>
+
+    <!-- Next critical permission labels -->
+    <string name="perm_next_notifications">Enable Notifications now</string>
+    <string name="perm_next_exact_alarm">Enable Exact Alarms now</string>
+    <string name="perm_next_fullscreen">Enable Full-screen Lock Alerts</string>
+    <string name="perm_next_battery">Exempt Battery (Unrestricted)</string>
+    <string name="perm_next_overlay">Enable Display Over Apps</string>
+
+    <!-- Permission guide notifications -->
+    <string name="perm_guide_overlay_title">Enable Floating Adhkar Bubble</string>
+    <string name="perm_guide_overlay_text">Tap here to allow display over other apps</string>
+    <string name="perm_guide_overlay_big">To show the Morning &amp; Evening Adhkar bubble over your screen: tap this notification, find Zad Al-Muslim, and enable Allow display over other apps.</string>
+    <string name="perm_guide_exact_title">Enable Exact Adhan Alarm</string>
+    <string name="perm_guide_exact_text">Tap here to allow alarms at the exact prayer time</string>
+    <string name="perm_guide_exact_big">To ensure the Adhan triggers at the exact second prayer time begins: tap this notification and enable Allow setting alarms and reminders.</string>
+    <string name="perm_guide_fullscreen_title">Enable Full-screen Adhan Window</string>
+    <string name="perm_guide_fullscreen_text">Tap here to allow the Adhan screen on the lock screen</string>
+    <string name="perm_guide_fullscreen_big">To show the full Adhan window when prayer time arrives even while locked: tap this notification and enable Full-screen notifications.</string>
+    <string name="perm_guide_location_title">Enable Location for Qibla &amp; Prayer Times</string>
+    <string name="perm_guide_location_text">Tap here to enable Location in app settings</string>
+    <string name="perm_guide_location_big">To compute accurate Qibla direction and prayer times for your city automatically: tap this notification -&gt; Permissions -&gt; Location -&gt; Allow while using the app.</string>
+
+    <!-- Diagnostics log UI -->
+    <string name="settings_log_title">Adhan Execution Log (%1$d)</string>
+    <string name="settings_log_audio_prefix">Audio: %1$s</string>
+    <string name="settings_log_clear">Clear log</string>
+    <string name="settings_log_empty">No events recorded yet.</string>
+
+    <!-- Plurals for counts -->
+    <plurals name="plural_minutes">
+        <item quantity="zero">now</item>
+        <item quantity="one">%d minute</item>
+        <item quantity="two">%d minutes</item>
+        <item quantity="few">%d minutes</item>
+        <item quantity="many">%d minutes</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <plurals name="plural_times">
+        <item quantity="zero">0 times</item>
+        <item quantity="one">%d time</item>
+        <item quantity="two">%d times</item>
+        <item quantity="few">%d times</item>
+        <item quantity="many">%d times</item>
+        <item quantity="other">%d times</item>
+    </plurals>
+    <plurals name="plural_pages">
+        <item quantity="zero">0 pages</item>
+        <item quantity="one">%d page</item>
+        <item quantity="two">%d pages</item>
+        <item quantity="few">%d pages</item>
+        <item quantity="many">%d pages</item>
+        <item quantity="other">%d pages</item>
+    </plurals>
+    <plurals name="plural_files">
+        <item quantity="zero">0 files</item>
+        <item quantity="one">%d file</item>
+        <item quantity="two">%d files</item>
+        <item quantity="few">%d files</item>
+        <item quantity="many">%d files</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+
+    <!-- Prayer missing-permission banner & common labels -->
+    <string name="prayer_enable_permissions">Enable Permissions</string>
+    <string name="prayer_missing_notif">Notifications</string>
+    <string name="prayer_missing_exact">Exact Alarms</string>
+    <string name="prayer_missing_fullscreen">Lock Screen</string>
+    <string name="prayer_missing_overlay">Display Over Apps</string>
+    <string name="prayer_missing_battery">Battery Exemption</string>
+
+    <!-- Log row labels -->
+    <string name="settings_log_refresh">Refresh</string>
+    <string name="settings_log_waiting">Pending</string>
+    <string name="settings_log_kind_test">Test</string>
+    <string name="settings_log_kind_real">Real</string>
+    <string name="settings_log_times">Scheduled: %1$s • Fired: %2$s</string>
+    <string name="settings_log_error_prefix">Error: %1$s</string>
+    <string name="settings_log_empty_hint">No records yet — tap Test All Adhans (every 2 min) or Real Adhan (5s) to inspect schedule, trigger time, and audio status.</string>
+
+    <!-- Muezzin display names -->
+    <string name="muezzin_system_alarm">Default Phone Alarm Tone</string>
+    <string name="muezzin_alafasy">Mishary Rashid Alafasy</string>
+    <string name="muezzin_makkah">Al-Masjid al-Haram (Makkah)</string>
+    <string name="muezzin_madinah">Al-Masjid an-Nabawi (Madinah)</string>
+    <string name="muezzin_abdulbasit">Abdul Basit Abdus Samad</string>
+    <string name="muezzin_aqsa">Al-Aqsa Mosque (Jerusalem)</string>
+    <string name="muezzin_mukhtar">Mukhtar Hajj Sliman</string>
 </resources>

@@ -132,7 +132,7 @@ fun PermissionsOnboardingDialog(
                 PermissionRowItem(
                     icon = Icons.Rounded.PhoneAndroid,
                     title = "التشغيل التلقائي (${PermissionHelper.manufacturerDisplayName()})",
-                    subtitle = PermissionHelper.oemCompatibilityHint(),
+                    subtitle = androidx.compose.ui.res.stringResource(PermissionHelper.oemCompatibilityHintRes()),
                     granted = false,
                     buttonLabel = "فتح",
                     testTag = "perm_dialog_autostart_btn",

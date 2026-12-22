@@ -27,7 +27,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="زاد المسلم • طرابلس"
+                android:text="@string/widget_city_placeholder"
                 android:textColor="#D1FAE5"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -38,7 +38,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="التقويم الهجري"
+                android:text="@string/widget_hijri_placeholder"
                 android:textColor="#B3FFFFFF"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -69,7 +69,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="الصلاة القادمة: الفجر"
+            android:text="@string/widget_next_prayer_placeholder"
             android:textColor="#FDE68A"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -78,7 +78,7 @@
             android:id="@+id/widget_next_prayer_time"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="--:--"
+            android:text="@string/widget_time_placeholder"
             android:textColor="#FFFFFF"
             android:textSize="15sp"
             android:textStyle="bold" />
@@ -92,7 +92,7 @@
         android:layout_marginTop="6dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="الفجر --:--  •  الظهر --:--  •  العصر --:--  •  المغرب --:--  •  العشاء --:--"
+        android:text="@string/widget_prayers_strip_placeholder"
         android:textColor="#CCFFFFFF"
         android:textSize="10.5sp" />
 

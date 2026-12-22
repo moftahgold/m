@@ -5,9 +5,17 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 object AdhanDiagnosticsMigrations {
-    val ALL: Array<Migration> = emptyArray()
+    val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `adhan_logs` ADD COLUMN `statusCode` TEXT DEFAULT NULL")
+            db.execSQL("ALTER TABLE `adhan_logs` ADD COLUMN `statusArgs` TEXT DEFAULT NULL")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
 }
 
 @Database(
@@ -16,7 +24,7 @@ object AdhanDiagnosticsMigrations {
         DiagnosticKvEntity::class,
         DiagnosticTestStateEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class AdhanDiagnosticsDatabase : RoomDatabase() {

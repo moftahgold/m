@@ -36,7 +36,7 @@ object PermissionHelper {
             context.getString(R.string.adhan_channel_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "تنبيهات الأذان الكاملة عند دخول وقت الصلاة"
+            description = context.getString(R.string.channel_desc_adhan)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             enableVibration(true)
             setBypassDnd(true)
@@ -55,7 +55,7 @@ object PermissionHelper {
             context.getString(R.string.adhan_fallback_channel_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "صوت تنبيه احتياطي للأذان عند تقييد التشغيل في الخلفية"
+            description = context.getString(R.string.channel_desc_adhan_fallback)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             enableVibration(true)
             setBypassDnd(true)
@@ -69,7 +69,7 @@ object PermissionHelper {
             context.getString(R.string.adhkar_reminders_channel_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "تذكيرات أذكار الصباح والمساء وسورة الكهف"
+            description = context.getString(R.string.channel_desc_adhkar)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             enableVibration(true)
         }
@@ -79,7 +79,7 @@ object PermissionHelper {
             context.getString(R.string.bubble_fgs_channel_name),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "إبقاء فقاعة تذكير الأذكار العائمة نشطة حتى يفتحها المستخدم"
+            description = context.getString(R.string.channel_desc_bubble)
             setShowBadge(false)
         }
 
@@ -88,7 +88,7 @@ object PermissionHelper {
             context.getString(R.string.permissions_guide_channel_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "خطوات تفعيل صلاحيات الأذان والفقاعة العائمة والموقع"
+            description = context.getString(R.string.channel_desc_guide)
             enableVibration(true)
         }
 
@@ -168,33 +168,63 @@ object PermissionHelper {
         return if (m.isBlank()) "Android" else m.replaceFirstChar { it.uppercase() }
     }
 
-    fun oemCompatibilityHint(): String {
+    @androidx.annotation.StringRes
+    fun oemCompatibilityHintRes(): Int {
         val m = Build.MANUFACTURER.orEmpty().lowercase()
         return when {
-            m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") ->
+            m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") -> R.string.oem_hint_xiaomi
+            m.contains("huawei") || m.contains("honor") -> R.string.oem_hint_huawei
+            m.contains("oppo") || m.contains("realme") || m.contains("oneplus") -> R.string.oem_hint_oppo
+            m.contains("vivo") || m.contains("iqoo") -> R.string.oem_hint_vivo
+            m.contains("samsung") -> R.string.oem_hint_samsung
+            m.contains("tecno") || m.contains("infinix") || m.contains("itel") -> R.string.oem_hint_transsion
+            else -> R.string.oem_hint_generic
+        }
+    }
+
+    fun oemCompatibilityHint(context: Context? = null): String =
+        context?.getString(oemCompatibilityHintRes()) ?: when (oemCompatibilityHintRes()) {
+            R.string.oem_hint_xiaomi ->
                 "أجهزة شاومي (MIUI / HyperOS): لضمان الأذان والفقاعات، فعّل 1) التشغيل التلقائي 2) البطارية: لا توجد قيود 3) أذونات أخرى: العرض على شاشة القفل + النوافذ المنبثقة أثناء التشغيل بالخلفية."
-            m.contains("huawei") || m.contains("honor") ->
+            R.string.oem_hint_huawei ->
                 "أجهزة هواوي وهونر: أوقف «إدارة التطبيقات تلقائياً» في إعدادات البطارية، وفعّل التشغيل في الخلفية والتشغيل التلقائي."
-            m.contains("oppo") || m.contains("realme") || m.contains("oneplus") ->
+            R.string.oem_hint_oppo ->
                 "أجهزة أوبو وريلمي وون بلس: فعّل «السماح بالنشاط في الخلفية» و«التشغيل التلقائي» من إدارة البطارية."
-            m.contains("vivo") || m.contains("iqoo") ->
+            R.string.oem_hint_vivo ->
                 "أجهزة فيفو: فعّل «استهلاك الطاقة العالي في الخلفية» والتشغيل التلقائي لضمان ظهور الأذان."
-            m.contains("samsung") ->
+            R.string.oem_hint_samsung ->
                 "أجهزة سامسونج (One UI): أضف التطبيق إلى «التطبيقات غير الموضوعة في وضع السكون» واختر «غير مقيد» للبطارية."
-            m.contains("tecno") || m.contains("infinix") || m.contains("itel") ->
+            R.string.oem_hint_transsion ->
                 "أجهزة تكنو وإنفنكس: فعّل «التشغيل التلقائي» واستثنِ التطبيق من توفير البطارية."
             else ->
                 "لضمان عمل الأذان والفقاعات بدقة على جميع الإصدارات، فعّل الإشعارات والمنبهات الدقيقة واستثنِ التطبيق من تحسينات البطارية."
         }
+
+    @androidx.annotation.StringRes
+    fun nextCriticalPermissionLabelRes(audit: PermissionAuditState, adhkarBubbleEnabled: Boolean): Int? = when {
+        !audit.notificationsGranted -> R.string.perm_next_notifications
+        !audit.exactAlarmGranted -> R.string.perm_next_exact_alarm
+        !audit.fullScreenIntentGranted -> R.string.perm_next_fullscreen
+        !audit.batteryOptimizationExempt -> R.string.perm_next_battery
+        adhkarBubbleEnabled && !audit.overlayGranted -> R.string.perm_next_overlay
+        else -> null
     }
 
-    fun nextCriticalPermissionLabel(audit: PermissionAuditState, adhkarBubbleEnabled: Boolean): String? = when {
-        !audit.notificationsGranted -> "تفعيل الإشعارات الآن"
-        !audit.exactAlarmGranted -> "تفعيل المنبهات الدقيقة الآن"
-        !audit.fullScreenIntentGranted -> "تفعيل شاشة القفل الآن"
-        !audit.batteryOptimizationExempt -> "استثناء البطارية (لا توجد قيود)"
-        adhkarBubbleEnabled && !audit.overlayGranted -> "تفعيل الظهور فوق التطبيقات"
-        else -> null
+    fun nextCriticalPermissionLabel(
+        audit: PermissionAuditState,
+        adhkarBubbleEnabled: Boolean,
+        context: Context? = null
+    ): String? {
+        val resId = nextCriticalPermissionLabelRes(audit, adhkarBubbleEnabled) ?: return null
+        if (context != null) return context.getString(resId)
+        return when (resId) {
+            R.string.perm_next_notifications -> "تفعيل الإشعارات الآن"
+            R.string.perm_next_exact_alarm -> "تفعيل المنبهات الدقيقة الآن"
+            R.string.perm_next_fullscreen -> "تفعيل شاشة القفل الآن"
+            R.string.perm_next_battery -> "استثناء البطارية (لا توجد قيود)"
+            R.string.perm_next_overlay -> "تفعيل الظهور فوق التطبيقات"
+            else -> null
+        }
     }
 
     fun overlaySettingsIntent(context: Context): Intent {
@@ -488,11 +518,11 @@ object PermissionHelper {
             )
             val n = NotificationCompat.Builder(context, CHANNEL_PERMISSIONS_GUIDE)
                 .setSmallIcon(R.drawable.ic_stat_mosque)
-                .setContentTitle("تفعيل فقاعة الأذكار العائمة")
-                .setContentText("اضغط هنا للسماح بالظهور فوق التطبيقات الأخرى")
+                .setContentTitle(context.getString(R.string.perm_guide_overlay_title))
+                .setContentText(context.getString(R.string.perm_guide_overlay_text))
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(
-                        "لإظهار فقاعة أذكار الصباح والمساء فوق شاشة الهاتف: اضغط على هذا الإشعار، ثم ابحث عن «زاد المسلم» وفعّل خيار «السماح بالعرض فوق التطبيقات الأخرى»."
+                        context.getString(R.string.perm_guide_overlay_big)
                     )
                 )
                 .setContentIntent(pi)
@@ -511,11 +541,11 @@ object PermissionHelper {
             )
             val n = NotificationCompat.Builder(context, CHANNEL_PERMISSIONS_GUIDE)
                 .setSmallIcon(R.drawable.ic_stat_mosque)
-                .setContentTitle("تفعيل منبه الأذان الدقيق")
-                .setContentText("اضغط هنا للسماح بضبط المنبهات في وقت الصلاة تماماً")
+                .setContentTitle(context.getString(R.string.perm_guide_exact_title))
+                .setContentText(context.getString(R.string.perm_guide_exact_text))
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(
-                        "لضمان رفع الأذان في الثانية الدقيقة لدخول وقت الصلاة: اضغط على هذا الإشعار وفعّل «السماح بضبط المنبهات والتذكيرات»."
+                        context.getString(R.string.perm_guide_exact_big)
                     )
                 )
                 .setContentIntent(pi)
@@ -534,11 +564,11 @@ object PermissionHelper {
             )
             val n = NotificationCompat.Builder(context, CHANNEL_PERMISSIONS_GUIDE)
                 .setSmallIcon(R.drawable.ic_stat_mosque)
-                .setContentTitle("تفعيل نافذة الأذان بملء الشاشة")
-                .setContentText("اضغط هنا للسماح بفتح شاشة الأذان على شاشة القفل")
+                .setContentTitle(context.getString(R.string.perm_guide_fullscreen_title))
+                .setContentText(context.getString(R.string.perm_guide_fullscreen_text))
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(
-                        "لتظهر نافذة الأذان كاملة عند دخول وقت الصلاة حتى لو كان الهاتف مقفلاً: اضغط على هذا الإشعار وفعّل «إشعارات ملء الشاشة»."
+                        context.getString(R.string.perm_guide_fullscreen_big)
                     )
                 )
                 .setContentIntent(pi)
@@ -557,11 +587,11 @@ object PermissionHelper {
             )
             val n = NotificationCompat.Builder(context, CHANNEL_PERMISSIONS_GUIDE)
                 .setSmallIcon(R.drawable.ic_stat_mosque)
-                .setContentTitle("تفعيل صلاحية الموقع للقبلة والمواقيت")
-                .setContentText("اضغط هنا لتفعيل الموقع من إعدادات التطبيق")
+                .setContentTitle(context.getString(R.string.perm_guide_location_title))
+                .setContentText(context.getString(R.string.perm_guide_location_text))
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(
-                        "لحساب زاوية القبلة بدقة ومواقيت الصلاة لمدينتك تلقائياً: اضغط على هذا الإشعار -> الأذونات -> الموقع -> السماح أثناء استخدام التطبيق."
+                        context.getString(R.string.perm_guide_location_big)
                     )
                 )
                 .setContentIntent(pi)

@@ -1,7 +1,7 @@
 package ly.zadalmuslim.app
 
-import android.app.Activity
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -85,58 +85,120 @@ import ly.zadalmuslim.app.ui.screens.QiblaScreen
 import ly.zadalmuslim.app.ui.screens.SettingsScreen
 import ly.zadalmuslim.app.ui.screens.TasbihScreen
 import ly.zadalmuslim.app.ui.theme.NusukTheme
+import ly.zadalmuslim.app.viewmodel.MosquesViewModel
+import ly.zadalmuslim.app.viewmodel.NusukUiState
 import ly.zadalmuslim.app.viewmodel.NusukViewModel
+import ly.zadalmuslim.app.viewmodel.PrayerViewModel
+import ly.zadalmuslim.app.viewmodel.QiblaViewModel
+import ly.zadalmuslim.app.viewmodel.QuranViewModel
+import ly.zadalmuslim.app.viewmodel.SettingsViewModel
+import ly.zadalmuslim.app.viewmodel.TasbihViewModel
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: NusukViewModel by viewModels {
-        (application as ZadApplication).container.nusukViewModelFactory(application)
+    private val appContainer get() = (application as ZadApplication).container
+
+    private val navViewModel: NusukViewModel by viewModels {
+        appContainer.nusukViewModelFactory(application, createDelegates = false)
     }
+    private val prayerViewModel: PrayerViewModel by viewModels { appContainer.prayerViewModelFactory() }
+    private val quranViewModel: QuranViewModel by viewModels { appContainer.quranViewModelFactory() }
+    private val settingsViewModel: SettingsViewModel by viewModels { appContainer.settingsViewModelFactory() }
+    private val qiblaViewModel: QiblaViewModel by viewModels { appContainer.qiblaViewModelFactory() }
+    private val mosquesViewModel: MosquesViewModel by viewModels { appContainer.mosquesViewModelFactory() }
+    private val tasbihViewModel: TasbihViewModel by viewModels { appContainer.tasbihViewModelFactory() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        viewModel.handleIncomingAdhkarIntent(intent?.getStringExtra(EXTRA_OPEN_ADHKAR))
-        viewModel.handleIncomingMushafIntent(intent?.getIntExtra(EXTRA_OPEN_MUSHAF_PAGE, -1) ?: -1)
+        dispatchIncomingIntent(intent)
 
         setContent {
-            val state by viewModel.uiState.collectAsStateWithLifecycle()
-            val preset = AppThemePreset.fromId(state.settings.themePresetId)
-            val pattern = IslamicPatternStyle.fromId(state.settings.patternStyleId)
+            val navState by navViewModel.navState.collectAsStateWithLifecycle()
+            val settingsSnapshot by appContainer.settingsRepository.settings.collectAsStateWithLifecycle()
+            val prayerState by prayerViewModel.uiState.collectAsStateWithLifecycle()
+            val quranState by quranViewModel.uiState.collectAsStateWithLifecycle()
+            val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
+            val qiblaState by qiblaViewModel.uiState.collectAsStateWithLifecycle()
+            val mosquesState by mosquesViewModel.uiState.collectAsStateWithLifecycle()
+            val tasbihState by tasbihViewModel.uiState.collectAsStateWithLifecycle()
+
+            val state = remember(
+                navState,
+                settingsSnapshot,
+                prayerState,
+                quranState,
+                settingsState,
+                qiblaState,
+                mosquesState,
+                tasbihState
+            ) {
+                NusukUiState.combine(
+                    currentTab = navState.currentTab,
+                    isMushafFullscreen = navState.isMushafFullscreen,
+                    showTasbihStandalone = navState.showTasbihStandalone,
+                    settings = settingsSnapshot,
+                    prayer = prayerState,
+                    quran = quranState,
+                    settingsUi = settingsState,
+                    qibla = qiblaState,
+                    mosques = mosquesState,
+                    tasbih = tasbihState,
+                    snackbarMessage = navState.snackbarMessage
+                )
+            }
+
+            val preset = AppThemePreset.fromId(settingsSnapshot.themePresetId)
+            val pattern = IslamicPatternStyle.fromId(settingsSnapshot.patternStyleId)
             val context = LocalContext.current
             val lifecycleOwner = LocalLifecycleOwner.current
             val snackbarHostState = remember { SnackbarHostState() }
+
+            LaunchedEffect(navState.pendingAdhkarCategory) {
+                val category = navState.pendingAdhkarCategory ?: return@LaunchedEffect
+                tasbihViewModel.selectAdhkarCategory(category)
+                navViewModel.consumePendingAdhkarCategory()
+            }
+
+            LaunchedEffect(mosquesState.permissionRequestTrigger) {
+                if (mosquesState.permissionRequestTrigger > 0) {
+                    settingsViewModel.openPermissionsDialog()
+                }
+            }
 
             val locationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions()
             ) { grants ->
                 val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                     grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-                viewModel.onLocationPermissionResult(granted)
+                mosquesViewModel.onLocationPermissionResult(granted)
             }
 
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) {
-                viewModel.refreshPermissionAudit()
+                settingsViewModel.refreshPermissionAudit()
+                prayerViewModel.updateAlarmDiagnostics()
             }
 
             // Permissions are requested strictly on demand when the user uses Location,
             // enables Adhan/notifications, Adhkar bubble overlay, or full-screen Adhan.
 
-            // Refresh permissions audit & compass state on resume/pause
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
                         Lifecycle.Event.ON_RESUME -> {
-                            viewModel.refreshPermissionAudit()
-                            viewModel.restorePendingAdhkarBubbleIfNeeded()
-                            if (viewModel.uiState.value.currentTab == NusukTab.QIBLA) {
-                                viewModel.setCompassActive(true)
+                            settingsViewModel.refreshPermissionAudit()
+                            prayerViewModel.updateAlarmDiagnostics()
+                            navViewModel.restorePendingAdhkarBubbleIfNeeded()
+                            if (navViewModel.navState.value.currentTab == NusukTab.QIBLA &&
+                                !navViewModel.navState.value.showTasbihStandalone
+                            ) {
+                                qiblaViewModel.setCompassActive(true)
                             }
                         }
                         Lifecycle.Event.ON_PAUSE -> {
-                            viewModel.setCompassActive(false)
+                            qiblaViewModel.setCompassActive(false)
                         }
                         else -> Unit
                     }
@@ -145,16 +207,32 @@ class MainActivity : ComponentActivity() {
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
+            LaunchedEffect(navState.currentTab, navState.showTasbihStandalone) {
+                val active = navState.currentTab == NusukTab.QIBLA && !navState.showTasbihStandalone
+                qiblaViewModel.setCompassActive(active)
+            }
+
+            val clearAllSnackbars: () -> Unit = {
+                navViewModel.clearSnackbar()
+                prayerViewModel.clearSnackbar()
+                quranViewModel.clearSnackbar()
+                settingsViewModel.clearSnackbar()
+                mosquesViewModel.clearSnackbar()
+                tasbihViewModel.clearSnackbar()
+            }
+
             LaunchedEffect(state.snackbarMessage) {
                 val msg = state.snackbarMessage
                 if (!msg.isNullOrBlank()) {
                     snackbarHostState.showSnackbar(msg)
-                    viewModel.clearSnackbar()
+                    clearAllSnackbars()
                 }
             }
 
-            val isImmersiveMushaf = state.currentTab == NusukTab.MUSHAF && state.isMushafFullscreen && !state.showTasbihStandalone
-            val hideBottomBar = isImmersiveMushaf || state.showTasbihStandalone
+            val isImmersiveMushaf = navState.currentTab == NusukTab.MUSHAF &&
+                navState.isMushafFullscreen &&
+                !navState.showTasbihStandalone
+            val hideBottomBar = isImmersiveMushaf || navState.showTasbihStandalone
             val view = LocalView.current
 
             DisposableEffect(isImmersiveMushaf, view) {
@@ -177,20 +255,32 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            BackHandler(enabled = state.currentTab != NusukTab.PRAYER && !isImmersiveMushaf && !state.showTasbihStandalone) {
-                viewModel.selectTab(NusukTab.PRAYER)
+            BackHandler(
+                enabled = navState.currentTab != NusukTab.PRAYER &&
+                    !isImmersiveMushaf &&
+                    !navState.showTasbihStandalone
+            ) {
+                navViewModel.selectTab(NusukTab.PRAYER)
             }
 
             BackHandler(enabled = isImmersiveMushaf) {
-                viewModel.setMushafFullscreen(false)
+                navViewModel.setMushafFullscreen(false)
             }
 
-            BackHandler(enabled = state.showTasbihStandalone) {
-                viewModel.closeTasbihScreen()
+            BackHandler(enabled = navState.showTasbihStandalone) {
+                navViewModel.closeTasbihScreen()
             }
+
+            val openMushafPage: (Int) -> Unit = { page ->
+                if (page in 1..604) {
+                    quranViewModel.goToMushafPage(page)
+                    navViewModel.selectTab(NusukTab.MUSHAF)
+                }
+            }
+            val openSurahAlKahf: () -> Unit = { openMushafPage(293) }
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                NusukTheme(preset = preset, darkTheme = state.settings.isDarkMode) {
+                NusukTheme(preset = preset, darkTheme = settingsSnapshot.isDarkMode) {
                     Scaffold(
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         snackbarHost = {
@@ -209,7 +299,7 @@ class MainActivity : ComponentActivity() {
                             IslamicPatternCanvas(
                                 style = pattern,
                                 color = MaterialTheme.colorScheme.primary,
-                                alpha = if (state.settings.isDarkMode) 0.06f else 0.045f,
+                                alpha = if (settingsSnapshot.isDarkMode) 0.06f else 0.045f,
                                 modifier = Modifier.fillMaxSize()
                             )
 
@@ -217,205 +307,209 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .then(if (isImmersiveMushaf) Modifier else Modifier.statusBarsPadding())
-                                    .then(if (state.showTasbihStandalone) Modifier.navigationBarsPadding() else Modifier)
+                                    .then(if (navState.showTasbihStandalone) Modifier.navigationBarsPadding() else Modifier)
                             ) {
-                                if (state.showTasbihStandalone) {
+                                if (navState.showTasbihStandalone) {
                                     TasbihScreen(
                                         state = state,
-                                        onBack = viewModel::closeTasbihScreen,
-                                        onIncrement = viewModel::incrementTasbih,
-                                        onDecrement = viewModel::decrementTasbih,
-                                        onResetCurrent = viewModel::resetTasbih,
-                                        onResetTotal = viewModel::resetTasbihTotal,
-                                        onSelectPhrase = viewModel::selectTasbihPhrase,
-                                        onSelectTarget = viewModel::setTasbihTarget,
-                                        onToggleVibrateOnTap = viewModel::setTasbihVibrateOnTap,
-                                        onToggleVibrateOnTarget = viewModel::setTasbihVibrateOnTarget
+                                        onBack = navViewModel::closeTasbihScreen,
+                                        onIncrement = tasbihViewModel::incrementTasbih,
+                                        onDecrement = tasbihViewModel::decrementTasbih,
+                                        onResetCurrent = tasbihViewModel::resetTasbih,
+                                        onResetTotal = tasbihViewModel::resetTasbihTotal,
+                                        onSelectPhrase = tasbihViewModel::selectTasbihPhrase,
+                                        onSelectTarget = tasbihViewModel::setTasbihTarget,
+                                        onToggleVibrateOnTap = tasbihViewModel::setTasbihVibrateOnTap,
+                                        onToggleVibrateOnTarget = tasbihViewModel::setTasbihVibrateOnTarget
                                     )
                                 } else {
-                                Crossfade(
-                                    targetState = state.currentTab,
-                                    label = "main_tab_crossfade"
-                                ) { tab ->
-                                    when (tab) {
-                                        NusukTab.PRAYER -> PrayerScreen(
-                                            state = state,
-                                            onSelectCity = viewModel::selectCity,
-                                            onSearchLocationQuery = viewModel::updateLocationSearchQuery,
-                                            onSelectCustomLocation = viewModel::selectCustomLocation,
-                                            onRequestGps = {
-                                                if (!state.permissionAudit.locationGranted) {
-                                                    locationPermissionLauncher.launch(
-                                                        arrayOf(
-                                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                    Crossfade(
+                                        targetState = navState.currentTab,
+                                        label = "main_tab_crossfade"
+                                    ) { tab ->
+                                        when (tab) {
+                                            NusukTab.PRAYER -> PrayerScreen(
+                                                state = state,
+                                                onSelectCity = mosquesViewModel::selectCity,
+                                                onSearchLocationQuery = mosquesViewModel::updateLocationSearchQuery,
+                                                onSelectCustomLocation = mosquesViewModel::selectCustomLocation,
+                                                onRequestGps = {
+                                                    if (!settingsState.permissionAudit.locationGranted) {
+                                                        locationPermissionLauncher.launch(
+                                                            arrayOf(
+                                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                                Manifest.permission.ACCESS_COARSE_LOCATION
+                                                            )
                                                         )
-                                                    )
-                                                } else {
-                                                    viewModel.requestGpsLocation()
-                                                }
-                                            },
-                                            onToggleTimeFormat = viewModel::toggle24HourFormat,
-                                            onRefresh = viewModel::refreshPrayerTimes,
-                                            onToggleAdhanPreview = { viewModel.toggleMuezzinPreview() },
-                                            onToggleMuezzinPreview = { id -> viewModel.toggleMuezzinPreview(id) },
-                                            onStopAdhanPreview = viewModel::stopMuezzinPreview,
-                                            onSelectMuezzin = viewModel::selectMuezzin,
-                                            onTogglePrayerAdhan = viewModel::setPrayerAdhanEnabled,
-                                            onOpenSurahAlKahf = viewModel::openSurahAlKahf,
-                                            onOpenMushafPage = viewModel::handleIncomingMushafIntent,
-                                            onOpenKhatmah = { viewModel.selectTab(NusukTab.MUSHAF) },
-                                            onOpenTasbih = viewModel::openTasbihScreen,
-                                            onOpenPermissionsDialog = viewModel::openPermissionsDialog,
-                                            onFixNextMissingPermission = {
-                                                val audit = state.permissionAudit
-                                                when {
-                                                    !audit.notificationsGranted -> {
-                                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                                        } else {
-                                                            PermissionHelper.openAppNotificationSettings(context)
-                                                        }
+                                                    } else {
+                                                        mosquesViewModel.requestGpsLocation()
                                                     }
-                                                    !audit.exactAlarmGranted -> PermissionHelper.openExactAlarmSettings(context)
-                                                    !audit.fullScreenIntentGranted -> PermissionHelper.openFullScreenIntentSettings(context)
-                                                    !audit.batteryOptimizationExempt -> PermissionHelper.openBatteryOptimizationSettings(context)
-                                                    state.settings.adhkarBubbleEnabled && !audit.overlayGranted -> PermissionHelper.openOverlaySettings(context)
-                                                    else -> viewModel.openPermissionsDialog()
-                                                }
-                                            },
-                                            onOpenAlarmDiagnostics = { viewModel.selectTab(NusukTab.SETTINGS) }
-                                        )
+                                                },
+                                                onToggleTimeFormat = settingsViewModel::toggle24HourFormat,
+                                                onRefresh = prayerViewModel::refreshPrayerTimes,
+                                                onToggleAdhanPreview = { settingsViewModel.toggleMuezzinPreview() },
+                                                onToggleMuezzinPreview = { id -> settingsViewModel.toggleMuezzinPreview(id) },
+                                                onStopAdhanPreview = settingsViewModel::stopMuezzinPreview,
+                                                onSelectMuezzin = settingsViewModel::selectMuezzin,
+                                                onTogglePrayerAdhan = prayerViewModel::setPrayerAdhanEnabled,
+                                                onOpenSurahAlKahf = openSurahAlKahf,
+                                                onOpenMushafPage = openMushafPage,
+                                                onOpenKhatmah = { navViewModel.selectTab(NusukTab.MUSHAF) },
+                                                onOpenTasbih = navViewModel::openTasbihScreen,
+                                                onOpenPermissionsDialog = settingsViewModel::openPermissionsDialog,
+                                                onFixNextMissingPermission = {
+                                                    val audit = settingsState.permissionAudit
+                                                    when {
+                                                        !audit.notificationsGranted -> {
+                                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                            } else {
+                                                                PermissionHelper.openAppNotificationSettings(context)
+                                                            }
+                                                        }
+                                                        !audit.exactAlarmGranted -> PermissionHelper.openExactAlarmSettings(context)
+                                                        !audit.fullScreenIntentGranted -> PermissionHelper.openFullScreenIntentSettings(context)
+                                                        !audit.batteryOptimizationExempt -> PermissionHelper.openBatteryOptimizationSettings(context)
+                                                        settingsSnapshot.adhkarBubbleEnabled && !audit.overlayGranted ->
+                                                            PermissionHelper.openOverlaySettings(context)
+                                                        else -> settingsViewModel.openPermissionsDialog()
+                                                    }
+                                                },
+                                                onOpenAlarmDiagnostics = { navViewModel.selectTab(NusukTab.SETTINGS) }
+                                            )
 
-                                        NusukTab.MUSHAF -> MushafScreen(
-                                            state = state,
-                                            onGoToPage = viewModel::goToMushafPage,
-                                            onSaveBookmark = viewModel::saveBookmarkCurrentPage,
-                                            onGoToBookmark = viewModel::goToBookmarkedPage,
-                                            onSearchQueryChange = viewModel::updateSurahSearch,
-                                            onTogglePageAudio = viewModel::togglePageAudioPlayback,
-                                            onMarkPageRead = viewModel::markCurrentMushafPageRead,
-                                            onSetKhatmahTargetDays = viewModel::setKhatmahTargetDays,
-                                            onResetKhatmah = viewModel::resetKhatmahProgress,
-                                            onToggleFullscreen = viewModel::toggleMushafFullscreen,
-                                            onOpenSurahInReader = viewModel::openSurahInReader,
-                                            onSaveReaderProgress = viewModel::saveReaderProgress,
-                                            onToggleAyahBookmark = viewModel::toggleAyahBookmark,
-                                            onDeleteAyahBookmark = viewModel::removeBookmarkById,
-                                            onSetQuranFontSize = viewModel::setQuranFontSize,
-                                            onSetQuranFontFamily = viewModel::setQuranFontFamily,
-                                            onToggleSurahRecitation = viewModel::toggleSurahRecitation,
-                                            onDownloadSurahRecitation = viewModel::downloadSurahRecitation,
-                                            onPauseSurahRecitationDownload = viewModel::pauseSurahRecitationDownload,
-                                            onDeleteSurahRecitation = viewModel::deleteSurahRecitation,
-                                            onDeleteAllSurahRecitations = viewModel::deleteAllSurahRecitations,
-                                            onSetShowMushafStorage = viewModel::setShowMushafStorage
-                                        )
+                                            NusukTab.MUSHAF -> MushafScreen(
+                                                state = state,
+                                                onGoToPage = quranViewModel::goToMushafPage,
+                                                onSaveBookmark = quranViewModel::saveBookmarkCurrentPage,
+                                                onGoToBookmark = quranViewModel::goToBookmarkedPage,
+                                                onSearchQueryChange = quranViewModel::updateSurahSearch,
+                                                onTogglePageAudio = quranViewModel::togglePageAudioPlayback,
+                                                onMarkPageRead = quranViewModel::markCurrentMushafPageRead,
+                                                onSetKhatmahTargetDays = quranViewModel::setKhatmahTargetDays,
+                                                onResetKhatmah = quranViewModel::resetKhatmahProgress,
+                                                onToggleFullscreen = navViewModel::toggleMushafFullscreen,
+                                                onOpenSurahInReader = quranViewModel::openSurahInReader,
+                                                onSaveReaderProgress = quranViewModel::saveReaderProgress,
+                                                onToggleAyahBookmark = quranViewModel::toggleAyahBookmark,
+                                                onDeleteAyahBookmark = quranViewModel::removeBookmarkById,
+                                                onSetQuranFontSize = quranViewModel::setQuranFontSize,
+                                                onSetQuranFontFamily = quranViewModel::setQuranFontFamily,
+                                                onToggleSurahRecitation = quranViewModel::toggleSurahRecitation,
+                                                onDownloadSurahRecitation = quranViewModel::downloadSurahRecitation,
+                                                onPauseSurahRecitationDownload = quranViewModel::pauseSurahRecitationDownload,
+                                                onDeleteSurahRecitation = quranViewModel::deleteSurahRecitation,
+                                                onDeleteAllSurahRecitations = quranViewModel::deleteAllSurahRecitations,
+                                                onSetShowMushafStorage = quranViewModel::setShowMushafStorage
+                                            )
 
-                                        NusukTab.QIBLA -> QiblaScreen(
-                                            state = state,
-                                            onRefreshGps = {
-                                                if (!state.permissionAudit.locationGranted) {
-                                                    locationPermissionLauncher.launch(
-                                                        arrayOf(
-                                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                            NusukTab.QIBLA -> QiblaScreen(
+                                                state = state,
+                                                onRefreshGps = {
+                                                    if (!settingsState.permissionAudit.locationGranted) {
+                                                        locationPermissionLauncher.launch(
+                                                            arrayOf(
+                                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                                Manifest.permission.ACCESS_COARSE_LOCATION
+                                                            )
                                                         )
-                                                    )
-                                                } else {
-                                                    viewModel.requestGpsLocation()
-                                                }
-                                            },
-                                            onSelectCity = viewModel::selectCity,
-                                            onSearchLocationQuery = viewModel::updateLocationSearchQuery,
-                                            onSelectCustomLocation = viewModel::selectCustomLocation,
-                                            onSelectMosqueRadius = viewModel::setMosqueSearchRadius,
-                                            onRefreshMosques = viewModel::searchNearbyMosques,
-                                            onClearSavedLocation = viewModel::clearSavedLocation,
-                                            onUseSavedLocation = viewModel::useSavedLocationForQibla
-                                        )
+                                                    } else {
+                                                        mosquesViewModel.requestGpsLocation()
+                                                    }
+                                                },
+                                                onSelectCity = mosquesViewModel::selectCity,
+                                                onSearchLocationQuery = mosquesViewModel::updateLocationSearchQuery,
+                                                onSelectCustomLocation = mosquesViewModel::selectCustomLocation,
+                                                onSelectMosqueRadius = mosquesViewModel::setMosqueSearchRadius,
+                                                onRefreshMosques = mosquesViewModel::searchNearbyMosques,
+                                                onClearSavedLocation = mosquesViewModel::clearSavedLocation,
+                                                onUseSavedLocation = mosquesViewModel::useSavedLocationForQibla
+                                            )
 
-                                        NusukTab.ADHKAR -> AdhkarScreen(
-                                            state = state,
-                                            onSelectCategory = viewModel::selectAdhkarCategory,
-                                            onDecrementDhikr = viewModel::decrementDhikr,
-                                            onResetCategory = viewModel::resetAdhkarCategory,
-                                            onIncrementTasbih = viewModel::incrementTasbih,
-                                            onDecrementTasbih = viewModel::decrementTasbih,
-                                            onResetTasbih = viewModel::resetTasbih,
-                                            onResetTasbihTotal = viewModel::resetTasbihTotal,
-                                            onSelectTasbihPhrase = viewModel::selectTasbihPhrase,
-                                            onSelectTasbihTarget = viewModel::setTasbihTarget,
-                                            onToggleTasbihVibrateTap = viewModel::setTasbihVibrateOnTap,
-                                            onToggleTasbihVibrateTarget = viewModel::setTasbihVibrateOnTarget,
-                                            onOpenSurahAlKahf = viewModel::openSurahAlKahf
-                                        )
+                                            NusukTab.ADHKAR -> AdhkarScreen(
+                                                state = state,
+                                                onSelectCategory = tasbihViewModel::selectAdhkarCategory,
+                                                onDecrementDhikr = tasbihViewModel::decrementDhikr,
+                                                onResetCategory = tasbihViewModel::resetAdhkarCategory,
+                                                onIncrementTasbih = tasbihViewModel::incrementTasbih,
+                                                onDecrementTasbih = tasbihViewModel::decrementTasbih,
+                                                onResetTasbih = tasbihViewModel::resetTasbih,
+                                                onResetTasbihTotal = tasbihViewModel::resetTasbihTotal,
+                                                onSelectTasbihPhrase = tasbihViewModel::selectTasbihPhrase,
+                                                onSelectTasbihTarget = tasbihViewModel::setTasbihTarget,
+                                                onToggleTasbihVibrateTap = tasbihViewModel::setTasbihVibrateOnTap,
+                                                onToggleTasbihVibrateTarget = tasbihViewModel::setTasbihVibrateOnTarget,
+                                                onOpenSurahAlKahf = openSurahAlKahf
+                                            )
 
-                                        NusukTab.SETTINGS -> SettingsScreen(
-                                            state = state,
-                                            onOpenPermissionsDialog = viewModel::openPermissionsDialog,
-                                            onSendPermissionGuides = viewModel::sendPermissionGuideNotificationsNow,
-                                            onTestOverlayBubble = viewModel::triggerFloatingBubbleTest,
-                                            onTestFullScreenAdhan = viewModel::launchFullScreenAdhanPreview,
-                                            onTestRealAdhan5s = viewModel::scheduleRealSystemAdhanTest5s,
-                                            onTestAllAdhans = viewModel::scheduleTestAllAdhans,
-                                            onTestAllAdhansWithRebootRestore = viewModel::scheduleTestAllAdhansWithRebootRestore,
-                                            onRefreshAdhanLogs = viewModel::refreshAdhanLogs,
-                                            onClearAdhanLogs = viewModel::clearAdhanLogs,
-                                            onTestRealBubble5s = { viewModel.scheduleRealSystemBubbleTest5s("morning") },
-                                            onSelectThemePreset = viewModel::selectThemePreset,
-                                            onSelectPatternStyle = viewModel::selectPatternStyle,
-                                            onSetDarkMode = viewModel::setDarkMode,
-                                            onSet24Hour = viewModel::set24HourFormat,
-                                            onSetAutoAdhan = { enabled ->
-                                                viewModel.setAutoAdhanEnabled(enabled)
-                                                if (enabled && !state.permissionAudit.notificationsGranted &&
-                                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                                                ) {
-                                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                                }
-                                            },
-                                            onSetPrayerAdhanEnabled = viewModel::setPrayerAdhanEnabled,
-                                            onSetPreReminderMinutes = viewModel::setPrayerPreReminderMinutes,
-                                            onSetFridayKahfReminder = viewModel::setFridayKahfReminderEnabled,
-                                            onSetAdhkarBubble = { enabled ->
-                                                viewModel.setAdhankrBubbleEnabled(enabled)
-                                                if (enabled && !state.permissionAudit.overlayGranted) {
-                                                    PermissionHelper.openOverlaySettings(context)
-                                                }
-                                            },
-                                            onSelectMuezzin = viewModel::selectMuezzin,
-                                            onToggleMuezzinPreview = { id -> viewModel.toggleMuezzinPreview(id) },
-                                            onSelectCalculationMethod = viewModel::selectCalculationMethod,
-                                            onSelectAsrSchool = viewModel::setAsrSchool,
-                                            onSetHijriOffsetDays = viewModel::setHijriOffsetDays,
-                                            onSelectMushafEdition = viewModel::selectMushafEdition,
-                                            onSelectQari = viewModel::selectQari,
-                                            onOpenBatteryOptimization = {
-                                                PermissionHelper.openBatteryOptimizationSettings(context)
-                                            },
-                                            onOpenOemAutoStart = {
-                                                PermissionHelper.openOemAutoStartSettings(context)
-                                            },
-                                            onOpenXiaomiPopupPermissions = {
-                                                PermissionHelper.openXiaomiBackgroundPopupPermissions(context)
-                                            },
-                                            onAdjustPrayerOffset = viewModel::adjustPrayerTimeOffset,
-                                            onResetSinglePrayerOffset = { key -> viewModel.setPrayerTimeOffset(key, 0) },
-                                            onResetAllPrayerOffsets = viewModel::resetAllPrayerOffsets,
-                                            onSetDownloadOnWifiOnly = viewModel::setDownloadOnWifiOnly,
-                                            onDownloadMuezzin = viewModel::downloadMuezzin,
-                                            onPauseMuezzinDownload = viewModel::pauseMuezzinDownload,
-                                            onRetryMuezzinDownload = viewModel::retryMuezzinDownload,
-                                            onDeleteMuezzinAudio = viewModel::deleteMuezzinAudio,
-                                            onDeleteAllMuezzinAudio = viewModel::deleteAllMuezzinAudio
-                                        )
+                                            NusukTab.SETTINGS -> SettingsScreen(
+                                                state = state,
+                                                onOpenPermissionsDialog = settingsViewModel::openPermissionsDialog,
+                                                onSendPermissionGuides = settingsViewModel::sendPermissionGuideNotificationsNow,
+                                                onTestOverlayBubble = prayerViewModel::triggerFloatingBubbleTest,
+                                                onTestFullScreenAdhan = {
+                                                    settingsViewModel.launchFullScreenAdhanPreview(prayerState.nextPrayerNameAr)
+                                                },
+                                                onTestRealAdhan5s = prayerViewModel::scheduleRealSystemAdhanTest5s,
+                                                onTestAllAdhans = { prayerViewModel.scheduleTestAllAdhans(enableRebootRestore = false) },
+                                                onTestAllAdhansWithRebootRestore = {
+                                                    prayerViewModel.scheduleTestAllAdhans(enableRebootRestore = true)
+                                                },
+                                                onRefreshAdhanLogs = prayerViewModel::updateAlarmDiagnostics,
+                                                onClearAdhanLogs = prayerViewModel::clearAdhanLogs,
+                                                onTestRealBubble5s = { prayerViewModel.scheduleRealSystemBubbleTest5s("morning") },
+                                                onSelectThemePreset = settingsViewModel::selectThemePreset,
+                                                onSelectPatternStyle = settingsViewModel::selectPatternStyle,
+                                                onSetDarkMode = settingsViewModel::setDarkMode,
+                                                onSet24Hour = settingsViewModel::set24HourFormat,
+                                                onSetAutoAdhan = { enabled ->
+                                                    prayerViewModel.setAutoAdhanEnabled(enabled)
+                                                    if (enabled && !settingsState.permissionAudit.notificationsGranted &&
+                                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                                                    ) {
+                                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                    }
+                                                },
+                                                onSetPrayerAdhanEnabled = prayerViewModel::setPrayerAdhanEnabled,
+                                                onSetPreReminderMinutes = prayerViewModel::setPrayerPreReminderMinutes,
+                                                onSetFridayKahfReminder = prayerViewModel::setFridayKahfReminderEnabled,
+                                                onSetAdhkarBubble = { enabled ->
+                                                    prayerViewModel.setAdhkarBubbleEnabled(enabled)
+                                                    if (enabled && !settingsState.permissionAudit.overlayGranted) {
+                                                        PermissionHelper.openOverlaySettings(context)
+                                                    }
+                                                },
+                                                onSelectMuezzin = settingsViewModel::selectMuezzin,
+                                                onToggleMuezzinPreview = { id -> settingsViewModel.toggleMuezzinPreview(id) },
+                                                onSelectCalculationMethod = prayerViewModel::selectCalculationMethod,
+                                                onSelectAsrSchool = prayerViewModel::setAsrSchool,
+                                                onSetHijriOffsetDays = prayerViewModel::setHijriOffsetDays,
+                                                onSelectMushafEdition = quranViewModel::selectMushafEdition,
+                                                onSelectQari = quranViewModel::selectQari,
+                                                onOpenBatteryOptimization = {
+                                                    PermissionHelper.openBatteryOptimizationSettings(context)
+                                                },
+                                                onOpenOemAutoStart = {
+                                                    PermissionHelper.openOemAutoStartSettings(context)
+                                                },
+                                                onOpenXiaomiPopupPermissions = {
+                                                    PermissionHelper.openXiaomiBackgroundPopupPermissions(context)
+                                                },
+                                                onAdjustPrayerOffset = prayerViewModel::adjustPrayerTimeOffset,
+                                                onResetSinglePrayerOffset = { key -> prayerViewModel.setPrayerTimeOffset(key, 0) },
+                                                onResetAllPrayerOffsets = prayerViewModel::resetAllPrayerOffsets,
+                                                onSetDownloadOnWifiOnly = settingsViewModel::setDownloadOnWifiOnly,
+                                                onDownloadMuezzin = settingsViewModel::downloadMuezzin,
+                                                onPauseMuezzinDownload = settingsViewModel::pauseMuezzinDownload,
+                                                onRetryMuezzinDownload = settingsViewModel::retryMuezzinDownload,
+                                                onDeleteMuezzinAudio = settingsViewModel::deleteMuezzinAudio,
+                                                onDeleteAllMuezzinAudio = settingsViewModel::deleteAllMuezzinAudio
+                                            )
+                                        }
                                     }
-                                }
                                 }
                             }
 
-                            // Floating Pill Bottom Navigation Bar (hidden in Mushaf fullscreen or standalone Tasbih)
                             AnimatedVisibility(
                                 visible = !hideBottomBar,
                                 enter = fadeIn() + slideInVertically { it },
@@ -426,16 +520,16 @@ class MainActivity : ComponentActivity() {
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
                             ) {
                                 NusukFloatingBottomBar(
-                                    currentTab = state.currentTab,
-                                    onSelectTab = viewModel::selectTab
+                                    currentTab = navState.currentTab,
+                                    onSelectTab = navViewModel::selectTab
                                 )
                             }
                         }
                     }
 
-                    if (state.showPermissionsOnboardingDialog) {
+                    if (settingsState.showPermissionsOnboardingDialog) {
                         PermissionsOnboardingDialog(
-                            audit = state.permissionAudit,
+                            audit = settingsState.permissionAudit,
                             onRequestNotifications = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -469,8 +563,8 @@ class MainActivity : ComponentActivity() {
                             onOpenXiaomiPopupPermissions = {
                                 PermissionHelper.openXiaomiBackgroundPopupPermissions(context)
                             },
-                            onSendGuideNotifications = viewModel::sendPermissionGuideNotificationsNow,
-                            onDismiss = viewModel::dismissPermissionsDialog
+                            onSendGuideNotifications = settingsViewModel::sendPermissionGuideNotificationsNow,
+                            onDismiss = settingsViewModel::dismissPermissionsDialog
                         )
                     }
                 }
@@ -481,8 +575,20 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        viewModel.handleIncomingAdhkarIntent(intent.getStringExtra(EXTRA_OPEN_ADHKAR))
-        viewModel.handleIncomingMushafIntent(intent.getIntExtra(EXTRA_OPEN_MUSHAF_PAGE, -1))
+        dispatchIncomingIntent(intent)
+    }
+
+    private fun dispatchIncomingIntent(intent: Intent?) {
+        val adhkarCategory = navViewModel.handleIncomingAdhkarIntent(intent?.getStringExtra(EXTRA_OPEN_ADHKAR))
+        if (adhkarCategory != null) {
+            tasbihViewModel.selectAdhkarCategory(adhkarCategory)
+            navViewModel.consumePendingAdhkarCategory()
+        }
+        val pageExtra = intent?.getIntExtra(EXTRA_OPEN_MUSHAF_PAGE, -1) ?: -1
+        if (pageExtra in 1..604) {
+            quranViewModel.goToMushafPage(pageExtra)
+            navViewModel.selectTab(NusukTab.MUSHAF)
+        }
     }
 
     companion object {

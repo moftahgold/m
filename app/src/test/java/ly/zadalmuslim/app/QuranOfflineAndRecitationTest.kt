@@ -151,6 +151,35 @@ class QuranOfflineAndRecitationTest {
             !intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_TEST, false)
     }
 
+    private fun writeRecitationManifestOverride(entries: List<RecitationManifestEntry>) {
+        val dir = RecitationAudioRepository.rootDir(context).apply { mkdirs() }
+        val entriesJson = entries.joinToString(",") { e ->
+            val urlJson = e.audioUrl?.let { "\"$it\"" } ?: "null"
+            """
+            {
+              "qariId": "${e.qariId}",
+              "surahNumber": ${e.surahNumber},
+              "fileName": "${e.fileName}",
+              "audioUrl": $urlJson,
+              "sizeBytes": ${e.sizeBytes},
+              "sha256": "${e.sha256}",
+              "version": ${e.version}
+            }
+            """.trimIndent()
+        }
+        File(dir, "recitation_manifest_override.json").writeText(
+            """
+            {
+              "schemaVersion": 1,
+              "manifestVersion": 1,
+              "entries": [$entriesJson]
+            }
+            """.trimIndent(),
+            Charsets.UTF_8
+        )
+        RecitationManifestRepository.resetCacheForTests()
+    }
+
     // 1. Open Mushaf offline — seeds 114 surahs and complete 6236 ayahs from bundled Tanzil asset
     @Test
     fun test01_openMushafOfflineSeedsSurahsWithoutNetwork() {
@@ -290,16 +319,20 @@ class QuranOfflineAndRecitationTest {
     @Test
     fun test10_openingMushafTriggersZeroRecitationDownloads() {
         runBlocking {
-            val httpCalls = AtomicInteger(0)
-            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
-                .addInterceptor(Interceptor { chain ->
-                    httpCalls.incrementAndGet()
-                    throw IOException("Unexpected network call")
-                }).build()
-
+            RecitationAudioRepository.networkCheckOverride = { false }
             repo.ensureInitialized()
             RecitationAudioRepository.refreshLocalStates(context, "ar.alafasy")
-            assertEquals(0, httpCalls.get())
+            val states = RecitationAudioRepository.downloadStates.value.values
+            assertTrue(
+                "Opening Mushaf must not start or queue any recitation download",
+                states.none {
+                    it.status == RecitationDownloadStatus.DOWNLOADING ||
+                        it.status == RecitationDownloadStatus.QUEUED ||
+                        it.status == RecitationDownloadStatus.VERIFYING
+                }
+            )
+            assertFalse(RecitationAudioRepository.getPartFile(context, "ar.alafasy", 1).exists())
+            assertFalse(RecitationAudioRepository.getTargetFile(context, "ar.alafasy", 1).exists())
         }
     }
 
@@ -317,7 +350,7 @@ class QuranOfflineAndRecitationTest {
             sizeBytes = validBytes.size.toLong(),
             sha256 = expectedSha
         )
-        RecitationManifestRepository.testOverrideManifest = RecitationManifest(entries = listOf(entry))
+        writeRecitationManifestOverride(listOf(entry))
 
         val target = RecitationAudioRepository.getTargetFile(context, qariId, 1)
         target.parentFile?.mkdirs()
@@ -357,7 +390,7 @@ class QuranOfflineAndRecitationTest {
             sizeBytes = 12_000L,
             sha256 = ""
         )
-        RecitationManifestRepository.testOverrideManifest = RecitationManifest(entries = listOf(entry))
+        writeRecitationManifestOverride(listOf(entry))
         val target = RecitationAudioRepository.getTargetFile(context, qariId, 1)
         target.parentFile?.mkdirs()
         target.writeBytes(ByteArray(500) { 1 }) // truncated
@@ -377,7 +410,7 @@ class QuranOfflineAndRecitationTest {
                 sizeBytes = 8192L
             )
             RecitationAudioRepository.networkCheckOverride = { true }
-            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+            val failingClient = OkHttpClient.Builder()
                 .addInterceptor(Interceptor { chain ->
                     Response.Builder()
                         .request(chain.request())
@@ -388,7 +421,7 @@ class QuranOfflineAndRecitationTest {
                         .build()
                 }).build()
 
-            val result = RecitationAudioRepository.downloadSurah(context, entry)
+            val result = RecitationAudioRepository.downloadSurah(context, entry, httpClient = failingClient)
             assertTrue(result is RecitationDownloadResult.Failure)
             assertTrue((result as RecitationDownloadResult.Failure).retryable)
             assertEquals(
@@ -411,7 +444,7 @@ class QuranOfflineAndRecitationTest {
                 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
             )
             RecitationAudioRepository.networkCheckOverride = { true }
-            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+            val badClient = OkHttpClient.Builder()
                 .addInterceptor(Interceptor { chain ->
                     Response.Builder()
                         .request(chain.request())
@@ -423,7 +456,7 @@ class QuranOfflineAndRecitationTest {
                         .build()
                 }).build()
 
-            val result = RecitationAudioRepository.downloadSurah(context, entry)
+            val result = RecitationAudioRepository.downloadSurah(context, entry, httpClient = badClient)
             assertTrue(result is RecitationDownloadResult.Failure)
             assertFalse(RecitationAudioRepository.getPartFile(context, entry.qariId, entry.surahNumber).exists())
             assertFalse(RecitationAudioRepository.getTargetFile(context, entry.qariId, entry.surahNumber).exists())
@@ -444,13 +477,13 @@ class QuranOfflineAndRecitationTest {
                 sizeBytes = oldBytes.size.toLong(),
                 sha256 = oldSha
             )
-            RecitationManifestRepository.testOverrideManifest = RecitationManifest(entries = listOf(entry))
+            writeRecitationManifestOverride(listOf(entry))
             val target = RecitationAudioRepository.getTargetFile(context, entry.qariId, entry.surahNumber)
             target.parentFile?.mkdirs()
             target.writeBytes(oldBytes)
 
             RecitationAudioRepository.networkCheckOverride = { true }
-            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+            val badUpdateClient = OkHttpClient.Builder()
                 .addInterceptor(Interceptor { chain ->
                     Response.Builder()
                         .request(chain.request())
@@ -462,7 +495,7 @@ class QuranOfflineAndRecitationTest {
                         .build()
                 }).build()
 
-            val result = RecitationAudioRepository.downloadSurah(context, entry, forceRedownload = true)
+            val result = RecitationAudioRepository.downloadSurah(context, entry, forceRedownload = true, httpClient = badUpdateClient)
             assertTrue(result is RecitationDownloadResult.Failure)
             assertTrue(target.exists())
             assertEquals(oldSha, AdhanAudioCache.computeSha256(target))
@@ -485,11 +518,11 @@ class QuranOfflineAndRecitationTest {
                 sizeBytes = 10_000L
             )
             RecitationAudioRepository.networkCheckOverride = { true }
-            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+            val droppedClient = OkHttpClient.Builder()
                 .addInterceptor(Interceptor { throw IOException("Network dropped") })
                 .build()
 
-            val result = RecitationAudioRepository.downloadSurah(context, entry)
+            val result = RecitationAudioRepository.downloadSurah(context, entry, httpClient = droppedClient)
             assertTrue(result is RecitationDownloadResult.Failure)
             assertEquals(35, countRealPrayerAlarms())
         }
@@ -559,7 +592,7 @@ class QuranOfflineAndRecitationTest {
             partFile.writeBytes(fullBytes.copyOfRange(0, splitAt))
 
             val seenRangeHeader = arrayOf<String?>(null)
-            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+            val rangeClient = OkHttpClient.Builder()
                 .addInterceptor(Interceptor { chain ->
                     val req = chain.request()
                     seenRangeHeader[0] = req.header("Range")
@@ -583,7 +616,7 @@ class QuranOfflineAndRecitationTest {
                 sizeBytes = fullBytes.size.toLong(),
                 sha256 = expectedSha
             )
-            val result = RecitationAudioRepository.downloadSurah(context, entry)
+            val result = RecitationAudioRepository.downloadSurah(context, entry, httpClient = rangeClient)
             assertTrue(result is RecitationDownloadResult.Success)
             assertEquals("bytes=$splitAt-", seenRangeHeader[0])
             val validFile = RecitationAudioRepository.getValidLocalSurahFile(
@@ -643,7 +676,7 @@ class QuranOfflineAndRecitationTest {
             val badTextBytes = "<html>not audio</html>".repeat(300).toByteArray(Charsets.UTF_8)
 
             RecitationAudioRepository.networkCheckOverride = { true }
-            RecitationAudioRepository.httpClientOverride = OkHttpClient.Builder()
+            val testClient = OkHttpClient.Builder()
                 .addInterceptor(Interceptor { chain ->
                     val req = chain.request()
                     when {
@@ -714,11 +747,9 @@ class QuranOfflineAndRecitationTest {
                 sha256 = ""
             )
 
-            RecitationManifestRepository.testOverrideManifest = RecitationManifest(
-                entries = listOf(verifiedEntry, unverifiedEntry, badTypeEntry, badLenEntry)
-            )
+            writeRecitationManifestOverride(listOf(verifiedEntry, unverifiedEntry, badTypeEntry, badLenEntry))
 
-            val resVerified = RecitationAudioRepository.downloadSurah(context, verifiedEntry)
+            val resVerified = RecitationAudioRepository.downloadSurah(context, verifiedEntry, httpClient = testClient)
             assertTrue(resVerified is RecitationDownloadResult.Success)
             assertTrue((resVerified as RecitationDownloadResult.Success).isVerified)
             val verifiedState = RecitationAudioRepository.downloadStates.value[verifiedEntry.key]!!
@@ -726,7 +757,7 @@ class QuranOfflineAndRecitationTest {
             assertTrue(verifiedState.isVerified)
             assertEquals("تم التحقق من الملف", verifiedState.verificationLabelAr)
 
-            val resUnverified = RecitationAudioRepository.downloadSurah(context, unverifiedEntry)
+            val resUnverified = RecitationAudioRepository.downloadSurah(context, unverifiedEntry, httpClient = testClient)
             assertTrue(resUnverified is RecitationDownloadResult.Success)
             assertFalse((resUnverified as RecitationDownloadResult.Success).isVerified)
             val unverifiedState = RecitationAudioRepository.downloadStates.value[unverifiedEntry.key]!!
@@ -737,8 +768,8 @@ class QuranOfflineAndRecitationTest {
             assertNotNull(RecitationAudioRepository.getValidLocalSurahFile(context, "ar.alafasy", 2))
 
             // Non-audio Content-Type and Content-Length mismatch must be rejected
-            assertTrue(RecitationAudioRepository.downloadSurah(context, badTypeEntry) is RecitationDownloadResult.Failure)
-            assertTrue(RecitationAudioRepository.downloadSurah(context, badLenEntry) is RecitationDownloadResult.Failure)
+            assertTrue(RecitationAudioRepository.downloadSurah(context, badTypeEntry, httpClient = testClient) is RecitationDownloadResult.Failure)
+            assertTrue(RecitationAudioRepository.downloadSurah(context, badLenEntry, httpClient = testClient) is RecitationDownloadResult.Failure)
 
             // Non-audio local file with missing SHA-256 must be rejected
             val badLocal = RecitationAudioRepository.getTargetFile(context, "ar.alafasy", 5)

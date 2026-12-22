@@ -20,7 +20,9 @@ data class AdhanLogEntity(
     val scheduledAtMillis: Long,
     val firedAtMillis: Long? = null,
     val audioStatus: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    val statusCode: String? = null,
+    val statusArgs: String? = null
 ) {
     fun toDomain(): AdhanLogEntry = AdhanLogEntry(
         id = id,
@@ -30,7 +32,9 @@ data class AdhanLogEntity(
         scheduledAtMillis = scheduledAtMillis,
         firedAtMillis = firedAtMillis,
         audioStatus = audioStatus,
-        error = error
+        error = error,
+        statusCode = statusCode,
+        statusArgs = statusArgs
     )
 
     companion object {
@@ -42,7 +46,9 @@ data class AdhanLogEntity(
             scheduledAtMillis = entry.scheduledAtMillis,
             firedAtMillis = entry.firedAtMillis,
             audioStatus = entry.audioStatus,
-            error = entry.error
+            error = entry.error,
+            statusCode = entry.statusCode,
+            statusArgs = entry.statusArgs
         )
     }
 }

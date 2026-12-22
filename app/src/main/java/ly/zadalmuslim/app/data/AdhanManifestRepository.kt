@@ -30,12 +30,8 @@ object AdhanManifestRepository {
     @Volatile
     private var cachedManifest: AdhanManifest? = null
 
-    @Volatile
-    internal var testOverrideManifest: AdhanManifest? = null
-
     fun resetCacheForTests() {
         cachedManifest = null
-        testOverrideManifest = null
     }
 
     fun isValidHttpsUrl(url: String?): Boolean {
@@ -145,7 +141,6 @@ object AdhanManifestRepository {
     }
 
     fun loadManifest(context: Context, forceReload: Boolean = false): AdhanManifest {
-        testOverrideManifest?.let { return it }
         if (!forceReload) {
             cachedManifest?.let { return it }
         }

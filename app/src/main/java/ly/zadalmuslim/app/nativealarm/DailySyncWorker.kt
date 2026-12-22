@@ -28,6 +28,7 @@ import ly.zadalmuslim.app.data.NusukPreferences
 import ly.zadalmuslim.app.model.PrayerKey
 import ly.zadalmuslim.app.network.IslamicRepository
 import ly.zadalmuslim.app.widget.ZadPrayerWidgetProvider
+import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 class DailySyncWorker(
@@ -128,8 +129,15 @@ class DailySyncWorker(
  */
 class AdhanDownloadWorker(
     appContext: Context,
-    params: WorkerParameters
+    params: WorkerParameters,
+    private val httpClient: OkHttpClient?
 ) : CoroutineWorker(appContext, params) {
+
+    constructor(appContext: Context, params: WorkerParameters) : this(
+        appContext = appContext,
+        params = params,
+        httpClient = null
+    )
 
     override suspend fun doWork(): Result {
         val muezzinId = inputData.getString(KEY_MUEZZIN_ID)?.trim().orEmpty()
@@ -155,20 +163,30 @@ class AdhanDownloadWorker(
             indeterminate = true
         )
 
-        val result = AdhanAudioRepository.downloadMuezzin(
-            context = applicationContext,
-            info = info,
-            onProgress = { pct, _, _ ->
-                updateProgressNotification(
-                    context = applicationContext,
-                    notificationId = notificationId,
-                    title = "تحميل صوت ${info.nameAr}",
-                    text = "التقدم: $pct%",
-                    progress = pct,
-                    indeterminate = false
-                )
-            }
-        )
+        val progressCallback: (Int, Long, Long) -> Unit = { pct, _, _ ->
+            updateProgressNotification(
+                context = applicationContext,
+                notificationId = notificationId,
+                title = "تحميل صوت ${info.nameAr}",
+                text = "التقدم: $pct%",
+                progress = pct,
+                indeterminate = false
+            )
+        }
+        val result = if (httpClient != null) {
+            AdhanAudioRepository.downloadMuezzin(
+                context = applicationContext,
+                info = info,
+                onProgress = progressCallback,
+                httpClient = httpClient
+            )
+        } else {
+            AdhanAudioRepository.downloadMuezzin(
+                context = applicationContext,
+                info = info,
+                onProgress = progressCallback
+            )
+        }
 
         return when (result) {
             is AdhanDownloadResult.Success -> {

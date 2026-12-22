@@ -411,6 +411,8 @@ object AlarmScheduler {
             if (canExact) ly.zadalmuslim.app.R.string.scheduler_mode_exact_full
             else ly.zadalmuslim.app.R.string.scheduler_mode_inexact_full
         )
+        // Keep Locale.US here so scheduled counts always render as Latin digits matching "(7 أيام)"
+        // and diagnostic tests regardless of the device's Arabic digit numbering settings.
         val baseLine = String.format(
             Locale.US,
             context.getString(ly.zadalmuslim.app.R.string.scheduler_summary_line),

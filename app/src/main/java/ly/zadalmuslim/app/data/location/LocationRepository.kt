@@ -47,7 +47,10 @@ data class LocationState(
  * - Deduplicates rapid GPS requests using a cooldown window.
  * - Completely decoupled from AlarmManager / BootReceiver / Adhan playback.
  */
-class LocationRepository(context: Context) {
+class LocationRepository(
+    context: Context,
+    private val clock: () -> Long = { System.currentTimeMillis() }
+) {
     private val appContext = context.applicationContext
     private val storageFile: File by lazy {
         File(File(appContext.noBackupFilesDir, STORAGE_DIR_NAME), STORAGE_FILE_NAME)
@@ -58,9 +61,6 @@ class LocationRepository(context: Context) {
 
     @Volatile
     private var lastFetchAttemptMillis: Long = 0L
-
-    @Volatile
-    internal var clockMillis: () -> Long = { System.currentTimeMillis() }
 
     init {
         val saved = loadLastValidLocation()
@@ -73,13 +73,13 @@ class LocationRepository(context: Context) {
     }
 
     fun shouldThrottleRequest(minIntervalMs: Long = DEFAULT_FETCH_COOLDOWN_MS): Boolean {
-        val now = clockMillis()
+        val now = clock()
         val elapsed = now - lastFetchAttemptMillis
         return lastFetchAttemptMillis > 0L && elapsed in 0L until minIntervalMs
     }
 
     fun markFetching() {
-        lastFetchAttemptMillis = clockMillis()
+        lastFetchAttemptMillis = clock()
         _state.value = _state.value.copy(
             isFetching = true,
             permissionDenied = false,
@@ -137,7 +137,7 @@ class LocationRepository(context: Context) {
             latitude = latitude,
             longitude = longitude,
             accuracyMeters = accuracyMeters?.takeIf { it >= 0f && !it.isNaN() },
-            updatedAtMillis = clockMillis(),
+            updatedAtMillis = clock(),
             labelAr = labelAr.trim(),
             source = source
         )

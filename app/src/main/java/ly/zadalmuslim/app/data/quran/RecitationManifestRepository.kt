@@ -56,12 +56,8 @@ object RecitationManifestRepository {
     @Volatile
     private var cachedManifest: RecitationManifest? = null
 
-    @Volatile
-    internal var testOverrideManifest: RecitationManifest? = null
-
     fun resetCacheForTests() {
         cachedManifest = null
-        testOverrideManifest = null
     }
 
     fun isValidHttpsUrl(url: String?): Boolean {
@@ -154,7 +150,6 @@ object RecitationManifestRepository {
     }
 
     fun loadManifest(context: Context, forceReload: Boolean = false): RecitationManifest {
-        testOverrideManifest?.let { return it }
         if (!forceReload) {
             cachedManifest?.let { return it }
         }

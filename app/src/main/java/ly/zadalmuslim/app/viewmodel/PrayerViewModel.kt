@@ -4,17 +4,21 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
-import kotlinx.coroutines.CoroutineScope
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ly.zadalmuslim.app.R
 import ly.zadalmuslim.app.data.AdhanAudioRepository
-import ly.zadalmuslim.app.data.NusukPreferences
 import ly.zadalmuslim.app.data.NusukSettingsSnapshot
+import ly.zadalmuslim.app.data.SettingsRepository
 import ly.zadalmuslim.app.model.HijriDateInfo
 import ly.zadalmuslim.app.model.PrayerKey
 import ly.zadalmuslim.app.nativealarm.AlarmScheduler
@@ -32,22 +36,104 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Feature ViewModel owning prayer calculation, online refresh/cache fallback, live clock ticker,
- * per-prayer toggles/offsets, diagnostic alarm tests, and Room-backed adhan execution logs.
+ * Independent [ViewModel] owning prayer calculation, online refresh/cache fallback,
+ * live clock ticker, per-prayer toggles/offsets, diagnostic alarm tests, and Room logs.
+ * Reactively observes location, timezone, and muezzin changes from [SettingsRepository].
  */
 class PrayerViewModel(
     private val appContext: Context,
-    private val prefs: NusukPreferences,
-    private val scope: CoroutineScope,
-    private val uiState: MutableStateFlow<NusukUiState>,
-    private val updateSettings: ((NusukSettingsSnapshot) -> NusukSettingsSnapshot) -> Unit
+    private val settingsRepository: SettingsRepository
 ) : ViewModel() {
 
+    private data class LocationKey(
+        val cityId: String,
+        val latitude: Double,
+        val longitude: Double,
+        val timeZoneId: String
+    )
+
+    private val prefs = settingsRepository.preferences
     private var rawTimings: Map<PrayerKey, String> = emptyMap()
+
+    private val _uiState = MutableStateFlow(PrayerUiState())
+    val uiState: StateFlow<PrayerUiState> = _uiState.asStateFlow()
+
+    init {
+        val initialSettings = settingsRepository.current
+        val initialTz = initialSettings.resolvedTimeZone()
+        val nowMillis = System.currentTimeMillis()
+        val (initialHijri, initialGregorian) = loadInitialData(initialSettings, initialTz, nowMillis)
+        val cached = prefs.loadCachedTimings(nowMillis = nowMillis, timeZone = initialTz)
+            ?.takeIf { it.matches(initialSettings, initialTz.id) }
+        val isFriday = Calendar.getInstance(initialTz).apply { timeInMillis = nowMillis }
+            .get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
+        val computed = if (rawTimings.isNotEmpty()) {
+            PrayerTimeFormatter.computeSchedule(
+                rawTimings, nowMillis, initialSettings.use24HourFormat, initialSettings.prayerTimeOffsets, initialTz
+            )
+        } else null
+
+        _uiState.value = PrayerUiState(
+            hijriDate = initialHijri,
+            gregorianDate = initialGregorian,
+            isFridayToday = isFriday,
+            lastTimingsUpdatedMillis = cached?.lastUpdatedMillis ?: 0L,
+            prayerItems = computed?.items.orEmpty(),
+            nextPrayerNameAr = computed?.nextPrayerNameAr ?: "الفجر",
+            nextPrayerRemaining = computed?.nextPrayerRemaining ?: "--:--:--"
+        )
+
+        observeSettingsChanges()
+        viewModelScope.launch {
+            prefs.diagnosticChangesFlow().collect { updateAlarmDiagnostics() }
+        }
+        viewModelScope.launch {
+            prefs.diagnosticsRepository.observeLogs().collect { logs ->
+                _uiState.update { it.copy(adhanLogs = logs) }
+            }
+        }
+        AlarmScheduler.rescheduleAll(appContext, rawTimings)
+        updateAlarmDiagnostics()
+        startClockTicker()
+        refreshPrayerTimes()
+    }
+
+    private fun observeSettingsChanges() {
+        var lastLocationKey = LocationKey(
+            cityId = settingsRepository.current.cityId,
+            latitude = settingsRepository.current.latitude,
+            longitude = settingsRepository.current.longitude,
+            timeZoneId = settingsRepository.current.timeZoneId
+        )
+        viewModelScope.launch {
+            settingsRepository.settings
+                .map { LocationKey(it.cityId, it.latitude, it.longitude, it.timeZoneId) }
+                .distinctUntilChanged()
+                .collect { key ->
+                    if (key == lastLocationKey) return@collect
+                    lastLocationKey = key
+                    val tz = if (NusukSettingsSnapshot.isValidTimeZoneId(key.timeZoneId)) {
+                        TimeZone.getTimeZone(key.timeZoneId)
+                    } else TimeZone.getDefault()
+                    onLocationUpdated(key.latitude, key.longitude, tz, resetDateUi = true)
+                }
+        }
+        var lastMuezzinId = settingsRepository.current.muezzinId
+        viewModelScope.launch {
+            settingsRepository.settings
+                .map { it.muezzinId }
+                .distinctUntilChanged()
+                .collect { muezzinId ->
+                    if (muezzinId == lastMuezzinId) return@collect
+                    lastMuezzinId = muezzinId
+                    updateAlarmDiagnostics()
+                }
+        }
+    }
 
     fun currentTimings(): Map<PrayerKey, String> = rawTimings
 
-    fun loadInitialData(initialSettings: NusukSettingsSnapshot, initialTz: TimeZone, nowMillis: Long): Pair<HijriDateInfo, String> {
+    private fun loadInitialData(initialSettings: NusukSettingsSnapshot, initialTz: TimeZone, nowMillis: Long): Pair<HijriDateInfo, String> {
         val cached = prefs.loadCachedTimings(nowMillis = nowMillis, timeZone = initialTz)
             ?.takeIf { it.matches(initialSettings, initialTz.id) }
         rawTimings = cached?.timings?.takeIf { it.isNotEmpty() }
@@ -82,26 +168,11 @@ class PrayerViewModel(
         return initialHijri to initialGregorian
     }
 
-    fun startObserversAndTicker() {
-        scope.launch {
-            prefs.diagnosticChangesFlow().collect { updateAlarmDiagnostics() }
-        }
-        scope.launch {
-            prefs.diagnosticsRepository.observeLogs().collect { logs ->
-                uiState.update { it.copy(adhanLogs = logs) }
-            }
-        }
-        AlarmScheduler.rescheduleAll(appContext, rawTimings)
-        updateAlarmDiagnostics()
-        startClockTicker()
-        refreshPrayerTimes()
-    }
-
     private fun startClockTicker() {
-        scope.launch {
+        viewModelScope.launch {
             while (true) {
                 val now = System.currentTimeMillis()
-                val settings = uiState.value.settings
+                val settings = settingsRepository.current
                 val settingsTz = settings.resolvedTimeZone()
                 val clockText = PrayerTimeFormatter.formatClock(now, settings.use24HourFormat, settingsTz)
                 val isFriday = Calendar.getInstance(settingsTz).apply { timeInMillis = now }
@@ -110,7 +181,7 @@ class PrayerViewModel(
                     val computed = PrayerTimeFormatter.computeSchedule(
                         rawTimings, now, settings.use24HourFormat, settings.prayerTimeOffsets, settingsTz
                     )
-                    uiState.update {
+                    _uiState.update {
                         it.copy(
                             liveClockText = clockText,
                             isFridayToday = isFriday,
@@ -120,7 +191,7 @@ class PrayerViewModel(
                         )
                     }
                 } else {
-                    uiState.update { it.copy(liveClockText = clockText, isFridayToday = isFriday) }
+                    _uiState.update { it.copy(liveClockText = clockText, isFridayToday = isFriday) }
                 }
                 delay(1000L)
             }
@@ -128,7 +199,7 @@ class PrayerViewModel(
     }
 
     fun onLocationUpdated(latitude: Double, longitude: Double, timeZone: TimeZone, resetDateUi: Boolean) {
-        val updated = uiState.value.settings
+        val updated = settingsRepository.current
         val nowMillis = System.currentTimeMillis()
         rawTimings = OfflinePrayerCalculator.calculateToday(
             latitude = latitude,
@@ -139,7 +210,7 @@ class PrayerViewModel(
             hijriOffsetDays = updated.hijriOffsetDays
         )
         if (resetDateUi) {
-            uiState.update {
+            _uiState.update {
                 it.copy(
                     hijriDate = OfflinePrayerCalculator.calculateTodayHijri(nowMillis, updated.hijriOffsetDays, timeZone),
                     gregorianDate = SimpleDateFormat("EEEE d MMMM yyyy", Locale.forLanguageTag("ar")).apply {
@@ -155,11 +226,11 @@ class PrayerViewModel(
     }
 
     fun refreshPrayerTimes() {
-        val settings = uiState.value.settings
+        val settings = settingsRepository.current
         val requestTz = settings.resolvedTimeZone()
         val requestNowMillis = System.currentTimeMillis()
-        scope.launch {
-            uiState.update { it.copy(isLoadingPrayers = true, prayerError = null) }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingPrayers = true, prayerError = null) }
             runCatching {
                 withContext(Dispatchers.IO) {
                     IslamicRepository.fetchPrayerTimes(
@@ -173,7 +244,7 @@ class PrayerViewModel(
                     )
                 }
             }.onSuccess { result ->
-                val latestBefore = uiState.value.settings
+                val latestBefore = settingsRepository.current
                 val resolvedTz = if (
                     result.resolvedTimeZoneId.isNotBlank() &&
                     NusukSettingsSnapshot.isValidTimeZoneId(result.resolvedTimeZoneId)
@@ -182,9 +253,9 @@ class PrayerViewModel(
                 if (resolvedTz.id != latestBefore.timeZoneId &&
                     (latestBefore.isGpsActive || latestBefore.cityId.startsWith("custom"))
                 ) {
-                    updateSettings { it.copy(timeZoneId = resolvedTz.id) }
+                    settingsRepository.update { it.copy(timeZoneId = resolvedTz.id) }
                 }
-                val latest = uiState.value.settings
+                val latest = settingsRepository.current
                 val updatedAt = System.currentTimeMillis()
                 val adjustedHijri = OfflinePrayerCalculator.adjustHijriDate(
                     result.rawHijriDate, latest.hijriOffsetDays, updatedAt, resolvedTz
@@ -203,7 +274,7 @@ class PrayerViewModel(
                 val computed = PrayerTimeFormatter.computeSchedule(
                     result.timings, updatedAt, latest.use24HourFormat, latest.prayerTimeOffsets, resolvedTz
                 )
-                uiState.update {
+                _uiState.update {
                     it.copy(
                         isLoadingPrayers = false, prayerError = null,
                         lastTimingsUpdatedMillis = updatedAt, isUsingSavedCacheOffline = false,
@@ -219,7 +290,7 @@ class PrayerViewModel(
     }
 
     private fun handleOfflinePrayerFallback() {
-        val latest = uiState.value.settings
+        val latest = settingsRepository.current
         val latestTz = latest.resolvedTimeZone()
         val now = System.currentTimeMillis()
         val matchingCache = prefs.loadCachedTimings(nowMillis = now, timeZone = latestTz)
@@ -229,7 +300,7 @@ class PrayerViewModel(
             val fmt = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = latestTz }
                 .format(Date(matchingCache.lastUpdatedMillis))
             recomputeScheduleAndReschedule()
-            uiState.update {
+            _uiState.update {
                 it.copy(
                     isLoadingPrayers = false,
                     lastTimingsUpdatedMillis = matchingCache.lastUpdatedMillis,
@@ -244,7 +315,7 @@ class PrayerViewModel(
                 latest.asrSchool, latest.hijriOffsetDays
             )
             recomputeScheduleAndReschedule()
-            uiState.update {
+            _uiState.update {
                 it.copy(
                     isLoadingPrayers = false,
                     isUsingSavedCacheOffline = false,
@@ -256,8 +327,7 @@ class PrayerViewModel(
 
     fun selectCalculationMethod(methodId: Int) {
         prefs.clearCachedTimings()
-        updateSettings { it.copy(methodId = methodId) }
-        val u = uiState.value.settings
+        val u = settingsRepository.update { it.copy(methodId = methodId) }
         rawTimings = OfflinePrayerCalculator.calculateToday(
             u.latitude, u.longitude, methodId, Calendar.getInstance(u.resolvedTimeZone()), u.asrSchool, u.hijriOffsetDays
         )
@@ -268,8 +338,7 @@ class PrayerViewModel(
     fun setAsrSchool(asrSchool: Int) {
         val safe = asrSchool.coerceIn(0, 1)
         prefs.clearCachedTimings()
-        updateSettings { it.copy(asrSchool = safe) }
-        val u = uiState.value.settings
+        val u = settingsRepository.update { it.copy(asrSchool = safe) }
         rawTimings = OfflinePrayerCalculator.calculateToday(
             u.latitude, u.longitude, u.methodId, Calendar.getInstance(u.resolvedTimeZone()), safe, u.hijriOffsetDays
         )
@@ -279,8 +348,7 @@ class PrayerViewModel(
 
     fun setHijriOffsetDays(offsetDays: Int) {
         val safe = offsetDays.coerceIn(-2, 2)
-        updateSettings { it.copy(hijriOffsetDays = safe) }
-        val u = uiState.value.settings
+        val u = settingsRepository.update { it.copy(hijriOffsetDays = safe) }
         val tz = u.resolvedTimeZone()
         val now = System.currentTimeMillis()
         val cached = prefs.loadCachedTimings(now, tz)?.takeIf { it.matches(u, tz.id) }
@@ -295,56 +363,56 @@ class PrayerViewModel(
                 u.latitude, u.longitude, u.methodId, Calendar.getInstance(tz).apply { timeInMillis = now }, u.asrSchool, safe
             )
         }
-        uiState.update { it.copy(hijriDate = updatedHijri) }
+        _uiState.update { it.copy(hijriDate = updatedHijri) }
         recomputeScheduleAndReschedule()
         refreshPrayerTimes()
     }
 
     fun setAutoAdhanEnabled(enabled: Boolean) {
-        updateSettings { it.copy(autoAdhanEnabled = enabled) }
+        settingsRepository.update { it.copy(autoAdhanEnabled = enabled) }
         rescheduleAlarms()
     }
 
     fun setPrayerAdhanEnabled(key: PrayerKey, enabled: Boolean) {
         if (!key.hasAdhan) return
-        updateSettings { s -> s.copy(prayerAdhanEnabledMap = s.prayerAdhanEnabledMap.toMutableMap().apply { put(key, enabled) }) }
+        settingsRepository.update { s -> s.copy(prayerAdhanEnabledMap = s.prayerAdhanEnabledMap.toMutableMap().apply { put(key, enabled) }) }
         rescheduleAlarms()
     }
 
     fun setPrayerPreReminderMinutes(minutes: Int) {
-        updateSettings { it.copy(prayerPreReminderMinutes = minutes.coerceIn(0, 30)) }
+        settingsRepository.update { it.copy(prayerPreReminderMinutes = minutes.coerceIn(0, 30)) }
         rescheduleAlarms()
     }
 
     fun adjustPrayerTimeOffset(key: PrayerKey, deltaMinutes: Int) {
-        setPrayerTimeOffset(key, uiState.value.settings.prayerOffsetMinutes(key) + deltaMinutes)
+        setPrayerTimeOffset(key, settingsRepository.current.prayerOffsetMinutes(key) + deltaMinutes)
     }
 
     fun setPrayerTimeOffset(key: PrayerKey, minutes: Int) {
         val clamped = minutes.coerceIn(-60, 60)
-        updateSettings { s -> s.copy(prayerTimeOffsets = s.prayerTimeOffsets.toMutableMap().apply { put(key, clamped) }) }
+        settingsRepository.update { s -> s.copy(prayerTimeOffsets = s.prayerTimeOffsets.toMutableMap().apply { put(key, clamped) }) }
         recomputeScheduleAndReschedule()
     }
 
     fun resetAllPrayerOffsets() {
-        updateSettings { it.copy(prayerTimeOffsets = PrayerKey.entries.associateWith { 0 }) }
+        settingsRepository.update { it.copy(prayerTimeOffsets = PrayerKey.entries.associateWith { 0 }) }
         recomputeScheduleAndReschedule()
-        uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_prayer_offsets_reset)) }
+        _uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_prayer_offsets_reset)) }
     }
 
     fun setFridayKahfReminderEnabled(enabled: Boolean) {
-        updateSettings { it.copy(fridayKahfReminderEnabled = enabled) }
+        settingsRepository.update { it.copy(fridayKahfReminderEnabled = enabled) }
         rescheduleAlarms()
     }
 
     fun setAdhkarBubbleEnabled(enabled: Boolean) {
-        updateSettings { it.copy(adhkarBubbleEnabled = enabled) }
+        settingsRepository.update { it.copy(adhkarBubbleEnabled = enabled) }
         rescheduleAlarms()
     }
 
     fun togglePrayerCompletedToday(key: PrayerKey) {
         if (!key.hasAdhan) return
-        updateSettings { s ->
+        settingsRepository.update { s ->
             val set = s.completedPrayersToday.toMutableSet()
             if (!set.add(key)) set.remove(key)
             s.copy(completedPrayersToday = set)
@@ -357,12 +425,12 @@ class PrayerViewModel(
     }
 
     private fun recomputeScheduleAndReschedule() {
-        val s = uiState.value.settings
+        val s = settingsRepository.current
         if (rawTimings.isNotEmpty()) {
             val computed = PrayerTimeFormatter.computeSchedule(
                 rawTimings, System.currentTimeMillis(), s.use24HourFormat, s.prayerTimeOffsets, s.resolvedTimeZone()
             )
-            uiState.update {
+            _uiState.update {
                 it.copy(prayerItems = computed.items, nextPrayerNameAr = computed.nextPrayerNameAr, nextPrayerRemaining = computed.nextPrayerRemaining)
             }
         }
@@ -371,7 +439,7 @@ class PrayerViewModel(
     }
 
     private fun missingMuezzinAudioWarning(): String {
-        val id = uiState.value.settings.muezzinId
+        val id = settingsRepository.current.muezzinId
         if (id == "system_alarm") return ""
         return if (AdhanAudioCache.getCachedFile(appContext, id) == null) {
             "\n" + appContext.getString(R.string.msg_missing_muezzin_warning)
@@ -380,7 +448,6 @@ class PrayerViewModel(
 
     fun scheduleRealSystemAdhanTest5s() {
         val audit = PermissionHelper.auditPermissions(appContext)
-        uiState.update { it.copy(permissionAudit = audit) }
         val result = AlarmScheduler.scheduleDiagnosticAdhanTest(appContext, delaySeconds = 5)
         updateAlarmDiagnostics()
         val msg = when {
@@ -388,7 +455,7 @@ class PrayerViewModel(
             !result.usedExactAlarm -> appContext.getString(R.string.msg_adhan_test_5s_inexact)
             else -> appContext.getString(R.string.msg_adhan_test_5s_ready)
         } + missingMuezzinAudioWarning()
-        uiState.update { it.copy(snackbarMessage = msg) }
+        _uiState.update { it.copy(snackbarMessage = msg) }
     }
 
     fun scheduleTestAllAdhans(enableRebootRestore: Boolean) {
@@ -405,12 +472,11 @@ class PrayerViewModel(
         } else {
             appContext.getString(R.string.msg_test_all_ready, entries.size)
         }
-        uiState.update { it.copy(permissionAudit = audit, snackbarMessage = base + restoreNote + missingMuezzinAudioWarning()) }
+        _uiState.update { it.copy(snackbarMessage = base + restoreNote + missingMuezzinAudioWarning()) }
     }
 
     fun scheduleRealSystemBubbleTest5s(category: String = "morning") {
         val audit = PermissionHelper.auditPermissions(appContext)
-        uiState.update { it.copy(permissionAudit = audit) }
         val result = AlarmScheduler.scheduleDiagnosticBubbleTest(appContext, category = category, delaySeconds = 5)
         updateAlarmDiagnostics()
         val msg = when {
@@ -418,22 +484,20 @@ class PrayerViewModel(
             !result.usedExactAlarm -> appContext.getString(R.string.msg_bubble_test_5s_inexact)
             else -> appContext.getString(R.string.msg_bubble_test_5s_ready)
         }
-        uiState.update { it.copy(snackbarMessage = msg) }
+        _uiState.update { it.copy(snackbarMessage = msg) }
     }
 
     fun triggerFloatingBubbleTest(category: String) {
         val audit = PermissionHelper.auditPermissions(appContext)
         if (!audit.overlayGranted) {
-            uiState.update {
-                it.copy(permissionAudit = audit, showPermissionsOnboardingDialog = true, snackbarMessage = appContext.getString(R.string.msg_enable_overlay_for_bubble))
-            }
+            _uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_enable_overlay_for_bubble)) }
             return
         }
         val intent = Intent(appContext, FloatingBubbleService::class.java).apply {
             putExtra(FloatingBubbleService.EXTRA_CATEGORY, category)
         }
         val started = runCatching { ContextCompat.startForegroundService(appContext, intent) }.isSuccess
-        uiState.update {
+        _uiState.update {
             it.copy(snackbarMessage = appContext.getString(if (started) R.string.msg_bubble_shown else R.string.msg_bubble_failed))
         }
     }
@@ -441,12 +505,14 @@ class PrayerViewModel(
     fun updateAlarmDiagnostics() {
         val diag = AlarmScheduler.inspectScheduledAlarms(appContext).summaryLineAr
         val logs = prefs.loadAdhanLogs()
-        uiState.update { it.copy(diagnosticSummaryText = diag, adhanLogs = logs) }
+        _uiState.update { it.copy(diagnosticSummaryText = diag, adhanLogs = logs) }
     }
 
     fun clearAdhanLogs() {
         prefs.clearAdhanLogs()
         updateAlarmDiagnostics()
-        uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_adhan_logs_cleared)) }
+        _uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_adhan_logs_cleared)) }
     }
+
+    fun clearSnackbar() = _uiState.update { it.copy(snackbarMessage = null) }
 }
