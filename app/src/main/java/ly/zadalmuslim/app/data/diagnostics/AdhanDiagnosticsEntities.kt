@@ -93,3 +93,16 @@ data class DiagnosticTestStateEntity(
             )
     }
 }
+
+@Entity(tableName = "boot_receipts")
+data class BootReceiptEntity(
+    @PrimaryKey val id: Int = SINGLETON_ID,
+    val lastBootTimestampMillis: Long = 0L,
+    val rescheduleSucceeded: Boolean = false,
+    val scheduledAlarmCount: Int = 0,
+    val lastBootAction: String = ""
+) {
+    companion object {
+        const val SINGLETON_ID = 1
+    }
+}

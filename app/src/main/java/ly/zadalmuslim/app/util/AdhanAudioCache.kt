@@ -9,6 +9,22 @@ import ly.zadalmuslim.app.data.AdhanManifestRepository
 import java.io.File
 import java.security.MessageDigest
 
+enum class AudioValidationFailure {
+    MISSING,
+    TOO_SMALL,
+    SIZE_MISMATCH,
+    SHA256_MISMATCH,
+    HASH_ERROR
+}
+
+data class LocalAudioValidation(
+    val file: File?,
+    val failure: AudioValidationFailure? = null,
+    val detail: String = ""
+) {
+    val isValid: Boolean get() = file != null && failure == null
+}
+
 /**
  * Local-first Adhan audio cache with strict integrity checks (existence, size, SHA-256)
  * and safe atomic replacement so an existing valid file is never lost on failure.
@@ -69,40 +85,84 @@ object AdhanAudioCache {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    fun isValidLocalFile(
+    fun validateLocalFile(
         file: File,
         expectedSizeBytes: Long = 0L,
         expectedSha256: String = ""
-    ): Boolean {
-        if (!file.exists() || !file.isFile) return false
+    ): LocalAudioValidation {
+        if (!file.exists() || !file.isFile) {
+            return LocalAudioValidation(
+                file = null,
+                failure = AudioValidationFailure.MISSING,
+                detail = "path=${file.name}"
+            )
+        }
         val actualSize = file.length()
         if (expectedSizeBytes > 0L) {
             if (actualSize != expectedSizeBytes) {
-                Log.w(
-                    TAG,
-                    "AdhanAudioCache: size mismatch for ${file.name} (actual=$actualSize expected=$expectedSizeBytes)"
+                val detail = "actual=${actualSize}B expected=${expectedSizeBytes}B"
+                Log.w(TAG, "AdhanAudioCache: size mismatch for ${file.name} ($detail)")
+                return LocalAudioValidation(
+                    file = null,
+                    failure = AudioValidationFailure.SIZE_MISMATCH,
+                    detail = detail
                 )
-                return false
             }
         } else if (actualSize <= MIN_VALID_AUDIO_BYTES) {
-            Log.w(TAG, "AdhanAudioCache: file too small for ${file.name} (actual=$actualSize)")
-            return false
+            val detail = "actual=${actualSize}B min=${MIN_VALID_AUDIO_BYTES}B"
+            Log.w(TAG, "AdhanAudioCache: file too small for ${file.name} ($detail)")
+            return LocalAudioValidation(
+                file = null,
+                failure = AudioValidationFailure.TOO_SMALL,
+                detail = detail
+            )
         }
         val normalizedExpectedSha = expectedSha256.trim().lowercase()
         if (normalizedExpectedSha.isNotEmpty()) {
             val actualSha = runCatching { computeSha256(file) }
                 .onFailure { err ->
                     Log.w(TAG, "AdhanAudioCache: SHA-256 computation failed for ${file.name}", err)
-                }.getOrNull() ?: return false
-            if (!actualSha.equals(normalizedExpectedSha, ignoreCase = true)) {
-                Log.w(
-                    TAG,
-                    "AdhanAudioCache: SHA-256 mismatch for ${file.name} (actual=$actualSha expected=$normalizedExpectedSha)"
+                }.getOrNull()
+                ?: return LocalAudioValidation(
+                    file = null,
+                    failure = AudioValidationFailure.HASH_ERROR,
+                    detail = "sha256 computation failed for ${file.name}"
                 )
-                return false
+            if (!actualSha.equals(normalizedExpectedSha, ignoreCase = true)) {
+                val detail = "actual=${actualSha.take(10)}.. expected=${normalizedExpectedSha.take(10)}.."
+                Log.w(TAG, "AdhanAudioCache: SHA-256 mismatch for ${file.name} ($detail)")
+                return LocalAudioValidation(
+                    file = null,
+                    failure = AudioValidationFailure.SHA256_MISMATCH,
+                    detail = detail
+                )
             }
         }
-        return true
+        return LocalAudioValidation(file = file, failure = null, detail = "ok:${actualSize}B")
+    }
+
+    fun isValidLocalFile(
+        file: File,
+        expectedSizeBytes: Long = 0L,
+        expectedSha256: String = ""
+    ): Boolean = validateLocalFile(file, expectedSizeBytes, expectedSha256).isValid
+
+    fun validateCachedFile(
+        context: Context,
+        muezzinId: String,
+        expectedSizeBytes: Long = 0L,
+        expectedSha256: String = ""
+    ): LocalAudioValidation {
+        if (muezzinId.isBlank() || AdhanManifestRepository.isBuiltInDefaultId(muezzinId)) {
+            return LocalAudioValidation(file = null, failure = AudioValidationFailure.MISSING, detail = "built_in_default")
+        }
+        val target = getTargetFile(context, muezzinId)
+        val manifestInfo = if (expectedSizeBytes <= 0L || expectedSha256.isBlank()) {
+            runCatching { AdhanManifestRepository.findMuezzin(context, muezzinId) }.getOrNull()
+        } else null
+        val effectiveSize = if (expectedSizeBytes > 0L) expectedSizeBytes else manifestInfo?.sizeBytes ?: 0L
+        val effectiveSha = expectedSha256.ifBlank { manifestInfo?.sha256.orEmpty() }
+        return validateLocalFile(target, effectiveSize, effectiveSha)
     }
 
     /**
@@ -115,18 +175,12 @@ object AdhanAudioCache {
         expectedSizeBytes: Long = 0L,
         expectedSha256: String = ""
     ): File? {
-        if (muezzinId.isBlank() || muezzinId == "system_alarm") return null
-        val target = getTargetFile(context, muezzinId)
-        val manifestInfo = if (expectedSizeBytes <= 0L || expectedSha256.isBlank()) {
-            runCatching { AdhanManifestRepository.findMuezzin(context, muezzinId) }.getOrNull()
-        } else null
-        val effectiveSize = if (expectedSizeBytes > 0L) expectedSizeBytes else manifestInfo?.sizeBytes ?: 0L
-        val effectiveSha = expectedSha256.ifBlank { manifestInfo?.sha256.orEmpty() }
-        return target.takeIf { isValidLocalFile(it, effectiveSize, effectiveSha) }
+        if (muezzinId.isBlank() || AdhanManifestRepository.isBuiltInDefaultId(muezzinId)) return null
+        return validateCachedFile(context, muezzinId, expectedSizeBytes, expectedSha256).file
     }
 
     fun getCachedFileSize(context: Context, muezzinId: String): Long {
-        if (muezzinId.isBlank() || muezzinId == "system_alarm") return 0L
+        if (muezzinId.isBlank() || AdhanManifestRepository.isBuiltInDefaultId(muezzinId)) return 0L
         val file = getCachedFile(context, muezzinId) ?: return 0L
         return file.length()
     }
@@ -141,8 +195,9 @@ object AdhanAudioCache {
         expectedSizeBytes: Long = 0L,
         expectedSha256: String = ""
     ): Boolean {
-        if (!isValidLocalFile(partFile, expectedSizeBytes, expectedSha256)) {
-            Log.w(TAG, "AdhanAudioCache: rejecting invalid .part file ${partFile.name}; keeping existing file untouched")
+        val check = validateLocalFile(partFile, expectedSizeBytes, expectedSha256)
+        if (!check.isValid) {
+            Log.w(TAG, "AdhanAudioCache: rejecting invalid .part file ${partFile.name} (${check.failure}: ${check.detail}); keeping existing file untouched")
             runCatching { partFile.delete() }
             return false
         }

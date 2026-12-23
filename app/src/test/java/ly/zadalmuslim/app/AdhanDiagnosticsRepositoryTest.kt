@@ -27,6 +27,7 @@ class AdhanDiagnosticsRepositoryTest {
 
     private lateinit var context: Context
     private lateinit var db: AdhanDiagnosticsDatabase
+    private val repos = mutableListOf<AdhanDiagnosticsRepository>()
 
     @Before
     fun setUp() {
@@ -38,14 +39,20 @@ class AdhanDiagnosticsRepositoryTest {
     }
 
     @After
-    fun tearDown() {
+    fun tearDown() = runBlocking {
+        repos.forEach {
+            it.awaitPendingWrites()
+            it.closeForTesting()
+        }
+        repos.clear()
         db.close()
         AdhanDiagnosticsRepository.resetForTesting()
     }
 
     @Test
     fun migratesLegacySharedPreferencesLogsAndDiagnosticsIntoRoomOnce() = runBlocking {
-        val prefs = context.getSharedPreferences("nusuk_prefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("diag_migration_test_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
         val arr = JSONArray().apply {
             put(
                 JSONObject().apply {
@@ -71,7 +78,7 @@ class AdhanDiagnosticsRepositoryTest {
             .putLong("diag_test_interval_millis", 120_000L)
             .commit()
 
-        val repo = AdhanDiagnosticsRepository(db.diagnosticsDao(), prefs)
+        val repo = AdhanDiagnosticsRepository(db.diagnosticsDao(), prefs).also { repos.add(it) }
         repo.ensureMigratedFromLegacyPrefs()
         repo.awaitPendingWrites()
 
@@ -98,7 +105,7 @@ class AdhanDiagnosticsRepositoryTest {
     @Test
     fun enforcesMax200LogEntriesInRoomAndReactiveFlow() = runBlocking {
         val prefs = context.getSharedPreferences("nusuk_prefs", Context.MODE_PRIVATE)
-        val repo = AdhanDiagnosticsRepository(db.diagnosticsDao(), prefs)
+        val repo = AdhanDiagnosticsRepository(db.diagnosticsDao(), prefs).also { repos.add(it) }
         repo.ensureMigratedFromLegacyPrefs()
 
         for (i in 1..225) {
@@ -126,7 +133,7 @@ class AdhanDiagnosticsRepositoryTest {
     @Test
     fun savesAndClearsDiagnosticTestStateInRoom() = runBlocking {
         val prefs = context.getSharedPreferences("nusuk_prefs", Context.MODE_PRIVATE)
-        val repo = AdhanDiagnosticsRepository(db.diagnosticsDao(), prefs)
+        val repo = AdhanDiagnosticsRepository(db.diagnosticsDao(), prefs).also { repos.add(it) }
         repo.ensureMigratedFromLegacyPrefs()
 
         repo.saveTestState(

@@ -187,7 +187,13 @@ class FeatureViewModelsTest {
         assertNotEquals(tripoliDistance, qiblaVm.uiState.value.distanceToKaabaKm, 100.0)
 
         // PrayerViewModel reactively recomputed prayer schedule for London
-        val londonTimes = prayerVm.uiState.value.prayerItems.map { it.key to it.displayTime }
+        var londonTimes = prayerVm.uiState.value.prayerItems.map { it.key to it.displayTime }
+        repeat(20) {
+            if (londonTimes != tripoliTimes && londonTimes.size == 6) return@repeat
+            Thread.sleep(25)
+            drainCoroutines()
+            londonTimes = prayerVm.uiState.value.prayerItems.map { it.key to it.displayTime }
+        }
         assertEquals(6, londonTimes.size)
         assertNotEquals(
             "Expected London times to differ from Tripoli times; city=${settingsRepo.current.cityId}, tz=${settingsRepo.current.timeZoneId}, err=${prayerVm.uiState.value.prayerError}, updatedAt=${prayerVm.uiState.value.lastTimingsUpdatedMillis}",
@@ -213,8 +219,8 @@ class FeatureViewModelsTest {
         assertTrue(settingsVm.uiState.value.showPermissionsOnboardingDialog)
         assertTrue(settingsRepo.current.use24HourFormat)
 
-        mosquesVm.setMosqueSearchRadius(5000)
+        mosquesVm.updateLocationSearchQuery("طرابلس")
         drainCoroutines()
-        assertEquals(5000, mosquesVm.uiState.value.mosqueSearchResult.radiusMeters)
+        assertEquals("طرابلس", mosquesVm.uiState.value.locationSearchQuery)
     }
 }

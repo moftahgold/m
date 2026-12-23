@@ -70,4 +70,13 @@ interface AdhanDiagnosticsDao {
 
     @Query("DELETE FROM diagnostic_test_state")
     suspend fun clearTestState()
+
+    @Query("SELECT * FROM boot_receipts WHERE id = 1 LIMIT 1")
+    fun observeBootReceipt(): Flow<BootReceiptEntity?>
+
+    @Query("SELECT * FROM boot_receipts WHERE id = 1 LIMIT 1")
+    suspend fun getBootReceipt(): BootReceiptEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBootReceipt(entity: BootReceiptEntity)
 }

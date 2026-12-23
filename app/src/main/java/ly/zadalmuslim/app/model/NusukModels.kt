@@ -68,16 +68,32 @@ data class MuezzinOption(
     val originAr: String,
     val audioUrl: String?,
     val name: String = id,
-    val fileName: String = if (id == "system_alarm") "" else "$id.mp3",
+    val fileName: String = if (id in BUILT_IN_IDS) "" else "$id.mp3",
     val sizeBytes: Long = 0L,
     val sha256: String = "",
     val version: Int = 1,
     val durationSeconds: Int = 0,
-    val isDefault: Boolean = (id == "system_alarm"),
+    val isDefault: Boolean = (id in BUILT_IN_IDS),
     val license: String = "",
     val licenseUrl: String = "",
-    val sourceNote: String = ""
-)
+    val sourceNote: String = "",
+    val prayerScope: String = PRAYER_SCOPE_ALL,
+    val fallbackUrls: List<String> = emptyList()
+) {
+    fun supportsPrayer(prayerKey: PrayerKey?): Boolean {
+        if (prayerKey == null) return true
+        return when (prayerScope.uppercase()) {
+            PRAYER_SCOPE_FAJR_ONLY -> prayerKey == PrayerKey.FAJR
+            else -> true
+        }
+    }
+
+    companion object {
+        const val PRAYER_SCOPE_ALL = "ALL"
+        const val PRAYER_SCOPE_FAJR_ONLY = "FAJR_ONLY"
+        val BUILT_IN_IDS = setOf("bundled_regular", "bundled_fajr", "adhan_default", "system_alarm")
+    }
+}
 
 typealias MuezzinDownloadInfo = MuezzinOption
 
@@ -276,6 +292,17 @@ object NusukCatalog {
             fileName = "alaqsa.mp3",
             license = "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
             sourceNote = "يمكن تهيئة الرابط وبصمة SHA-256 والترخيص عبر adhan_manifest.json."
+        ),
+        MuezzinOption(
+            id = "adhan_default",
+            nameAr = "الأذان الافتراضي (محلي)",
+            originAr = "محلي",
+            audioUrl = null,
+            name = "Default Adhan (Bundled)",
+            fileName = "",
+            isDefault = true,
+            license = "ملف صوتي محلي اختياري يضعه مالك المشروع في res/raw/adhan_default.mp3 مع fallback لنغمة المنبه",
+            sourceNote = "يُشغّل res/raw/adhan_default.mp3 عند توفره، وإلا يتراجع تلقائيًا لنغمة منبه الهاتف دون إنترنت."
         ),
         MuezzinOption(
             id = "system_alarm",

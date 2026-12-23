@@ -25,7 +25,9 @@ import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -49,9 +51,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ly.zadalmuslim.app.R
 import ly.zadalmuslim.app.data.AdhanDownloadStatus
+import ly.zadalmuslim.app.data.AdhanManifestRepository
 import ly.zadalmuslim.app.data.MuezzinDownloadState
 import ly.zadalmuslim.app.data.diagnostics.AdhanDiagnosticStatus
 import ly.zadalmuslim.app.model.AdhanLogEntry
@@ -81,7 +85,8 @@ internal fun SettingsPermissionsSection(
     onTestAllAdhansWithRebootRestore: () -> Unit,
     onRefreshAdhanLogs: () -> Unit,
     onClearAdhanLogs: () -> Unit,
-    onTestRealBubble5s: () -> Unit
+    onTestRealBubble5s: () -> Unit,
+    onOpenMuezzinPicker: () -> Unit = {}
 ) {
     SettingsSectionCard(title = "صلاحيات الهاتف والفقاعة العائمة") {
         val audit = state.permissionAudit
@@ -119,16 +124,35 @@ internal fun SettingsPermissionsSection(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = state.diagnosticSummaryText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                )
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = state.diagnosticSummaryText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (state.lastBootReceiptSummary.isNotBlank()) {
+                        Text(
+                            text = state.lastBootReceiptSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("settings_boot_receipt_text")
+                        )
+                    }
+                }
             }
         }
 
+        val currentMuezzinNameAr = state.muezzinCatalog
+            .firstOrNull { it.id == state.settings.muezzinId }?.nameAr
+            ?: stringResource(R.string.muezzin_adhan_default)
+        val pendingMuezzinNameAr = state.pendingDefaultMuezzinId?.let { pid ->
+            state.muezzinCatalog.firstOrNull { it.id == pid }?.nameAr
+        }
+
         SettingsAdhanTestsBlock(
+            currentMuezzinNameAr = currentMuezzinNameAr,
+            pendingDefaultMuezzinNameAr = pendingMuezzinNameAr,
+            onOpenMuezzinPicker = onOpenMuezzinPicker,
             onOpenPermissionsDialog = onOpenPermissionsDialog,
             onSendPermissionGuides = onSendPermissionGuides,
             onTestOverlayBubble = onTestOverlayBubble,
@@ -151,6 +175,9 @@ internal fun SettingsPermissionsSection(
 
 @Composable
 private fun SettingsAdhanTestsBlock(
+    currentMuezzinNameAr: String,
+    pendingDefaultMuezzinNameAr: String?,
+    onOpenMuezzinPicker: () -> Unit,
     onOpenPermissionsDialog: () -> Unit,
     onSendPermissionGuides: () -> Unit,
     onTestOverlayBubble: (String) -> Unit,
@@ -160,6 +187,35 @@ private fun SettingsAdhanTestsBlock(
     onTestAllAdhansWithRebootRestore: () -> Unit,
     onTestRealBubble5s: () -> Unit
 ) {
+    OutlinedButton(
+        onClick = onOpenMuezzinPicker,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("settings_muezzin_picker_btn"),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Icon(Icons.Rounded.Mosque, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.size(6.dp))
+        Text(
+            text = stringResource(R.string.muezzin_picker_button, currentMuezzinNameAr),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
+    }
+
+    if (!pendingDefaultMuezzinNameAr.isNullOrBlank()) {
+        Text(
+            text = "${stringResource(R.string.muezzin_pending_default_badge)}: $pendingDefaultMuezzinNameAr",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+    }
+
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
             onClick = onOpenPermissionsDialog,
@@ -447,7 +503,8 @@ internal fun SettingsOemCompatibilitySection(
     batteryOptimizationExempt: Boolean,
     onOpenBatteryOptimization: () -> Unit,
     onOpenOemAutoStart: () -> Unit,
-    onOpenXiaomiPopupPermissions: () -> Unit
+    onOpenXiaomiPopupPermissions: () -> Unit,
+    onOpenOemGuide: () -> Unit = {}
 ) {
     SettingsSectionCard(
         title = "توافق الجهاز والبطارية (${PermissionHelper.manufacturerDisplayName()})"
@@ -464,6 +521,17 @@ internal fun SettingsOemCompatibilitySection(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        OutlinedButton(
+            onClick = onOpenOemGuide,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("settings_open_oem_guide_btn"),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Text(stringResource(R.string.oem_guide_open_btn))
+        }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(
@@ -770,6 +838,7 @@ private fun SettingsMuezzinListBlock(
             info = m,
             downloadState = dlState,
             selected = state.settings.muezzinId == m.id,
+            isPendingDefault = state.pendingDefaultMuezzinId == m.id,
             isPlaying = isThisPlaying,
             isLoading = isThisLoading,
             rowTestTag = "settings_muezzin_${m.id}",
@@ -784,7 +853,7 @@ private fun SettingsMuezzinListBlock(
         )
     }
     val hasRemovableAdhanAudio = state.muezzinCatalog.any { info ->
-        !info.isDefault && info.id != "system_alarm" && run {
+        !info.isDefault && !AdhanManifestRepository.isBuiltInDefaultId(info.id) && run {
             val st = state.muezzinDownloadStates[info.id]
             st != null && (st.isOfflineReady || st.downloadedBytes > 0L)
         }

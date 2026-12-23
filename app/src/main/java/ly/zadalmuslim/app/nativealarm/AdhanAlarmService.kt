@@ -27,8 +27,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import ly.zadalmuslim.app.R
+import ly.zadalmuslim.app.data.AdhanAudioResolver
+import ly.zadalmuslim.app.data.AdhanAudioSource
+import ly.zadalmuslim.app.data.AdhanAudioValidation
 import ly.zadalmuslim.app.data.AdhanManifestRepository
 import ly.zadalmuslim.app.data.NusukPreferences
+import ly.zadalmuslim.app.data.NusukSettingsSnapshot
+import ly.zadalmuslim.app.data.diagnostics.AdhanDiagnosticStatus
+import ly.zadalmuslim.app.model.PrayerKey
 import ly.zadalmuslim.app.util.AdhanAudioCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -229,13 +235,46 @@ class AdhanAlarmService : Service() {
             return START_NOT_STICKY
         }
 
+        // Suppress audio playback during an active phone call so audio focus cannot drop the Adhan silently
+        val audioManagerForCall = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val isActiveCall = audioManagerForCall.mode == AudioManager.MODE_IN_CALL ||
+            audioManagerForCall.mode == AudioManager.MODE_IN_COMMUNICATION
+        if (isActiveCall && !isTest) {
+            val inCallNotif = NotificationCompat.Builder(this, PermissionHelper.CHANNEL_ADHAN_ALARM)
+                .setSmallIcon(R.drawable.ic_stat_mosque)
+                .setContentTitle(getString(R.string.adhan_in_call_notif_title, prayerName))
+                .setContentText(getString(R.string.adhan_in_call_notif_body, prayerName))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setAutoCancel(true)
+                .setContentIntent(fullScreenPending)
+                .build()
+            runCatching { nm.notify(AdhanAlarmActivity.ADHAN_NOTIFICATION_ID + 1, inCallNotif) }
+                .onFailure { err -> Log.w(TAG, "AdhanAlarmService: in-call notification failed", err) }
+            recordAudioOutcome(
+                audioStatus = getString(R.string.adhan_in_call_notif_title, prayerName),
+                error = "ACTIVE_CALL"
+            )
+            releaseWakeLock()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val useMusicStream = settings.adhanAudioStream == NusukSettingsSnapshot.AUDIO_STREAM_MUSIC
+        val activeStreamType = if (useMusicStream) AudioManager.STREAM_MUSIC else AudioManager.STREAM_ALARM
         val alarmAttrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setUsage(if (useMusicStream) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
 
+        val parsedPrayerKey = PrayerKey.entries.firstOrNull {
+            it.name.equals(prayerKey, ignoreCase = true) ||
+                it.apiKey.equals(prayerKey, ignoreCase = true) ||
+                it.nameAr == prayerName
+        }
+
         try {
-            configureVolumeAndFocus(settings.adhanVolumePercent, alarmAttrs)
+            configureVolumeAndFocus(settings.adhanVolumePercent, alarmAttrs, activeStreamType)
             triggerAlarmVibration(alarmAttrs)
             startAdhanPlayback(
                 muezzinId = muezzin.id,
@@ -243,6 +282,8 @@ class AdhanAlarmService : Service() {
                 expectedSizeBytes = muezzin.sizeBytes,
                 expectedSha256 = muezzin.sha256,
                 attrs = alarmAttrs,
+                streamType = activeStreamType,
+                prayerKey = parsedPrayerKey,
                 muted = settings.adhanVolumePercent <= 0
             )
 
@@ -284,10 +325,14 @@ class AdhanAlarmService : Service() {
         }
     }
 
-    private fun configureVolumeAndFocus(volumePercent: Int, attrs: AudioAttributes) {
+    private fun configureVolumeAndFocus(
+        volumePercent: Int,
+        attrs: AudioAttributes,
+        streamType: Int = AudioManager.STREAM_ALARM
+    ) {
         runCatching {
             val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
+            val maxVol = audioManager.getStreamMaxVolume(streamType).coerceAtLeast(1)
             val inVoiceCall = audioManager.mode == AudioManager.MODE_IN_CALL ||
                 audioManager.mode == AudioManager.MODE_IN_COMMUNICATION ||
                 audioManager.mode == AudioManager.MODE_RINGTONE
@@ -298,9 +343,9 @@ class AdhanAlarmService : Service() {
                 else -> ((volumePercent / 100f) * maxVol).roundToInt().coerceIn(1, maxVol)
             }
             runCatching {
-                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, targetVol, 0)
+                audioManager.setStreamVolume(streamType, targetVol, 0)
             }.onFailure { err ->
-                Log.w(TAG, "AdhanAlarmService: setStreamVolume failed target=$targetVol/$maxVol", err)
+                Log.w(TAG, "AdhanAlarmService: setStreamVolume failed stream=$streamType target=$targetVol/$maxVol", err)
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -314,7 +359,7 @@ class AdhanAlarmService : Service() {
                 @Suppress("DEPRECATION")
                 audioManager.requestAudioFocus(
                     null,
-                    AudioManager.STREAM_ALARM,
+                    streamType,
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
                 )
             }
@@ -383,6 +428,8 @@ class AdhanAlarmService : Service() {
         expectedSizeBytes: Long,
         expectedSha256: String,
         attrs: AudioAttributes,
+        streamType: Int = AudioManager.STREAM_ALARM,
+        prayerKey: PrayerKey? = null,
         muted: Boolean = false
     ) {
         stopMediaOnly()
@@ -390,18 +437,24 @@ class AdhanAlarmService : Service() {
         isAsyncMediaPrepared = false
         val playerVol = if (muted) 0f else 1.0f
 
-        val cachedFile = if (muezzinId == "system_alarm") {
+        val requestedInfo = AdhanManifestRepository.findMuezzin(this, muezzinId)
+        val outOfScope = requestedInfo != null &&
+            !requestedInfo.isDefault &&
+            !requestedInfo.supportsPrayer(prayerKey)
+        val isBuiltInDefault = AdhanManifestRepository.isBuiltInDefaultId(muezzinId)
+        val validation = if (isBuiltInDefault || outOfScope) {
             null
         } else {
-            AdhanAudioCache.getCachedFile(
+            AdhanAudioCache.validateCachedFile(
                 context = this,
                 muezzinId = muezzinId,
                 expectedSizeBytes = expectedSizeBytes,
                 expectedSha256 = expectedSha256
             )
         }
-        val expectedPath = if (muezzinId == "system_alarm") {
-            "محلي: نغمة النظام"
+        val cachedFile = if (outOfScope) null else validation?.file
+        val expectedPath = if (isBuiltInDefault) {
+            "local:$muezzinId"
         } else {
             AdhanAudioCache.getTargetFile(this, muezzinId).absolutePath
         }
@@ -432,7 +485,9 @@ class AdhanAlarmService : Service() {
                             playFallbackAlarmTone(
                                 attrs = attrs,
                                 muted = muted,
-                                reason = "المؤذن: $muezzinNameAr | المسار: ${cachedFile.absolutePath} | خطأ تشغيل محلي ($what/$extra) — تحويل للصوت الافتراضي"
+                                reason = "المؤذن: $muezzinNameAr | المسار: ${cachedFile.absolutePath} | خطأ تشغيل محلي ($what/$extra) — تحويل للصوت الافتراضي",
+                                preferRawDefault = true,
+                                chainPrefix = "local:$muezzinId(PLAYBACK_ERROR $what/$extra)"
                             )
                         }
                         true
@@ -467,49 +522,77 @@ class AdhanAlarmService : Service() {
             val cacheErr = startedResult.exceptionOrNull()?.let {
                 "المؤذن: $muezzinNameAr | المسار: ${cachedFile.absolutePath} | تعذّر تشغيل الملف المحلي: ${it.message}"
             }
-            playFallbackAlarmTone(attrs, muted, reason = cacheErr)
+            playFallbackAlarmTone(
+                attrs = attrs,
+                muted = muted,
+                reason = cacheErr,
+                preferRawDefault = true,
+                chainPrefix = "local:$muezzinId(PREPARE_ERROR)"
+            )
             return
         }
 
         // Strictly offline policy: never stream over network or start a download at Adhan time.
-        val fallbackReason = if (muezzinId == "system_alarm") {
-            "المؤذن: $muezzinNameAr | المصدر: افتراضي محلي"
+        val failureCode = when {
+            outOfScope -> AdhanDiagnosticStatus.FALLBACK_OUT_OF_SCOPE.code
+            else -> validation?.failure?.name ?: "BUILT_IN_DEFAULT"
+        }
+        val failureDetail = if (outOfScope) {
+            getString(R.string.adhan_fb_out_of_scope)
         } else {
-            "المؤذن: $muezzinNameAr | المسار: $expectedPath | غير متوفر محليًا — تم تشغيل الصوت الافتراضي دون انتظار الشبكة"
+            validation?.detail.orEmpty()
+        }
+        val preferRawDefault = muezzinId != AdhanManifestRepository.LEGACY_SYSTEM_ALARM_ID
+        val fallbackReason = if (isBuiltInDefault) {
+            null
+        } else {
+            "muezzin=$muezzinNameAr | code=$failureCode ($failureDetail) | path=$expectedPath"
+        }
+        val chainPrefix = if (isBuiltInDefault) {
+            muezzinId
+        } else {
+            "local:$muezzinId($failureCode)"
         }
         Log.i(
             TAG,
-            "AdhanAlarmService: playback source=default_fallback muezzin='$muezzinNameAr'($muezzinId) expectedPath=$expectedPath muted=$muted (no network calls at Adhan time)"
+            "AdhanAlarmService: playback source=default_fallback muezzin='$muezzinNameAr'($muezzinId) failure=$failureCode detail='$failureDetail' expectedPath=$expectedPath muted=$muted stream=$streamType (no network calls at Adhan time)"
         )
         playFallbackAlarmTone(
             attrs = attrs,
             muted = muted,
-            reason = if (muezzinId == "system_alarm") null else fallbackReason
+            reason = fallbackReason,
+            preferRawDefault = preferRawDefault,
+            chainPrefix = chainPrefix,
+            streamType = streamType,
+            prayerKey = prayerKey
         )
     }
 
-    private fun ensureAudibleAlarmStream(muted: Boolean): Pair<Int, Int> {
+    private fun ensureAudibleAlarmStream(
+        muted: Boolean,
+        streamType: Int = AudioManager.STREAM_ALARM
+    ): Pair<Int, Int> {
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
+        val maxVol = audioManager.getStreamMaxVolume(streamType).coerceAtLeast(1)
         val inVoiceCall = audioManager.mode == AudioManager.MODE_IN_CALL ||
             audioManager.mode == AudioManager.MODE_IN_COMMUNICATION ||
             audioManager.mode == AudioManager.MODE_RINGTONE
         val currentVol = runCatching {
-            audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+            audioManager.getStreamVolume(streamType)
         }.onFailure { err ->
-            Log.w(TAG, "AdhanAlarmService: getStreamVolume failed", err)
+            Log.w(TAG, "AdhanAlarmService: getStreamVolume failed stream=$streamType", err)
         }.getOrDefault(0)
 
         if (!muted && currentVol <= 0) {
             val safeFallbackVol = if (inVoiceCall) 1 else (maxVol * 0.7f).roundToInt().coerceIn(1, maxVol)
             runCatching {
-                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, safeFallbackVol, 0)
+                audioManager.setStreamVolume(streamType, safeFallbackVol, 0)
             }.onFailure { err ->
-                Log.w(TAG, "AdhanAlarmService: ensureAudibleAlarmStream failed vol=$safeFallbackVol", err)
+                Log.w(TAG, "AdhanAlarmService: ensureAudibleAlarmStream failed stream=$streamType vol=$safeFallbackVol", err)
             }
-            val updated = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_ALARM) }
+            val updated = runCatching { audioManager.getStreamVolume(streamType) }
                 .getOrDefault(safeFallbackVol)
-            Log.i(TAG, "AdhanAlarmService: STREAM_ALARM raised from 0 to $updated/$maxVol (inCall=$inVoiceCall)")
+            Log.i(TAG, "AdhanAlarmService: stream=$streamType raised from 0 to $updated/$maxVol (inCall=$inVoiceCall)")
             return updated to maxVol
         }
         return currentVol to maxVol
@@ -518,22 +601,40 @@ class AdhanAlarmService : Service() {
     private fun playFallbackAlarmTone(
         attrs: AudioAttributes,
         muted: Boolean = false,
-        reason: String? = null
+        reason: String? = null,
+        preferRawDefault: Boolean = true,
+        chainPrefix: String = "",
+        streamType: Int = AudioManager.STREAM_ALARM,
+        prayerKey: PrayerKey? = null
     ) {
         stopMediaOnly()
         cancelPrepareTimeout()
         val playerVol = if (muted) 0f else 1.0f
-        val (streamVol, maxVol) = ensureAudibleAlarmStream(muted)
+        val (streamVol, maxVol) = ensureAudibleAlarmStream(muted, streamType)
         Log.i(
             TAG,
-            "AdhanAlarmService: playFallbackAlarmTone stream=STREAM_ALARM vol=$streamVol/$maxVol muted=$muted reason=$reason"
+            "AdhanAlarmService: playFallbackAlarmTone stream=$streamType vol=$streamVol/$maxVol muted=$muted reason=$reason preferRaw=$preferRawDefault"
         )
 
+        val bundledFajrResId = if (preferRawDefault && prayerKey == PrayerKey.FAJR) {
+            AdhanManifestRepository.resolveBundledRawResId(this, AdhanManifestRepository.BUNDLED_FAJR_ID)
+        } else 0
+        val bundledRegularResId = if (preferRawDefault) {
+            AdhanManifestRepository.resolveBundledRawResId(this, AdhanManifestRepository.BUNDLED_REGULAR_ID)
+        } else 0
+        val legacyRawResId = if (preferRawDefault) {
+            AdhanManifestRepository.resolveBundledRawResId(this, AdhanManifestRepository.LEGACY_DEFAULT_ID)
+        } else 0
+        val anyRawFound = bundledFajrResId != 0 || bundledRegularResId != 0 || legacyRawResId != 0
         val candidateUris = buildList {
-            // Optional bundled licensed res/raw/adhan_default file if present in app resources
-            val rawResId = resources.getIdentifier("adhan_default", "raw", packageName)
-            if (rawResId != 0) {
-                add("raw:adhan_default" to android.net.Uri.parse("android.resource://$packageName/$rawResId"))
+            if (bundledFajrResId != 0) {
+                add("raw:bundled_fajr" to android.net.Uri.parse("android.resource://$packageName/$bundledFajrResId"))
+            }
+            if (bundledRegularResId != 0) {
+                add("raw:bundled_regular" to android.net.Uri.parse("android.resource://$packageName/$bundledRegularResId"))
+            }
+            if (legacyRawResId != 0) {
+                add("raw:adhan_default" to android.net.Uri.parse("android.resource://$packageName/$legacyRawResId"))
             }
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.let {
                 add("system_alarm" to it)
@@ -546,8 +647,15 @@ class AdhanAlarmService : Service() {
             }
         }
 
+        val traversedChain = mutableListOf<String>()
+        if (chainPrefix.isNotBlank()) traversedChain.add(chainPrefix)
+        if (preferRawDefault && !anyRawFound) {
+            traversedChain.add("raw:adhan_default(MISSING)")
+        }
+
         var lastUriError: String? = reason
         for ((sourceLabel, uri) in candidateUris) {
+            val isBundledRaw = sourceLabel.startsWith("raw:")
             var allocatedMp: MediaPlayer? = null
             val res = runCatching {
                 val mp = MediaPlayer().also { allocatedMp = it }.apply {
@@ -555,7 +663,14 @@ class AdhanAlarmService : Service() {
                     setAudioAttributes(attrs)
                     setVolume(playerVol, playerVol)
                     setDataSource(this@AdhanAlarmService, uri)
-                    isLooping = true
+                    isLooping = !isBundledRaw
+                    if (isBundledRaw) {
+                        setOnCompletionListener { completed ->
+                            if (mediaPlayer === completed) {
+                                stopAlarmAndService(notifyActivity = true)
+                            }
+                        }
+                    }
                     prepare()
                     start()
                 }
@@ -563,24 +678,27 @@ class AdhanAlarmService : Service() {
                 isAsyncMediaPrepared = true
                 val autoStop = Runnable { stopAlarmAndService(notifyActivity = false) }
                 prepareTimeoutRunnable = autoStop
-                mainHandler.postDelayed(autoStop, 90_000L)
+                mainHandler.postDelayed(autoStop, if (isBundledRaw) 260_000L else 90_000L)
             }
             if (res.isSuccess) {
+                traversedChain.add(sourceLabel)
+                val chainSummary = traversedChain.joinToString(" → ")
                 Log.i(
                     TAG,
-                    "AdhanAlarmService: fallback tone started source=$sourceLabel stream=STREAM_ALARM vol=$streamVol/$maxVol muted=$muted reason=$reason"
+                    "AdhanAlarmService: fallback tone started chain=[$chainSummary] stream=$streamType vol=$streamVol/$maxVol muted=$muted reason=$reason"
                 )
                 val statusLabel = when {
                     muted -> getString(R.string.service_audio_started_muted, sourceLabel)
-                    sourceLabel == "raw:adhan_default" -> getString(R.string.service_audio_started_default_adhan, streamVol, maxVol)
+                    isBundledRaw -> getString(R.string.service_audio_started_default_adhan, streamVol, maxVol)
                     else -> getString(R.string.service_audio_started_fallback_alarm, sourceLabel, streamVol, maxVol)
-                }
+                } + if (traversedChain.size > 1) " [$chainSummary]" else ""
                 recordAudioOutcome(
                     audioStatus = statusLabel,
                     error = reason
                 )
                 return
             } else {
+                traversedChain.add("$sourceLabel(ERR)")
                 allocatedMp?.let { failed ->
                     runCatching { failed.reset() }
                     runCatching { failed.release() }

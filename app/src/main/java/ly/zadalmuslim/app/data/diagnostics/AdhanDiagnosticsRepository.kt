@@ -52,6 +52,7 @@ class AdhanDiagnosticsRepository internal constructor(
     private val cachedTestState = AtomicReference<DiagnosticAdhanTestState>(
         if (!migrated) readLegacyTestState() else DiagnosticAdhanTestState()
     )
+    private val cachedBootReceipt = AtomicReference<BootReceiptEntity?>(null)
 
     init {
         writeScope.launch {
@@ -160,6 +161,7 @@ class AdhanDiagnosticsRepository internal constructor(
         val dbSchedule = dao.getKv(KEY_DIAG_LAST_SCHEDULE)
         val dbFired = dao.getKv(KEY_DIAG_LAST_FIRED)
         val dbTestState = dao.getTestState()?.toDomain()
+        val dbBootReceipt = dao.getBootReceipt()
         synchronized(lock) {
             if (dbLogs.isNotEmpty() || cachedLogs.get().isEmpty()) {
                 cachedLogs.set(dbLogs)
@@ -167,6 +169,9 @@ class AdhanDiagnosticsRepository internal constructor(
             dbSchedule?.let { cachedLastSchedule.set(it) }
             dbFired?.let { cachedLastFired.set(it) }
             dbTestState?.let { cachedTestState.set(it) }
+            if (dbBootReceipt != null) {
+                cachedBootReceipt.set(dbBootReceipt)
+            }
         }
     }
 
@@ -177,6 +182,11 @@ class AdhanDiagnosticsRepository internal constructor(
             marker.complete(Unit)
         }
         marker.await()
+    }
+
+    internal fun closeForTesting() {
+        writeQueue.close()
+        writeDispatcher.close()
     }
 
     fun getLastScheduleInfoSnapshot(): String = cachedLastSchedule.get()
@@ -366,6 +376,41 @@ class AdhanDiagnosticsRepository internal constructor(
     suspend fun getLastFiredFromDb(): String {
         ensureMigratedFromLegacyPrefs()
         return dao.getKv(KEY_DIAG_LAST_FIRED).orEmpty()
+    }
+
+    fun observeBootReceipt(): Flow<BootReceiptEntity?> =
+        dao.observeBootReceipt().map { entity ->
+            cachedBootReceipt.set(entity)
+            entity
+        }
+
+    fun getBootReceiptSnapshot(): BootReceiptEntity? = cachedBootReceipt.get()
+
+    suspend fun getBootReceiptFromDb(): BootReceiptEntity? {
+        ensureMigratedFromLegacyPrefs()
+        val entity = dao.getBootReceipt()
+        cachedBootReceipt.set(entity)
+        return entity
+    }
+
+    fun recordBootReceipt(
+        lastBootTimestampMillis: Long,
+        rescheduleSucceeded: Boolean,
+        scheduledAlarmCount: Int,
+        lastBootAction: String
+    ) {
+        val entity = BootReceiptEntity(
+            id = BootReceiptEntity.SINGLETON_ID,
+            lastBootTimestampMillis = lastBootTimestampMillis,
+            rescheduleSucceeded = rescheduleSucceeded,
+            scheduledAlarmCount = scheduledAlarmCount.coerceAtLeast(0),
+            lastBootAction = lastBootAction
+        )
+        cachedBootReceipt.set(entity)
+        enqueueWrite {
+            ensureMigratedFromLegacyPrefs()
+            dao.upsertBootReceipt(entity)
+        }
     }
 
     private fun trimLogs(entries: List<AdhanLogEntry>): List<AdhanLogEntry> =

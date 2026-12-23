@@ -2,6 +2,7 @@ package ly.zadalmuslim.app.viewmodel
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.IntentSender
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
@@ -12,7 +13,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.api.ResolvableApiException
+import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.LocationSettingsRequest
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.Dispatchers
@@ -29,9 +33,6 @@ import ly.zadalmuslim.app.data.NusukSettingsSnapshot
 import ly.zadalmuslim.app.data.SettingsRepository
 import ly.zadalmuslim.app.data.location.LocationRepository
 import ly.zadalmuslim.app.data.location.LocationSource
-import ly.zadalmuslim.app.data.mosque.MosqueRepository
-import ly.zadalmuslim.app.data.mosque.MosqueSearchResult
-import ly.zadalmuslim.app.data.mosque.MosqueSearchStatus
 import ly.zadalmuslim.app.model.CityPreset
 import ly.zadalmuslim.app.model.NusukCatalog
 import ly.zadalmuslim.app.nativealarm.PermissionHelper
@@ -44,18 +45,81 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
+ * Abstraction for checking system location service availability and launching
+ * Google Play Services location settings resolution dialogs when available.
+ */
+interface LocationSettingsChecker {
+    fun isLocationServiceEnabled(): Boolean
+    fun isGmsAvailable(): Boolean
+    fun checkGmsLocationSettings(
+        onSatisfied: () -> Unit,
+        onResolvable: (IntentSender) -> Unit,
+        onUnavailable: () -> Unit
+    )
+}
+
+class DefaultLocationSettingsChecker(
+    private val appContext: Context
+) : LocationSettingsChecker {
+    override fun isLocationServiceEnabled(): Boolean {
+        val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        return runCatching { LocationManagerCompat.isLocationEnabled(lm) }.getOrDefault(false)
+    }
+
+    override fun isGmsAvailable(): Boolean = runCatching {
+        GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(appContext) ==
+            ConnectionResult.SUCCESS
+    }.getOrDefault(false)
+
+    override fun checkGmsLocationSettings(
+        onSatisfied: () -> Unit,
+        onResolvable: (IntentSender) -> Unit,
+        onUnavailable: () -> Unit
+    ) {
+        runCatching {
+            val locationRequest = LocationRequest.Builder(
+                Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                10_000L
+            ).setMinUpdateIntervalMillis(5_000L).build()
+            val settingsRequest = LocationSettingsRequest.Builder()
+                .addLocationRequest(locationRequest)
+                .setAlwaysShow(true)
+                .build()
+            LocationServices.getSettingsClient(appContext)
+                .checkLocationSettings(settingsRequest)
+                .addOnSuccessListener { onSatisfied() }
+                .addOnFailureListener { exception ->
+                    if (exception is ResolvableApiException) {
+                        onResolvable(exception.resolution.intentSender)
+                    } else {
+                        onUnavailable()
+                    }
+                }
+        }.onFailure {
+            onUnavailable()
+        }
+    }
+}
+
+/**
  * Independent [ViewModel] owning location selection (GPS, manual city, search, coordinates)
  * and nearby mosques discovery/cache. Writes location updates to [SettingsRepository];
  * [PrayerViewModel] and [QiblaViewModel] react automatically with zero callbacks.
  */
 class MosquesViewModel(
     private val appContext: Context,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val locationSettingsChecker: LocationSettingsChecker = DefaultLocationSettingsChecker(appContext),
+    private val hasLocationPermission: () -> Boolean = {
+        PermissionHelper.auditPermissions(appContext).locationGranted
+    },
+    private val gpsTimeoutMs: Long = DEFAULT_GPS_TIMEOUT_MS
 ) : ViewModel() {
 
     private val locationRepository = LocationRepository(appContext)
-    private val mosqueRepository = MosqueRepository(appContext)
     private var locationSearchJob: Job? = null
+    private var resolutionSeq: Int = 0
+    private var openMapsSeq: Int = 0
 
     private val _uiState = MutableStateFlow(MosquesUiState())
     val uiState: StateFlow<MosquesUiState> = _uiState.asStateFlow()
@@ -70,13 +134,6 @@ class MosquesViewModel(
                         gpsStatusMessage = locState.statusMessageAr ?: it.gpsStatusMessage
                     )
                 }
-            }
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            val s = settingsRepository.current
-            val cached = mosqueRepository.loadCached(s.latitude, s.longitude, 3000)
-            if (cached != null) {
-                _uiState.update { it.copy(mosqueSearchResult = cached) }
             }
         }
     }
@@ -97,82 +154,250 @@ class MosquesViewModel(
             )
         }
         locationRepository.selectManualCity(city.nameAr)
-        viewModelScope.launch(Dispatchers.IO) {
-            val radius = _uiState.value.mosqueSearchResult.radiusMeters
-            val cached = mosqueRepository.loadCached(city.latitude, city.longitude, radius)
+        _uiState.update {
+            it.copy(
+                locationFailure = null,
+                permissionPermanentlyDenied = false,
+                showLocationServiceDialog = false,
+                pendingRetryOnResume = false,
+                mapsErrorMessage = null
+            )
+        }
+    }
+
+    fun onLocationPermissionResult(granted: Boolean, shouldShowRationale: Boolean = true) {
+        if (granted) {
             _uiState.update {
                 it.copy(
-                    mosqueSearchResult = cached ?: MosqueSearchResult(
-                        status = MosqueSearchStatus.IDLE,
-                        radiusMeters = radius,
-                        centerLatitude = city.latitude,
-                        centerLongitude = city.longitude
-                    )
+                    permissionPermanentlyDenied = false,
+                    locationFailure = null
+                )
+            }
+            requestGpsLocation(
+                bypassThrottle = true,
+                openMapsWhenReady = _uiState.value.pendingOpenMapsAfterLocation
+            )
+        } else {
+            val permanentlyDenied = !shouldShowRationale
+            val msg = appContext.getString(
+                if (permanentlyDenied) {
+                    R.string.location_failure_permission_permanent
+                } else {
+                    R.string.location_failure_permission_denied
+                }
+            )
+            locationRepository.markPermissionDenied(msg)
+            _uiState.update {
+                it.copy(
+                    isFetchingGps = false,
+                    gpsStatusMessage = msg,
+                    locationFailure = if (permanentlyDenied) {
+                        LocationFailure.PERMISSION_PERMANENTLY_DENIED
+                    } else {
+                        LocationFailure.PERMISSION_DENIED
+                    },
+                    permissionPermanentlyDenied = permanentlyDenied,
+                    pendingOpenMapsAfterLocation = false
                 )
             }
         }
     }
 
-    fun onLocationPermissionResult(granted: Boolean) {
-        if (granted) {
-            requestGpsLocation()
+    fun onLocationSettingsResolutionResult(approved: Boolean) {
+        val openMaps = _uiState.value.pendingOpenMapsAfterLocation
+        _uiState.update { it.copy(locationResolutionRequest = null) }
+        if (approved) {
+            _uiState.update {
+                it.copy(
+                    locationFailure = null,
+                    showLocationServiceDialog = false,
+                    pendingRetryOnResume = false
+                )
+            }
+            requestGpsLocation(bypassThrottle = true, openMapsWhenReady = openMaps)
         } else {
-            locationRepository.markPermissionDenied()
-            val cityName = settingsRepository.current.cityNameAr
+            val msg = appContext.getString(R.string.location_failure_service_off)
+            locationRepository.markProviderDisabled(msg)
             _uiState.update {
                 it.copy(
                     isFetchingGps = false,
-                    gpsStatusMessage = appContext.getString(R.string.msg_location_denied),
-                    mosqueSearchResult = if (it.mosqueSearchResult.mosques.isEmpty()) {
-                        it.mosqueSearchResult.copy(
-                            status = MosqueSearchStatus.LOCATION_DENIED,
-                            messageAr = appContext.getString(R.string.msg_mosques_location_denied, cityName)
+                    locationFailure = LocationFailure.SERVICE_OFF,
+                    gpsStatusMessage = msg,
+                    pendingOpenMapsAfterLocation = false
+                )
+            }
+        }
+    }
+
+    fun consumeLocationResolutionRequest() {
+        _uiState.update { it.copy(locationResolutionRequest = null) }
+    }
+
+    fun consumeOpenMapsRequest() {
+        _uiState.update { it.copy(openMapsRequestTrigger = 0, pendingOpenMapsAfterLocation = false) }
+    }
+
+    fun setMapsError(message: String?) {
+        _uiState.update { it.copy(mapsErrorMessage = message) }
+    }
+
+    fun requestOpenNearbyMosquesOnMap() {
+        _uiState.update { it.copy(mapsErrorMessage = null) }
+        val settings = settingsRepository.current
+        val saved = locationRepository.loadLastValidLocation()
+        val hasValidLocation = settings.isGpsActive || saved != null
+        if (hasValidLocation) {
+            _uiState.update { it.copy(openMapsRequestTrigger = ++openMapsSeq) }
+        } else {
+            requestGpsLocation(openMapsWhenReady = true)
+        }
+    }
+
+    fun dismissLocationServiceDialog() {
+        _uiState.update { it.copy(showLocationServiceDialog = false) }
+    }
+
+    fun markOpenedLocationSettings() {
+        _uiState.update {
+            it.copy(
+                showLocationServiceDialog = false,
+                pendingRetryOnResume = true
+            )
+        }
+    }
+
+    fun onAppResumed() {
+        if (!_uiState.value.pendingRetryOnResume) return
+        if (!locationSettingsChecker.isLocationServiceEnabled()) return
+        val openMaps = _uiState.value.pendingOpenMapsAfterLocation
+        _uiState.update {
+            it.copy(
+                pendingRetryOnResume = false,
+                showLocationServiceDialog = false,
+                locationFailure = null
+            )
+        }
+        requestGpsLocation(bypassThrottle = true, openMapsWhenReady = openMaps)
+    }
+
+    fun clearLocationFailure() {
+        _uiState.update { it.copy(locationFailure = null) }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun requestGpsLocation(
+        bypassThrottle: Boolean = false,
+        openMapsWhenReady: Boolean = false
+    ) {
+        if (!hasLocationPermission()) {
+            val msg = appContext.getString(R.string.location_failure_permission_denied)
+            locationRepository.markPermissionDenied(msg)
+            _uiState.update {
+                it.copy(
+                    isFetchingGps = false,
+                    gpsStatusMessage = msg,
+                    locationFailure = LocationFailure.PERMISSION_DENIED,
+                    pendingOpenMapsAfterLocation = openMapsWhenReady,
+                    permissionRequestTrigger = it.permissionRequestTrigger + 1
+                )
+            }
+            return
+        }
+
+        if (!locationSettingsChecker.isLocationServiceEnabled()) {
+            handleLocationServiceOff(openMapsWhenReady)
+            return
+        }
+
+        if (!bypassThrottle && locationRepository.shouldThrottleRequest()) {
+            _uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_location_throttled)) }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                locationFailure = null,
+                showLocationServiceDialog = false,
+                pendingRetryOnResume = false,
+                pendingOpenMapsAfterLocation = openMapsWhenReady,
+                isFetchingGps = true,
+                gpsStatusMessage = appContext.getString(R.string.msg_location_fetching)
+            )
+        }
+        beginLocationFetch()
+    }
+
+    private fun handleLocationServiceOff(openMapsWhenReady: Boolean) {
+        val msg = appContext.getString(R.string.location_failure_service_off)
+        _uiState.update {
+            it.copy(
+                isFetchingGps = false,
+                gpsStatusMessage = msg,
+                locationFailure = LocationFailure.SERVICE_OFF,
+                pendingOpenMapsAfterLocation = openMapsWhenReady
+            )
+        }
+        if (locationSettingsChecker.isGmsAvailable()) {
+            locationSettingsChecker.checkGmsLocationSettings(
+                onSatisfied = {
+                    _uiState.update { it.copy(locationFailure = null, showLocationServiceDialog = false) }
+                    requestGpsLocation(bypassThrottle = true, openMapsWhenReady = openMapsWhenReady)
+                },
+                onResolvable = { intentSender ->
+                    locationRepository.markProviderDisabled(msg)
+                    _uiState.update {
+                        it.copy(
+                            isFetchingGps = false,
+                            locationFailure = LocationFailure.SERVICE_OFF,
+                            gpsStatusMessage = msg,
+                            locationResolutionRequest = LocationResolutionRequest(++resolutionSeq, intentSender),
+                            pendingRetryOnResume = false
                         )
-                    } else it.mosqueSearchResult
+                    }
+                },
+                onUnavailable = {
+                    locationRepository.markProviderDisabled(msg)
+                    _uiState.update {
+                        it.copy(
+                            isFetchingGps = false,
+                            locationFailure = LocationFailure.SERVICE_OFF,
+                            gpsStatusMessage = msg,
+                            showLocationServiceDialog = true,
+                            pendingRetryOnResume = true
+                        )
+                    }
+                }
+            )
+        } else {
+            locationRepository.markProviderDisabled(msg)
+            _uiState.update {
+                it.copy(
+                    isFetchingGps = false,
+                    locationFailure = LocationFailure.SERVICE_OFF,
+                    gpsStatusMessage = msg,
+                    showLocationServiceDialog = true,
+                    pendingRetryOnResume = true
                 )
             }
         }
     }
 
     @SuppressLint("MissingPermission")
-    fun requestGpsLocation() {
-        val audit = PermissionHelper.auditPermissions(appContext)
-        if (!audit.locationGranted) {
-            val msg = appContext.getString(R.string.msg_enable_location_first)
-            locationRepository.markPermissionDenied(msg)
-            _uiState.update {
-                it.copy(
-                    isFetchingGps = false,
-                    gpsStatusMessage = msg,
-                    permissionRequestTrigger = it.permissionRequestTrigger + 1
-                )
-            }
-            return
-        }
-        if (locationRepository.shouldThrottleRequest()) {
-            _uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_location_throttled)) }
-            return
-        }
+    private fun beginLocationFetch() {
         locationRepository.markFetching()
-        _uiState.update { it.copy(isFetchingGps = true, gpsStatusMessage = appContext.getString(R.string.msg_location_fetching)) }
-
-        val gmsAvailable = runCatching {
-            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(appContext) ==
-                ConnectionResult.SUCCESS
-        }.getOrDefault(false)
-        if (!gmsAvailable) {
-            tryAndroidLocationManagerFallback()
+        if (!locationSettingsChecker.isGmsAvailable()) {
+            tryAndroidLocationManagerFallback(priorTimedOut = false)
             return
         }
 
         var completed = false
         val cts = CancellationTokenSource()
         val timeoutJob = viewModelScope.launch {
-            delay(5500L)
+            delay(gpsTimeoutMs)
             if (!completed) {
                 completed = true
                 cts.cancel()
-                tryAndroidLocationManagerFallback()
+                tryAndroidLocationManagerFallback(priorTimedOut = true)
             }
         }
 
@@ -183,25 +408,29 @@ class MosquesViewModel(
                     if (completed) return@addOnSuccessListener
                     completed = true
                     timeoutJob.cancel()
-                    if (location != null) applyDetectedLocation(location) else tryAndroidLocationManagerFallback()
+                    if (location != null) {
+                        applyDetectedLocation(location)
+                    } else {
+                        tryAndroidLocationManagerFallback(priorTimedOut = false)
+                    }
                 }
                 .addOnFailureListener {
                     if (completed) return@addOnFailureListener
                     completed = true
                     timeoutJob.cancel()
-                    tryAndroidLocationManagerFallback()
+                    tryAndroidLocationManagerFallback(priorTimedOut = false)
                 }
         }.onFailure {
             if (!completed) {
                 completed = true
                 timeoutJob.cancel()
-                tryAndroidLocationManagerFallback()
+                tryAndroidLocationManagerFallback(priorTimedOut = false)
             }
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun tryAndroidLocationManagerFallback() {
+    private fun tryAndroidLocationManagerFallback(priorTimedOut: Boolean) {
         val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val activeProvider = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
             .firstOrNull { provider -> runCatching { lm.isProviderEnabled(provider) }.getOrDefault(false) }
@@ -209,11 +438,11 @@ class MosquesViewModel(
             var resolved = false
             val cancelSignal = CancellationSignal()
             val timeoutJob = viewModelScope.launch {
-                delay(5500L)
+                delay(gpsTimeoutMs)
                 if (!resolved) {
                     resolved = true
                     cancelSignal.cancel()
-                    finishWithLastKnownLocationOrError(lm)
+                    finishWithLastKnownLocationOrError(lm, failure = LocationFailure.TIMEOUT)
                 }
             }
             runCatching {
@@ -223,22 +452,38 @@ class MosquesViewModel(
                     if (resolved) return@getCurrentLocation
                     resolved = true
                     timeoutJob.cancel()
-                    if (location != null) applyDetectedLocation(location) else finishWithLastKnownLocationOrError(lm)
+                    if (location != null) {
+                        applyDetectedLocation(location)
+                    } else {
+                        finishWithLastKnownLocationOrError(
+                            lm,
+                            failure = if (priorTimedOut) LocationFailure.TIMEOUT else LocationFailure.NO_FIX
+                        )
+                    }
                 }
             }.onFailure {
                 if (!resolved) {
                     resolved = true
                     timeoutJob.cancel()
-                    finishWithLastKnownLocationOrError(lm)
+                    finishWithLastKnownLocationOrError(
+                        lm,
+                        failure = if (priorTimedOut) LocationFailure.TIMEOUT else LocationFailure.NO_FIX
+                    )
                 }
             }
         } else {
-            finishWithLastKnownLocationOrError(lm)
+            finishWithLastKnownLocationOrError(
+                lm,
+                failure = if (priorTimedOut) LocationFailure.TIMEOUT else LocationFailure.NO_FIX
+            )
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun finishWithLastKnownLocationOrError(lm: LocationManager) {
+    private fun finishWithLastKnownLocationOrError(
+        lm: LocationManager,
+        failure: LocationFailure
+    ) {
         val loc = listOf(
             LocationManager.GPS_PROVIDER,
             LocationManager.NETWORK_PROVIDER,
@@ -251,7 +496,16 @@ class MosquesViewModel(
             if (saved != null) {
                 val msg = appContext.getString(R.string.msg_gps_fallback_saved)
                 locationRepository.markUnavailable(msg)
-                _uiState.update { it.copy(isFetchingGps = false, gpsStatusMessage = msg) }
+                val shouldOpenMaps = _uiState.value.pendingOpenMapsAfterLocation
+                _uiState.update {
+                    it.copy(
+                        isFetchingGps = false,
+                        gpsStatusMessage = msg,
+                        locationFailure = failure,
+                        pendingOpenMapsAfterLocation = false,
+                        openMapsRequestTrigger = if (shouldOpenMaps) it.openMapsRequestTrigger + 1 else it.openMapsRequestTrigger
+                    )
+                }
                 settingsRepository.update {
                     it.copy(
                         latitude = saved.latitude,
@@ -260,9 +514,23 @@ class MosquesViewModel(
                     )
                 }
             } else {
-                val msg = appContext.getString(R.string.msg_gps_unavailable)
-                locationRepository.markProviderDisabled(msg)
-                _uiState.update { it.copy(isFetchingGps = false, gpsStatusMessage = msg) }
+                val msgRes = when (failure) {
+                    LocationFailure.TIMEOUT -> R.string.location_failure_timeout
+                    LocationFailure.NO_FIX -> R.string.location_failure_no_fix
+                    LocationFailure.SERVICE_OFF -> R.string.location_failure_service_off
+                    LocationFailure.PERMISSION_DENIED -> R.string.location_failure_permission_denied
+                    LocationFailure.PERMISSION_PERMANENTLY_DENIED -> R.string.location_failure_permission_permanent
+                }
+                val msg = appContext.getString(msgRes)
+                locationRepository.markUnavailable(msg)
+                _uiState.update {
+                    it.copy(
+                        isFetchingGps = false,
+                        gpsStatusMessage = msg,
+                        locationFailure = failure,
+                        pendingOpenMapsAfterLocation = false
+                    )
+                }
             }
         }
     }
@@ -299,8 +567,15 @@ class MosquesViewModel(
                 source = LocationSource.GPS
             )
             _uiState.update {
+                val shouldOpenMaps = it.pendingOpenMapsAfterLocation
                 it.copy(
                     isFetchingGps = false,
+                    locationFailure = null,
+                    permissionPermanentlyDenied = false,
+                    showLocationServiceDialog = false,
+                    pendingRetryOnResume = false,
+                    pendingOpenMapsAfterLocation = false,
+                    openMapsRequestTrigger = if (shouldOpenMaps) it.openMapsRequestTrigger + 1 else it.openMapsRequestTrigger,
                     gpsStatusMessage = appContext.getString(R.string.msg_location_updated, resolvedCity)
                 )
             }
@@ -309,13 +584,9 @@ class MosquesViewModel(
 
     fun clearSavedLocation() {
         locationRepository.clearSavedLocation()
-        mosqueRepository.clearAllCache()
         _uiState.update {
             it.copy(
-                mosqueSearchResult = MosqueSearchResult(
-                    status = MosqueSearchStatus.IDLE,
-                    radiusMeters = it.mosqueSearchResult.radiusMeters
-                ),
+                mapsErrorMessage = null,
                 snackbarMessage = appContext.getString(R.string.msg_saved_location_cleared)
             )
         }
@@ -328,35 +599,6 @@ class MosquesViewModel(
             return
         }
         selectCustomLocation(saved.labelAr.ifBlank { "آخر موقع محفوظ" }, saved.latitude, saved.longitude)
-    }
-
-    fun setMosqueSearchRadius(radiusMeters: Int) {
-        val safeRadius = radiusMeters.coerceIn(500, 15_000)
-        _uiState.update { it.copy(mosqueSearchResult = it.mosqueSearchResult.copy(radiusMeters = safeRadius)) }
-        searchNearbyMosques(forceRefresh = false)
-    }
-
-    fun searchNearbyMosques(forceRefresh: Boolean = false) {
-        val settings = settingsRepository.current
-        val radius = _uiState.value.mosqueSearchResult.radiusMeters.coerceIn(500, 15_000)
-        _uiState.update {
-            it.copy(
-                mosqueSearchResult = it.mosqueSearchResult.copy(
-                    status = MosqueSearchStatus.LOADING,
-                    radiusMeters = radius,
-                    messageAr = appContext.getString(R.string.msg_mosques_searching)
-                )
-            )
-        }
-        viewModelScope.launch {
-            val result = mosqueRepository.searchNearbyMosques(
-                latitude = settings.latitude,
-                longitude = settings.longitude,
-                radiusMeters = radius,
-                forceRefresh = forceRefresh
-            )
-            _uiState.update { it.copy(mosqueSearchResult = result) }
-        }
     }
 
     fun updateLocationSearchQuery(query: String) {
@@ -452,6 +694,10 @@ class MosquesViewModel(
         _uiState.update {
             it.copy(
                 isFetchingGps = false,
+                locationFailure = null,
+                permissionPermanentlyDenied = false,
+                showLocationServiceDialog = false,
+                pendingRetryOnResume = false,
                 gpsStatusMessage = appContext.getString(R.string.msg_location_selected, cleanName),
                 locationSearchQuery = "",
                 locationSearchResults = emptyList(),
@@ -461,4 +707,8 @@ class MosquesViewModel(
     }
 
     fun clearSnackbar() = _uiState.update { it.copy(snackbarMessage = null) }
+
+    companion object {
+        const val DEFAULT_GPS_TIMEOUT_MS = 5500L
+    }
 }

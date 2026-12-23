@@ -55,7 +55,11 @@ class FloatingBubbleService : Service() {
                     return
                 }
                 currentCategory = pending
-                val title = if (currentCategory == "evening") "أذكار المساء" else "أذكار الصباح"
+                val title = if (currentCategory == "evening") {
+                    getString(R.string.bubble_evening_title)
+                } else {
+                    getString(R.string.bubble_morning_title)
+                }
                 if (Settings.canDrawOverlays(this@FloatingBubbleService)) {
                     showOrUpdateBubble(title)
                     if (action == Intent.ACTION_USER_PRESENT) {
@@ -103,11 +107,15 @@ class FloatingBubbleService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (currentCategory == "evening") "أذكار المساء" else "أذكار الصباح"
+        val title = if (currentCategory == "evening") {
+            getString(R.string.bubble_evening_title)
+        } else {
+            getString(R.string.bubble_morning_title)
+        }
         val notification = NotificationCompat.Builder(this, PermissionHelper.CHANNEL_BUBBLE_FGS)
             .setSmallIcon(R.drawable.ic_stat_mosque)
-            .setContentTitle("تذكير $title")
-            .setContentText("الفقاعة العائمة نشطة على الشاشة حتى تضغط عليها")
+            .setContentTitle(getString(R.string.bubble_notif_title, title))
+            .setContentText(getString(R.string.bubble_notif_text))
             .setOngoing(true)
             .setContentIntent(pi)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -206,7 +214,7 @@ class FloatingBubbleService : Service() {
                 cornerRadius = dp(32).toFloat()
                 setStroke(dp(2), 0xFFFBBF24.toInt())
             }
-            contentDescription = "فقاعة $title، اضغط للفتح"
+            contentDescription = getString(R.string.bubble_cd_open, title)
         }
 
         val badge = TextView(this).apply {
@@ -230,7 +238,7 @@ class FloatingBubbleService : Service() {
         }
 
         val subView = TextView(this).apply {
-            text = "اضغط للفتح والقراءة"
+            text = getString(R.string.bubble_tap_to_read)
             textSize = 11f
             setTextColor(0xFFD1FAE5.toInt())
         }
@@ -242,7 +250,7 @@ class FloatingBubbleService : Service() {
             setTextColor(0xFFD1FAE5.toInt())
             gravity = Gravity.CENTER
             setPadding(dp(10), dp(6), dp(10), dp(6))
-            contentDescription = "إغلاق الفقاعة"
+            contentDescription = getString(R.string.bubble_cd_close)
             setOnClickListener {
                 dismissOnly(clearPending = true)
             }

@@ -9,6 +9,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -21,6 +25,8 @@ import ly.zadalmuslim.app.model.AppThemePreset
 import ly.zadalmuslim.app.model.IslamicPatternStyle
 import ly.zadalmuslim.app.model.MushafEdition
 import ly.zadalmuslim.app.model.PrayerKey
+import ly.zadalmuslim.app.ui.components.AdhanAudioStreamSelectorCard
+import ly.zadalmuslim.app.ui.components.AudioAttributionDialog
 import ly.zadalmuslim.app.viewmodel.NusukUiState
 
 @Composable
@@ -63,13 +69,18 @@ fun SettingsScreen(
     onPauseMuezzinDownload: (String) -> Unit = {},
     onRetryMuezzinDownload: (String) -> Unit = {},
     onDeleteMuezzinAudio: (String) -> Unit = {},
-    onDeleteAllMuezzinAudio: () -> Unit = {}
+    onDeleteAllMuezzinAudio: () -> Unit = {},
+    onStopAdhanPreview: () -> Unit = {},
+    onOpenOemGuide: () -> Unit = {},
+    onSetAdhanAudioStream: (String) -> Unit = {}
 ) {
     val activePreset = AppThemePreset.fromId(state.settings.themePresetId)
     val activePattern = IslamicPatternStyle.fromId(state.settings.patternStyleId)
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val activeEdition = MushafEdition.fromId(state.settings.mushafEditionId)
+    var showMuezzinPickerDialog by remember { mutableStateOf(false) }
+    var showAudioAttributionDialog by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -100,7 +111,8 @@ fun SettingsScreen(
                     onTestAllAdhansWithRebootRestore = onTestAllAdhansWithRebootRestore,
                     onRefreshAdhanLogs = onRefreshAdhanLogs,
                     onClearAdhanLogs = onClearAdhanLogs,
-                    onTestRealBubble5s = onTestRealBubble5s
+                    onTestRealBubble5s = onTestRealBubble5s,
+                    onOpenMuezzinPicker = { showMuezzinPickerDialog = true }
                 )
             }
 
@@ -118,7 +130,8 @@ fun SettingsScreen(
                     batteryOptimizationExempt = state.permissionAudit.batteryOptimizationExempt,
                     onOpenBatteryOptimization = onOpenBatteryOptimization,
                     onOpenOemAutoStart = onOpenOemAutoStart,
-                    onOpenXiaomiPopupPermissions = onOpenXiaomiPopupPermissions
+                    onOpenXiaomiPopupPermissions = onOpenXiaomiPopupPermissions,
+                    onOpenOemGuide = onOpenOemGuide
                 )
             }
 
@@ -177,11 +190,45 @@ fun SettingsScreen(
             }
 
             item {
+                AdhanAudioStreamSelectorCard(
+                    selectedStream = state.settings.adhanAudioStream,
+                    onSelectStream = onSetAdhanAudioStream,
+                    onOpenAttribution = { showAudioAttributionDialog = true }
+                )
+            }
+
+            item {
                 AdhanLicensesSection(
                     muezzins = state.muezzinCatalog,
                     onOpenUrl = { url -> runCatching { uriHandler.openUri(url) } }
                 )
             }
         }
+    }
+
+    if (showMuezzinPickerDialog) {
+        PrayerMuezzinPickerDialog(
+            catalog = state.muezzinCatalog,
+            selectedMuezzinId = state.settings.muezzinId,
+            downloadStates = state.muezzinDownloadStates,
+            previewingMuezzinId = state.previewingMuezzinId,
+            isPreviewingAdhan = state.isPreviewingAdhan,
+            isPreviewLoadingAdhan = state.isPreviewLoadingAdhan,
+            pendingDefaultMuezzinId = state.pendingDefaultMuezzinId,
+            onSelectMuezzin = onSelectMuezzin,
+            onToggleMuezzinPreview = onToggleMuezzinPreview,
+            onDownloadMuezzin = onDownloadMuezzin,
+            onRetryMuezzinDownload = onRetryMuezzinDownload,
+            onStopAdhanPreview = onStopAdhanPreview,
+            onDismiss = { showMuezzinPickerDialog = false }
+        )
+    }
+
+    if (showAudioAttributionDialog) {
+        AudioAttributionDialog(
+            muezzins = state.muezzinCatalog,
+            onOpenUrl = { url -> runCatching { uriHandler.openUri(url) } },
+            onDismiss = { showAudioAttributionDialog = false }
+        )
     }
 }

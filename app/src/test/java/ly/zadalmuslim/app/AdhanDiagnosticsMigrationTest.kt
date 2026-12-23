@@ -125,4 +125,78 @@ class AdhanDiagnosticsMigrationTest {
         )
         assertNull(AdhanDiagnosticStatus.fromCode("UNKNOWN_CODE"))
     }
+
+    @Test
+    fun `migration 2 to 3 creates boot_receipts table and preserves adhan_logs`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val dbName = "test_diag_migration_2_3_${System.nanoTime()}.db"
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val helper = factory.create(
+            SupportSQLiteOpenHelper.Configuration.builder(app)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(2) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            "CREATE TABLE IF NOT EXISTS `adhan_logs` (" +
+                                "`id` TEXT NOT NULL, `prayerKey` TEXT NOT NULL, `prayerNameAr` TEXT NOT NULL, " +
+                                "`isTest` INTEGER NOT NULL, `scheduledAtMillis` INTEGER NOT NULL, " +
+                                "`firedAtMillis` INTEGER, `audioStatus` TEXT, `error` TEXT, " +
+                                "`statusCode` TEXT DEFAULT NULL, `statusArgs` TEXT DEFAULT NULL, PRIMARY KEY(`id`))"
+                        )
+                        db.execSQL(
+                            "CREATE INDEX IF NOT EXISTS `index_adhan_logs_firedAtMillis_scheduledAtMillis` " +
+                                "ON `adhan_logs` (`firedAtMillis`, `scheduledAtMillis`)"
+                        )
+                        db.execSQL(
+                            "CREATE TABLE IF NOT EXISTS `diagnostic_kv` (`key` TEXT NOT NULL, `value` TEXT NOT NULL, PRIMARY KEY(`key`))"
+                        )
+                        db.execSQL(
+                            "CREATE TABLE IF NOT EXISTS `diagnostic_test_state` (" +
+                                "`id` INTEGER NOT NULL, `testEnabled` INTEGER NOT NULL, `testStartTime` INTEGER NOT NULL, " +
+                                "`nextPrayerIndex` INTEGER NOT NULL, `remainingTestPrayers` INTEGER NOT NULL, " +
+                                "`testIntervalMillis` INTEGER NOT NULL, `diagnosticModeEnabled` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                        )
+                        db.execSQL(
+                            "INSERT INTO `adhan_logs` VALUES ('v2-row','DHUHR','الظهر',0,5000,5001,'تم التشغيل','ERR',NULL,NULL)"
+                        )
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        try {
+            val db = helper.writableDatabase
+            AdhanDiagnosticsMigrations.MIGRATION_2_3.migrate(db)
+            db.query("SELECT id, prayerKey, error FROM adhan_logs WHERE id='v2-row'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("v2-row", c.getString(0))
+                assertEquals("DHUHR", c.getString(1))
+                assertEquals("ERR", c.getString(2))
+            }
+            db.execSQL(
+                "INSERT INTO `boot_receipts` (`id`,`lastBootTimestampMillis`,`rescheduleSucceeded`,`scheduledAlarmCount`,`lastBootAction`) " +
+                    "VALUES (1, 123456, 1, 35, 'android.intent.action.BOOT_COMPLETED')"
+            )
+            db.query("SELECT id, lastBootTimestampMillis, rescheduleSucceeded, scheduledAlarmCount, lastBootAction FROM boot_receipts").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(1, c.getInt(0))
+                assertEquals(123456L, c.getLong(1))
+                assertEquals(1, c.getInt(2))
+                assertEquals(35, c.getInt(3))
+                assertEquals("android.intent.action.BOOT_COMPLETED", c.getString(4))
+            }
+        } finally {
+            helper.close()
+            app.deleteDatabase(dbName)
+        }
+
+        val v3Schema = File("schemas/${AdhanDiagnosticsDatabase::class.java.name}/3.json")
+        assertTrue("Expected exported schema v3 at ${v3Schema.path}", v3Schema.exists())
+        val v3Text = v3Schema.readText(Charsets.UTF_8)
+        assertTrue(v3Text.contains("\"tableName\": \"boot_receipts\""))
+        assertTrue(v3Text.contains("\"columnName\": \"rescheduleSucceeded\""))
+        assertTrue(v3Text.contains("\"columnName\": \"scheduledAlarmCount\""))
+    }
 }
+

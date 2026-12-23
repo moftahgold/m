@@ -332,9 +332,13 @@ class NusukViewModel @JvmOverloads constructor(
         mosquesVmDelegate?.selectCity(city)
         syncCombinedState()
     }
-    fun onLocationPermissionResult(granted: Boolean) {
-        mosquesVmDelegate?.onLocationPermissionResult(granted)
+    fun onLocationPermissionResult(granted: Boolean, shouldShowRationale: Boolean = true) {
+        mosquesVmDelegate?.onLocationPermissionResult(granted, shouldShowRationale)
         checkPermissionTriggerAndSync()
+    }
+    fun onLocationSettingsResolutionResult(approved: Boolean) {
+        mosquesVmDelegate?.onLocationSettingsResolutionResult(approved)
+        syncCombinedState()
     }
     fun requestGpsLocation() {
         mosquesVmDelegate?.requestGpsLocation()
@@ -346,14 +350,6 @@ class NusukViewModel @JvmOverloads constructor(
     }
     fun useSavedLocationForQibla() {
         mosquesVmDelegate?.useSavedLocationForQibla()
-        syncCombinedState()
-    }
-    fun setMosqueSearchRadius(radiusMeters: Int) {
-        mosquesVmDelegate?.setMosqueSearchRadius(radiusMeters)
-        syncCombinedState()
-    }
-    fun searchNearbyMosques(forceRefresh: Boolean = false) {
-        mosquesVmDelegate?.searchNearbyMosques(forceRefresh)
         syncCombinedState()
     }
     fun updateLocationSearchQuery(query: String) {

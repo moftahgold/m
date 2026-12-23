@@ -15,16 +15,31 @@ object AdhanDiagnosticsMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
+    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `boot_receipts` (" +
+                    "`id` INTEGER NOT NULL, " +
+                    "`lastBootTimestampMillis` INTEGER NOT NULL, " +
+                    "`rescheduleSucceeded` INTEGER NOT NULL, " +
+                    "`scheduledAlarmCount` INTEGER NOT NULL, " +
+                    "`lastBootAction` TEXT NOT NULL, " +
+                    "PRIMARY KEY(`id`))"
+            )
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 }
 
 @Database(
     entities = [
         AdhanLogEntity::class,
         DiagnosticKvEntity::class,
-        DiagnosticTestStateEntity::class
+        DiagnosticTestStateEntity::class,
+        BootReceiptEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class AdhanDiagnosticsDatabase : RoomDatabase() {

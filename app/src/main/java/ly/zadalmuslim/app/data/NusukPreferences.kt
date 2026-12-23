@@ -28,9 +28,12 @@ data class NusukSettingsSnapshot(
     val hijriOffsetDays: Int = 0,
     val isGpsActive: Boolean = false,
     val use24HourFormat: Boolean = false,
-    val muezzinId: String = "system_alarm",
+    val muezzinId: String = AdhanManifestRepository.DEFAULT_MUEZZIN_ID,
+    val muezzinExplicitlyChosen: Boolean = false,
+    val pendingDefaultMuezzinId: String? = null,
     val autoAdhanEnabled: Boolean = true,
     val adhanVolumePercent: Int = 85,
+    val adhanAudioStream: String = AUDIO_STREAM_ALARM,
     val adhkarBubbleEnabled: Boolean = true,
     val prayerAdhanEnabledMap: Map<PrayerKey, Boolean> = PrayerKey.entries
         .filter { it.hasAdhan }
@@ -59,7 +62,8 @@ data class NusukSettingsSnapshot(
     val firstLaunchPermissionsAsked: Boolean = false,
     val downloadOnWifiOnly: Boolean = true,
     val quranFontSizeSp: Int = 22,
-    val quranFontFamilyId: String = "amiri"
+    val quranFontFamilyId: String = "amiri",
+    val oemGuideShown: Boolean = false
 ) {
     fun resolvedTimeZone(): TimeZone = resolveValidTimeZone(timeZoneId)
 
@@ -73,6 +77,8 @@ data class NusukSettingsSnapshot(
         get() = ((604 + khatmahTargetDays - 1) / khatmahTargetDays.coerceAtLeast(1)).coerceAtLeast(1)
 
     companion object {
+        const val AUDIO_STREAM_ALARM = "ALARM"
+        const val AUDIO_STREAM_MUSIC = "MUSIC"
         private val VALID_TIME_ZONE_IDS: Set<String> by lazy { TimeZone.getAvailableIDs().toSet() }
 
         fun isValidTimeZoneId(id: String?): Boolean =
@@ -134,6 +140,29 @@ class NusukPreferences(context: Context) {
             0
         }
 
+        val explicitlyChosen = prefs.getBoolean("muezzin_explicitly_chosen", false)
+        val rawMuezzinId = prefs.getString("muezzin_id", null)
+        val migratedDefaultV6 = prefs.getBoolean("muezzin_default_migrated_v6", false)
+        val effectiveMuezzinId = when {
+            rawMuezzinId.isNullOrBlank() -> AdhanManifestRepository.DEFAULT_MUEZZIN_ID
+            (rawMuezzinId == AdhanManifestRepository.LEGACY_SYSTEM_ALARM_ID ||
+                rawMuezzinId == AdhanManifestRepository.LEGACY_DEFAULT_ID) &&
+                !explicitlyChosen && !migratedDefaultV6 -> {
+                prefs.edit()
+                    .putString("muezzin_id", AdhanManifestRepository.DEFAULT_MUEZZIN_ID)
+                    .putBoolean("muezzin_default_migrated_v6", true)
+                    .apply()
+                AdhanManifestRepository.DEFAULT_MUEZZIN_ID
+            }
+            else -> {
+                if (!migratedDefaultV6) {
+                    prefs.edit().putBoolean("muezzin_default_migrated_v6", true).apply()
+                }
+                rawMuezzinId
+            }
+        }
+        val pendingDefault = prefs.getString("pending_default_muezzin_id", null)?.takeIf { it.isNotBlank() }
+
         return NusukSettingsSnapshot(
             cityId = prefs.getString("city_id", "tripoli") ?: "tripoli",
             cityNameAr = prefs.getString("city_name_ar", "طرابلس") ?: "طرابلس",
@@ -145,9 +174,14 @@ class NusukPreferences(context: Context) {
             hijriOffsetDays = prefs.getInt("hijri_offset_days", 0).coerceIn(-2, 2),
             isGpsActive = prefs.getBoolean("is_gps_active", false),
             use24HourFormat = prefs.getBoolean("use_24h", false),
-            muezzinId = prefs.getString("muezzin_id", "system_alarm") ?: "system_alarm",
+            muezzinId = effectiveMuezzinId,
+            muezzinExplicitlyChosen = explicitlyChosen,
+            pendingDefaultMuezzinId = pendingDefault,
             autoAdhanEnabled = prefs.getBoolean("auto_adhan", true),
             adhanVolumePercent = prefs.getInt("adhan_volume", 85),
+            adhanAudioStream = prefs.getString("adhan_audio_stream", NusukSettingsSnapshot.AUDIO_STREAM_ALARM)
+                ?.takeIf { it == NusukSettingsSnapshot.AUDIO_STREAM_MUSIC }
+                ?: NusukSettingsSnapshot.AUDIO_STREAM_ALARM,
             adhkarBubbleEnabled = prefs.getBoolean("adhkar_bubble", true),
             prayerAdhanEnabledMap = perPrayerMap,
             prayerTimeOffsets = offsetsMap,
@@ -178,7 +212,8 @@ class NusukPreferences(context: Context) {
             firstLaunchPermissionsAsked = prefs.getBoolean("first_launch_perms_asked", false),
             downloadOnWifiOnly = prefs.getBoolean("download_on_wifi_only", true),
             quranFontSizeSp = prefs.getInt("quran_font_size_sp", 22).coerceIn(16, 40),
-            quranFontFamilyId = prefs.getString("quran_font_family_id", "amiri") ?: "amiri"
+            quranFontFamilyId = prefs.getString("quran_font_family_id", "amiri") ?: "amiri",
+            oemGuideShown = prefs.getBoolean("oem_guide_shown", false)
         )
     }
 
@@ -198,9 +233,20 @@ class NusukPreferences(context: Context) {
             .putBoolean("is_gps_active", next.isGpsActive)
             .putBoolean("use_24h", next.use24HourFormat)
             .putString("muezzin_id", next.muezzinId)
+            .putBoolean("muezzin_explicitly_chosen", next.muezzinExplicitlyChosen)
+            .putBoolean("muezzin_default_migrated_v6", true)
+            .apply {
+                val pending = next.pendingDefaultMuezzinId?.takeIf { it.isNotBlank() }
+                if (pending != null) {
+                    putString("pending_default_muezzin_id", pending)
+                } else {
+                    remove("pending_default_muezzin_id")
+                }
+            }
             .putBoolean("auto_adhan", next.autoAdhanEnabled)
             .putInt("adhan_volume", next.adhanVolumePercent)
             .putBoolean("adhkar_bubble", next.adhkarBubbleEnabled)
+            .putString("adhan_audio_stream", next.adhanAudioStream)
             .putInt("prayer_pre_reminder_min", next.prayerPreReminderMinutes)
             .putBoolean("friday_kahf_reminder", next.fridayKahfReminderEnabled)
             .putInt("khatmah_target_days", next.khatmahTargetDays.coerceIn(7, 365))
@@ -230,6 +276,7 @@ class NusukPreferences(context: Context) {
             .putBoolean("download_on_wifi_only", next.downloadOnWifiOnly)
             .putInt("quran_font_size_sp", next.quranFontSizeSp.coerceIn(16, 40))
             .putString("quran_font_family_id", next.quranFontFamilyId)
+            .putBoolean("oem_guide_shown", next.oemGuideShown)
 
         PrayerKey.entries.filter { it.hasAdhan }.forEach { key ->
             editor.putBoolean("prayer_adhan_${key.name}", next.prayerAdhanEnabledMap[key] ?: true)

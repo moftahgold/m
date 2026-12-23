@@ -29,6 +29,7 @@ import ly.zadalmuslim.app.model.CityPreset
 import ly.zadalmuslim.app.model.IslamicPatternStyle
 import ly.zadalmuslim.app.model.NusukCatalog
 import ly.zadalmuslim.app.model.PrayerKey
+import ly.zadalmuslim.app.ui.components.LocationFailureBanner
 import ly.zadalmuslim.app.ui.components.LocationPickerDialog
 import ly.zadalmuslim.app.viewmodel.NusukUiState
 
@@ -52,7 +53,10 @@ fun PrayerScreen(
     onOpenTasbih: () -> Unit,
     onOpenPermissionsDialog: () -> Unit = {},
     onFixNextMissingPermission: () -> Unit = onOpenPermissionsDialog,
-    onOpenAlarmDiagnostics: () -> Unit = {}
+    onOpenAlarmDiagnostics: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
+    onDownloadMuezzin: (String) -> Unit = {},
+    onRetryMuezzinDownload: (String) -> Unit = {}
 ) {
     var showCityDialog by remember { mutableStateOf(false) }
     var showMuezzinDialog by remember { mutableStateOf(false) }
@@ -62,6 +66,9 @@ fun PrayerScreen(
     val currentMuezzin = state.muezzinCatalog.firstOrNull { it.id == state.settings.muezzinId }
         ?: state.muezzinCatalog.firstOrNull()
         ?: NusukCatalog.muezzins.first()
+    val pendingMuezzinNameAr = state.pendingDefaultMuezzinId?.let { pid ->
+        state.muezzinCatalog.firstOrNull { it.id == pid }?.nameAr
+    }
     val verseOfToday = remember { IslamicEventsCatalog.verseOfToday() }
     val settingsTz = state.settings.resolvedTimeZone()
     val occasions = remember(state.hijriDate.day, state.hijriDate.monthAr, state.settings.hijriOffsetDays, settingsTz.id) {
@@ -97,6 +104,18 @@ fun PrayerScreen(
                 )
             }
 
+            if (state.locationFailure != null) {
+                item {
+                    LocationFailureBanner(
+                        failure = state.locationFailure,
+                        permissionPermanentlyDenied = state.permissionPermanentlyDenied,
+                        onChooseCityManually = { showCityDialog = true },
+                        onOpenAppSettings = onOpenAppSettings,
+                        onRetryGps = onRequestGps
+                    )
+                }
+            }
+
             if (missingCritical || missingBackground) {
                 item {
                     PrayerPermissionWarningBanner(
@@ -115,6 +134,7 @@ fun PrayerScreen(
                     state = state,
                     patternStyle = patternStyle,
                     currentMuezzinNameAr = currentMuezzin.nameAr,
+                    pendingDefaultMuezzinNameAr = pendingMuezzinNameAr,
                     onRefresh = onRefresh,
                     onOpenMuezzinDialog = { showMuezzinDialog = true },
                     onToggleAdhanPreview = onToggleAdhanPreview
@@ -228,8 +248,11 @@ fun PrayerScreen(
             previewingMuezzinId = state.previewingMuezzinId,
             isPreviewingAdhan = state.isPreviewingAdhan,
             isPreviewLoadingAdhan = state.isPreviewLoadingAdhan,
+            pendingDefaultMuezzinId = state.pendingDefaultMuezzinId,
             onSelectMuezzin = onSelectMuezzin,
             onToggleMuezzinPreview = onToggleMuezzinPreview,
+            onDownloadMuezzin = onDownloadMuezzin,
+            onRetryMuezzinDownload = onRetryMuezzinDownload,
             onStopAdhanPreview = onStopAdhanPreview,
             onDismiss = { showMuezzinDialog = false }
         )

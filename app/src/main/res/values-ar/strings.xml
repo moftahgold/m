@@ -299,4 +299,167 @@
     <string name="muezzin_abdulbasit">عبد الباسط عبد الصمد</string>
     <string name="muezzin_aqsa">أذان المسجد الأقصى المبارك</string>
     <string name="muezzin_mukhtar">مختار حاج سليمان</string>
+
+    <!-- GPS resolution & failure states -->
+    <string name="location_failure_permission_denied">تم رفض إذن الموقع — يمكنك اختيار المدينة يدويًا أو المحاولة مرة أخرى.</string>
+    <string name="location_failure_permission_permanent">تم رفض إذن الموقع نهائيًا — افتح إعدادات التطبيق لمنحه، أو اختر المدينة يدويًا.</string>
+    <string name="location_failure_service_off">خدمة الموقع (GPS) مغلقة في الجهاز — يرجى تفعيلها لتحديد موقعك.</string>
+    <string name="location_failure_timeout">انتهت مهلة تحديد الموقع — انتقل لمكان مفتوح أو اختر المدينة يدويًا.</string>
+    <string name="location_failure_no_fix">تعذّر الحصول على إشارة موقع دقيقة حاليًا — يمكنك اختيار المدينة يدويًا.</string>
+    <string name="location_service_dialog_title">تفعيل خدمة الموقع</string>
+    <string name="location_service_dialog_body">خدمة الموقع مغلقة على جهازك. افتح إعدادات الموقع لتفعيلها وسيُستأنف تحديد الموقع تلقائيًا عند العودة.</string>
+    <string name="location_service_dialog_open_settings">فتح إعدادات الموقع</string>
+    <string name="location_service_dialog_cancel">إلغاء</string>
+    <string name="location_action_choose_city">اختيار المدينة يدوياً</string>
+    <string name="location_action_open_app_settings">فتح إعدادات التطبيق</string>
+    <string name="location_action_turn_on_gps">تشغيل الموقع</string>
+
+    <!-- Nearby mosques single map button -->
+    <string name="mosques_section_title">المساجد القريبة</string>
+    <string name="mosques_section_subtitle">افتح خرائط Google مباشرة لعرض أقرب المساجد من موقعك الحالي (%1$s).</string>
+    <string name="mosques_open_on_map_btn">المساجد القريبة على الخريطة</string>
+    <string name="mosques_no_maps_app">لا يوجد تطبيق خرائط أو متصفح متاح على الجهاز لفتح الخريطة.</string>
+    <string name="location_privacy_title">خصوصية الموقع الجغرافي</string>
+    <string name="location_privacy_details">التفاصيل</string>
+    <string name="location_privacy_hide">إخفاء</string>
+    <string name="location_privacy_last_saved">آخر موقع محفوظ: %1$s</string>
+    <string name="location_privacy_body">• يُطلب الموقع فقط عند ضغطك على «تحديد موقعي» أو «المساجد القريبة على الخريطة»، ولا يُستخدم في الخلفية أبدًا.\n• يُحفظ آخر موقع محليًا على هاتفك داخل مساحة التطبيق الخاصة دون تضمينه في النسخ الاحتياطي، ولا يُسجّل في سجلات الإصدار.\n• يمكنك استخدام التطبيق والقبلة والأذان والمصحف بالكامل بدون إذن الموقع عبر اختيار المدينة يدويًا.</string>
+    <string name="location_privacy_clear_btn">حذف الموقع المحفوظ من الهاتف</string>
+
+    <!-- Muezzin picker, auto-default download, and fallback diagnostics -->
+    <string name="muezzin_adhan_default">الأذان الافتراضي (محلي)</string>
+    <string name="muezzin_picker_button">المؤذن: %1$s ▾</string>
+    <string name="muezzin_picker_title">اختيار المؤذن</string>
+    <string name="muezzin_status_not_downloaded">غير محمّل</string>
+    <string name="muezzin_status_downloading_pct">جارٍ التحميل %1$d%%</string>
+    <string name="muezzin_status_ready">جاهز</string>
+    <string name="muezzin_status_verify_failed">فشل التحقق</string>
+    <string name="muezzin_status_unavailable">غير متوفر للتحميل</string>
+    <string name="muezzin_pending_default_badge">سيُستخدم الأذان الافتراضي حتى اكتمال التحميل</string>
+    <string name="muezzin_auto_default_started">بدأ تحميل %1$s — سيُستخدم الأذان الافتراضي حتى اكتمال التحميل ثم يُعيَّن تلقائيًا.</string>
+    <string name="muezzin_auto_default_applied">اكتمل تحميل %1$s وتم تعيينه كمؤذن افتراضي.</string>
+    <string name="muezzin_missing_test_title">المؤذن غير محمّل محليًا</string>
+    <string name="muezzin_missing_test_body">المؤذن %1$s غير محمّل أو غير صالح (%2$s)، سيُشغَّل الأذان الافتراضي.</string>
+    <string name="muezzin_missing_test_download">تحميل المؤذن</string>
+    <string name="muezzin_missing_test_continue">متابعة بالأذان الافتراضي</string>
+    <string name="muezzin_missing_test_cancel">إلغاء</string>
+    <string name="muezzin_action_download">تحميل</string>
+    <string name="muezzin_action_retry">إعادة المحاولة</string>
+    <string name="muezzin_action_resume">استكمال</string>
+    <string name="muezzin_action_pause">إيقاف</string>
+    <string name="muezzin_action_preview">معاينة</string>
+    <string name="muezzin_action_close">إغلاق</string>
+    <string name="muezzin_validation_missing">الملف غير موجود</string>
+    <string name="muezzin_validation_too_small">حجم الملف أصغر من اللازم</string>
+    <string name="muezzin_validation_size_mismatch">عدم تطابق الحجم</string>
+    <string name="muezzin_validation_sha256_mismatch">عدم تطابق بصمة SHA-256</string>
+    <string name="muezzin_validation_hash_error">تعذّر حساب بصمة SHA-256</string>
+
+    <!-- Boot recovery receipt and OEM guide -->
+    <string name="boot_receipt_summary">آخر إقلاع: %1$s / تمت الجدولة: %2$s (%3$d منبه)</string>
+    <string name="boot_receipt_none">آخر إقلاع: لم يُسجّل إقلاع بعد</string>
+    <string name="boot_receipt_yes">نعم</string>
+    <string name="boot_receipt_no">لا</string>
+    <string name="oem_guide_title">دليل استقرار الأذان على %1$s</string>
+    <string name="oem_guide_open_btn">دليل البطارية والتشغيل التلقائي</string>
+    <string name="oem_guide_done_btn">حسناً</string>
+    <string name="oem_guide_note">تساعد هذه الإعدادات النظام على عدم إيقاف الأذان عند قفل الشاشة أو إعادة تشغيل الهاتف.</string>
+    <string name="oem_guide_battery_btn">استثناء البطارية</string>
+    <string name="oem_guide_autostart_btn">التشغيل التلقائي</string>
+    <string name="oem_guide_xiaomi_popup_btn">أذونات شاومي (شاشة القفل والنوافذ المنبثقة)</string>
+
+    <!-- Adhan download notifications & channel -->
+    <string name="adhan_dl_channel_name">تحميل أصوات الأذان</string>
+    <string name="adhan_dl_channel_desc">تقدم تحميل أصوات الأذان للاستخدام دون إنترنت</string>
+    <string name="adhan_dl_notif_title">تحميل صوت %1$s</string>
+    <string name="adhan_dl_notif_starting">جارٍ بدء التحميل الآمن...</string>
+    <string name="adhan_dl_notif_progress">التقدم: %1$d%%</string>
+    <string name="adhan_dl_notif_complete_title">اكتمل تحميل %1$s</string>
+    <string name="adhan_dl_notif_complete_default">تم تعيينه كمؤذن افتراضي وجاهز الآن دون إنترنت.</string>
+    <string name="adhan_dl_notif_complete_ready">الصوت جاهز الآن للعمل دون إنترنت.</string>
+    <string name="adhan_dl_notif_failed_title">تعذّر تحميل %1$s</string>
+
+    <!-- Adhan alarm screen -->
+    <string name="adhan_alarm_badge_test">معاينة الأذان</string>
+    <string name="adhan_alarm_badge_prayer">وقت الصلاة</string>
+    <string name="adhan_alarm_icon_desc">أذان الصلاة</string>
+    <string name="adhan_alarm_title">أذان صلاة %1$s</string>
+    <string name="adhan_alarm_volume_label">مستوى صوت الأذان</string>
+    <string name="adhan_alarm_preset_mute">كتم</string>
+    <string name="adhan_alarm_preset_medium">متوسط</string>
+    <string name="adhan_alarm_preset_high">مرتفع</string>
+    <string name="adhan_alarm_stop_btn">إيقاف الأذان</string>
+    <string name="adhan_alarm_open_app_btn">فتح تطبيق زاد المسلم</string>
+    <string name="default_prayer_fajr">الفجر</string>
+
+    <!-- Floating bubble service -->
+    <string name="bubble_morning_title">أذكار الصباح</string>
+    <string name="bubble_evening_title">أذكار المساء</string>
+    <string name="bubble_notif_title">تذكير %1$s</string>
+    <string name="bubble_notif_text">الفقاعة العائمة نشطة على الشاشة حتى تضغط عليها</string>
+    <string name="bubble_cd_open">فقاعة %1$s، اضغط للفتح</string>
+    <string name="bubble_tap_to_read">اضغط للفتح والقراءة</string>
+    <string name="bubble_cd_close">إغلاق الفقاعة</string>
+
+    <!-- Muezzin picker & licenses -->
+    <string name="muezzin_status_local_builtin">محلي • يعمل دون إنترنت</string>
+    <string name="muezzin_status_downloaded">محمّل • يعمل دون إنترنت</string>
+    <string name="muezzin_status_downloading">جارٍ التحميل %1$d%%</string>
+    <string name="muezzin_status_queued">في انتظار الشبكة للتحميل</string>
+    <string name="muezzin_status_verifying">جارٍ التحقق من سلامة الملف...</string>
+    <string name="muezzin_status_paused">متوقف مؤقتًا %1$d%%</string>
+    <string name="muezzin_status_failed">فشل التحميل</string>
+    <string name="muezzin_cd_selected">مختار</string>
+    <string name="muezzin_cd_offline">يعمل دون إنترنت</string>
+    <string name="muezzin_badge_offline">دون إنترنت</string>
+    <string name="muezzin_preview_loading">جارٍ التحضير...</string>
+    <string name="muezzin_preview_playing">جارٍ المعاينة الآن...</string>
+    <string name="muezzin_cd_stop_preview">إيقاف صوت %1$s</string>
+    <string name="muezzin_cd_preview_unavailable">صوت %1$s غير متوفر للمعاينة</string>
+    <string name="muezzin_cd_preview">معاينة صوت %1$s</string>
+    <string name="muezzin_cd_delete">حذف الملف المحلي لصوت %1$s</string>
+    <string name="muezzin_license_btn">الترخيص</string>
+    <string name="muezzin_licenses_card_title">التراخيص ومصادر أصوات الأذان</string>
+    <string name="muezzin_licenses_card_desc">تُدار روابط الصوت وبصمات SHA-256 والتراخيص عبر ملف adhan_manifest.json باستخدام HTTPS فقط.</string>
+    <string name="muezzin_license_prefix">الترخيص: %1$s</string>
+    <string name="muezzin_open_source_license">فتح رابط المصدر / الترخيص</string>
+
+    <!-- Adhan audio fallback diagnostic reasons -->
+    <string name="adhan_fb_not_downloaded">تراجع: ملف المؤذن غير محمّل</string>
+    <string name="adhan_fb_size_mismatch">تراجع: حجم الملف لا يطابق البيان</string>
+    <string name="adhan_fb_hash_mismatch">تراجع: بصمة SHA-256 لا تطابق</string>
+    <string name="adhan_fb_playback_error">تراجع: خطأ في تشغيل الملف المحلي</string>
+    <string name="adhan_fb_out_of_scope">تراجع: مؤذن مخصّص للفجر فقط (خارج نطاق الصلاة)</string>
+    <string name="adhan_fb_bundled_missing">تراجع: ملف الأذان المدمج غير متوفر — استخدام نغمة المنبه</string>
+
+    <!-- Active phone call Adhan notification -->
+    <string name="adhan_in_call_notif_title">أذان %1$s أثناء مكالمة</string>
+    <string name="adhan_in_call_notif_body">دخل وقت صلاة %1$s — لم يُشغّل صوت الأذان لتفادي مقاطعة المكالمة.</string>
+
+    <!-- Audio stream preference & attribution -->
+    <string name="settings_audio_stream_title">قناة تشغيل صوت الأذان</string>
+    <string name="settings_audio_stream_desc">اختر الوسائط إن كانت قناة المنبه مكتومة أو مقيدة في هاتفك.</string>
+    <string name="settings_audio_stream_alarm">قناة المنبه (STREAM_ALARM)</string>
+    <string name="settings_audio_stream_music">قناة الوسائط (STREAM_MUSIC)</string>
+    <string name="settings_audio_attribution_btn">حقوق وإسناد الصوتيات</string>
+    <string name="audio_attribution_title">حقوق وإسناد الصوتيات</string>
+    <string name="audio_attribution_intro">تُعرض هنا مصادر وتراخيص التسجيلات الصوتية المستخدمة في التطبيق. الملفات المدمجة (adhan_regular / adhan_fajr) يوفّرها مالك المشروع بترخيص يسمح بالتوزيع.</string>
+    <string name="audio_attribution_bundled_note">المسار المحلي: app/src/main/res/raw/ — راجع docs/ADHAN_AUDIO_ATTRIBUTION.md</string>
+    <string name="audio_attribution_close">إغلاق</string>
+
+    <!-- Classified download errors -->
+    <string name="adhan_dl_err_insufficient_space">مساحة التخزين غير كافية لتحميل الملف الصوتي.</string>
+    <string name="adhan_dl_err_storage_permission">تعذّر الكتابة إلى التخزين المحلي بسبب الصلاحيات.</string>
+    <string name="adhan_dl_err_invalid_file">الملف المحمّل غير صالح أو لم يطابق الحجم/البصمة.</string>
+    <string name="adhan_dl_err_no_network">انقطع الاتصال بالشبكة — تحقق من الإنترنت وأعد المحاولة.</string>
+    <string name="adhan_dl_err_timeout">انتهت مهلة الاتصال بالخادم — أعد المحاولة لاحقاً.</string>
+    <string name="adhan_dl_err_server">تعذّر التحميل من الخادم (HTTP %1$d).</string>
+    <string name="adhan_dl_err_unknown">تعذّر إكمال التحميل — أعد المحاولة.</string>
+
+    <!-- Missed prayer boot notifications -->
+    <string name="missed_prayer_channel_name">تنبيهات الصلوات الفائتة</string>
+    <string name="missed_prayer_channel_desc">إشعارات صامتة عند تشغيل الهاتف بعد فوات وقت صلاة مجدولة</string>
+    <string name="missed_prayer_notif_title">فاتتك صلاة %1$s</string>
+    <string name="missed_prayer_notif_body">فاتتك صلاة %1$s (وقتها %2$s) أثناء إطفاء الهاتف.</string>
+    <string name="missed_prayer_notif_long_gap_note">ملاحظة: انقطع الهاتف لفترة طويلة، قد تكون صلوات أخرى فاتت أيضاً.</string>
 </resources>

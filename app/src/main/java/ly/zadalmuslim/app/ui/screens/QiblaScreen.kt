@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.FilterChip
 import ly.zadalmuslim.app.model.CityPreset
+import ly.zadalmuslim.app.ui.components.LocationFailureBanner
 import ly.zadalmuslim.app.ui.components.LocationPickerDialog
 import ly.zadalmuslim.app.util.QiblaMath
 import ly.zadalmuslim.app.viewmodel.NusukUiState
@@ -69,10 +70,10 @@ fun QiblaScreen(
     onSelectCity: (CityPreset) -> Unit,
     onSearchLocationQuery: (String) -> Unit,
     onSelectCustomLocation: (nameAr: String, latitude: Double, longitude: Double) -> Unit,
-    onSelectMosqueRadius: (Int) -> Unit = {},
-    onRefreshMosques: (forceRefresh: Boolean) -> Unit = {},
+    onOpenNearbyMosquesOnMap: () -> Unit = {},
     onClearSavedLocation: () -> Unit = {},
-    onUseSavedLocation: () -> Unit = {}
+    onUseSavedLocation: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {}
 ) {
     var showLocationDialog by remember { mutableStateOf(false) }
     var activeSubTab by remember { mutableStateOf(QiblaSubTab.QIBLA) }
@@ -122,13 +123,18 @@ fun QiblaScreen(
 
         if (activeSubTab == QiblaSubTab.MOSQUES) {
             NearbyMosquesSection(
-                result = state.mosqueSearchResult,
                 cityNameAr = state.settings.cityNameAr,
+                isFetchingGps = state.isFetchingGps,
+                locationFailure = state.locationFailure,
+                permissionPermanentlyDenied = state.permissionPermanentlyDenied,
                 hasSavedGpsLocation = state.locationState.lastValidLocation != null,
                 lastGpsUpdatedAtMillis = state.locationState.lastValidLocation?.updatedAtMillis ?: 0L,
                 lastGpsAccuracyMeters = state.locationState.lastValidLocation?.accuracyMeters,
-                onSelectRadius = onSelectMosqueRadius,
-                onRefresh = onRefreshMosques,
+                mapsErrorMessage = state.mapsErrorMessage,
+                onOpenNearbyMosquesOnMap = onOpenNearbyMosquesOnMap,
+                onRetryGps = onRefreshGps,
+                onChooseCityManually = { showLocationDialog = true },
+                onOpenAppSettings = onOpenAppSettings,
                 onClearSavedLocation = onClearSavedLocation
             )
             return@Column
@@ -390,18 +396,28 @@ fun QiblaScreen(
             }
         }
 
-        AnimatedVisibility(visible = !state.gpsStatusMessage.isNullOrBlank()) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-            ) {
-                Text(
-                    text = state.gpsStatusMessage.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                )
+        if (state.locationFailure != null) {
+            LocationFailureBanner(
+                failure = state.locationFailure,
+                permissionPermanentlyDenied = state.permissionPermanentlyDenied,
+                onChooseCityManually = { showLocationDialog = true },
+                onOpenAppSettings = onOpenAppSettings,
+                onRetryGps = onRefreshGps
+            )
+        } else {
+            AnimatedVisibility(visible = !state.gpsStatusMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                ) {
+                    Text(
+                        text = state.gpsStatusMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
             }
         }
     }

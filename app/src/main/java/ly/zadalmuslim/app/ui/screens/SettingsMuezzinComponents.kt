@@ -32,7 +32,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OfflinePin
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -65,9 +65,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import ly.zadalmuslim.app.R
 import ly.zadalmuslim.app.model.AppThemePreset
 import ly.zadalmuslim.app.model.IslamicPatternStyle
 import ly.zadalmuslim.app.model.MuezzinDownloadInfo
@@ -82,6 +84,7 @@ internal fun MuezzinOptionRow(
     info: MuezzinDownloadInfo,
     downloadState: MuezzinDownloadState,
     selected: Boolean,
+    isPendingDefault: Boolean = false,
     isPlaying: Boolean,
     isLoading: Boolean,
     rowTestTag: String,
@@ -102,14 +105,18 @@ internal fun MuezzinOptionRow(
     }
     val sizeText = formatAudioBytes(displayBytes)
     val statusText = when (downloadState.status) {
-        AdhanDownloadStatus.DOWNLOADED -> if (info.isDefault) "محلي • يعمل دون إنترنت" else "محمّل • يعمل دون إنترنت"
-        AdhanDownloadStatus.DOWNLOADING -> "جارٍ التحميل ${downloadState.progressPercent}%"
-        AdhanDownloadStatus.QUEUED -> "في انتظار الشبكة للتحميل"
-        AdhanDownloadStatus.VERIFYING -> "جارٍ التحقق من سلامة الملف..."
-        AdhanDownloadStatus.PAUSED -> "متوقف مؤقتًا ${downloadState.progressPercent}%"
-        AdhanDownloadStatus.FAILED -> downloadState.errorMessage ?: "فشل التحميل"
-        AdhanDownloadStatus.UNAVAILABLE -> "غير مهيّأ برابط HTTPS مرخّص"
-        AdhanDownloadStatus.NOT_DOWNLOADED -> "جاهز للتحميل اليدوي"
+        AdhanDownloadStatus.DOWNLOADED -> if (info.isDefault) {
+            stringResource(R.string.muezzin_status_local_builtin)
+        } else {
+            stringResource(R.string.muezzin_status_downloaded)
+        }
+        AdhanDownloadStatus.DOWNLOADING -> stringResource(R.string.muezzin_status_downloading, downloadState.progressPercent)
+        AdhanDownloadStatus.QUEUED -> stringResource(R.string.muezzin_status_queued)
+        AdhanDownloadStatus.VERIFYING -> stringResource(R.string.muezzin_status_verifying)
+        AdhanDownloadStatus.PAUSED -> stringResource(R.string.muezzin_status_paused, downloadState.progressPercent)
+        AdhanDownloadStatus.FAILED -> downloadState.errorMessage ?: stringResource(R.string.muezzin_status_failed)
+        AdhanDownloadStatus.UNAVAILABLE -> stringResource(R.string.muezzin_status_unavailable)
+        AdhanDownloadStatus.NOT_DOWNLOADED -> stringResource(R.string.muezzin_status_not_downloaded)
     }
 
     Surface(
@@ -154,10 +161,23 @@ internal fun MuezzinOptionRow(
                         if (selected) {
                             Icon(
                                 imageVector = Icons.Rounded.Check,
-                                contentDescription = "مختار",
+                                contentDescription = stringResource(R.string.muezzin_cd_selected),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )
+                        }
+                        if (isPendingDefault) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.muezzin_pending_default_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
 
@@ -185,12 +205,12 @@ internal fun MuezzinOptionRow(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.OfflinePin,
-                                        contentDescription = "يعمل دون إنترنت",
+                                        contentDescription = stringResource(R.string.muezzin_cd_offline),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Text(
-                                        text = "دون إنترنت",
+                                        text = stringResource(R.string.muezzin_badge_offline),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -201,8 +221,8 @@ internal fun MuezzinOptionRow(
 
                     Text(
                         text = when {
-                            isLoading -> "جارٍ التحضير..."
-                            isPlaying -> "جارٍ المعاينة الآن..."
+                            isLoading -> stringResource(R.string.muezzin_preview_loading)
+                            isPlaying -> stringResource(R.string.muezzin_preview_playing)
                             else -> statusText
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -246,16 +266,16 @@ internal fun MuezzinOptionRow(
                             )
                             isPlaying -> Icon(
                                 imageVector = Icons.Rounded.Stop,
-                                contentDescription = "إيقاف صوت ${info.nameAr}",
+                                contentDescription = stringResource(R.string.muezzin_cd_stop_preview, info.nameAr),
                                 tint = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.size(22.dp)
                             )
                             else -> Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = if (isUnavailable) {
-                                    "صوت ${info.nameAr} غير متوفر للمعاينة"
+                                    stringResource(R.string.muezzin_cd_preview_unavailable, info.nameAr)
                                 } else {
-                                    "معاينة صوت ${info.nameAr}"
+                                    stringResource(R.string.muezzin_cd_preview, info.nameAr)
                                 },
                                 tint = if (isUnavailable) {
                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
@@ -298,7 +318,7 @@ internal fun MuezzinOptionRow(
                             ) {
                                 Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(4.dp))
-                                Text("إيقاف")
+                                Text(stringResource(R.string.muezzin_action_pause))
                             }
                         }
                         AdhanDownloadStatus.FAILED,
@@ -309,7 +329,15 @@ internal fun MuezzinOptionRow(
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(4.dp))
-                                Text(if (downloadState.status == AdhanDownloadStatus.PAUSED) "استكمال" else "إعادة المحاولة")
+                                Text(
+                                    stringResource(
+                                        if (downloadState.status == AdhanDownloadStatus.PAUSED) {
+                                            R.string.muezzin_action_resume
+                                        } else {
+                                            R.string.muezzin_action_retry
+                                        }
+                                    )
+                                )
                             }
                         }
                         AdhanDownloadStatus.NOT_DOWNLOADED -> {
@@ -319,7 +347,7 @@ internal fun MuezzinOptionRow(
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(4.dp))
-                                Text("تحميل")
+                                Text(stringResource(R.string.muezzin_action_download))
                             }
                         }
                         AdhanDownloadStatus.DOWNLOADED -> {
@@ -329,7 +357,7 @@ internal fun MuezzinOptionRow(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "حذف الملف المحلي لصوت ${info.nameAr}",
+                                    contentDescription = stringResource(R.string.muezzin_cd_delete, info.nameAr),
                                     tint = MaterialTheme.colorScheme.error
                                 )
                             }
@@ -343,9 +371,9 @@ internal fun MuezzinOptionRow(
                             onClick = { onOpenLicense(info.licenseUrl) },
                             modifier = Modifier.testTag("settings_muezzin_license_${info.id}")
                         ) {
-                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.size(4.dp))
-                            Text("الترخيص")
+                            Text(stringResource(R.string.muezzin_license_btn))
                         }
                     }
                 }
@@ -368,7 +396,7 @@ internal fun AdhanLicensesSection(
     muezzins: List<MuezzinDownloadInfo>,
     onOpenUrl: (String) -> Unit
 ) {
-    SettingsSectionCard(title = "التراخيص ومصادر أصوات الأذان") {
+    SettingsSectionCard(title = stringResource(R.string.muezzin_licenses_card_title)) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -380,7 +408,7 @@ internal fun AdhanLicensesSection(
                 modifier = Modifier.size(20.dp)
             )
             Text(
-                text = "تُدار روابط الصوت وبصمات SHA-256 والتراخيص عبر ملف adhan_manifest.json باستخدام HTTPS فقط.",
+                text = stringResource(R.string.muezzin_licenses_card_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -403,7 +431,7 @@ internal fun AdhanLicensesSection(
                     )
                     if (m.license.isNotBlank()) {
                         Text(
-                            text = "الترخيص: ${m.license}",
+                            text = stringResource(R.string.muezzin_license_prefix, m.license),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -420,9 +448,9 @@ internal fun AdhanLicensesSection(
                             onClick = { onOpenUrl(m.licenseUrl) },
                             modifier = Modifier.testTag("settings_license_link_${m.id}")
                         ) {
-                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.size(4.dp))
-                            Text("فتح رابط المصدر / الترخيص")
+                            Text(stringResource(R.string.muezzin_open_source_license))
                         }
                     }
                 }

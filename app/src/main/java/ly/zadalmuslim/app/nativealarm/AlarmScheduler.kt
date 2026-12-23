@@ -44,6 +44,7 @@ object AlarmScheduler {
     const val EXTRA_IS_TEST = "extra_is_test"
     const val EXTRA_SCHEDULED_AT_MILLIS = "extra_scheduled_at_millis"
     const val EXTRA_LOG_ID = "extra_log_id"
+    const val EXTRA_MUEZZIN_ID = "extra_muezzin_id"
 
     const val DAYS_TO_SCHEDULE = 7
 
@@ -95,7 +96,8 @@ object AlarmScheduler {
         canExact: Boolean,
         isTest: Boolean,
         logId: String,
-        timeZone: TimeZone = TimeZone.getDefault()
+        timeZone: TimeZone = TimeZone.getDefault(),
+        muezzinId: String = NusukPreferences(context).load().muezzinId
     ) {
         val op = PendingIntent.getBroadcast(
             context,
@@ -106,6 +108,7 @@ object AlarmScheduler {
                 putExtra(EXTRA_IS_TEST, isTest)
                 putExtra(EXTRA_SCHEDULED_AT_MILLIS, triggerMillis)
                 putExtra(EXTRA_LOG_ID, logId)
+                putExtra(EXTRA_MUEZZIN_ID, muezzinId)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -165,7 +168,8 @@ object AlarmScheduler {
                 canExact = canExact,
                 isTest = true,
                 logId = logId,
-                timeZone = if (clock === SystemSchedulerClock) prefs.load().resolvedTimeZone() else clock.timeZone()
+                timeZone = if (clock === SystemSchedulerClock) prefs.load().resolvedTimeZone() else clock.timeZone(),
+                muezzinId = prefs.load().muezzinId
             )
             AdhanLogEntry(
                 id = logId,
@@ -261,7 +265,8 @@ object AlarmScheduler {
                 canExact = canExact,
                 isTest = true,
                 logId = logId,
-                timeZone = if (clock === SystemSchedulerClock) prefs.load().resolvedTimeZone() else clock.timeZone()
+                timeZone = if (clock === SystemSchedulerClock) prefs.load().resolvedTimeZone() else clock.timeZone(),
+                muezzinId = prefs.load().muezzinId
             )
             restored.add(
                 AdhanLogEntry(
@@ -302,6 +307,7 @@ object AlarmScheduler {
         val nowMillis = clock.nowMillis()
         val triggerMillis = nowMillis + (delaySeconds.coerceIn(2, 60) * 1000L)
         val logId = "diag5s_${nowMillis}_${prayerKey.name}"
+        val muezzinId = NusukPreferences(context).load().muezzinId
         val op = PendingIntent.getBroadcast(
             context,
             REQ_DIAGNOSTIC_ADHAN,
@@ -311,6 +317,7 @@ object AlarmScheduler {
                 putExtra(EXTRA_IS_TEST, true)
                 putExtra(EXTRA_SCHEDULED_AT_MILLIS, triggerMillis)
                 putExtra(EXTRA_LOG_ID, logId)
+                putExtra(EXTRA_MUEZZIN_ID, muezzinId)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -566,7 +573,8 @@ object AlarmScheduler {
                             canExact = canExact,
                             isTest = false,
                             logId = logId,
-                            timeZone = timeZone
+                            timeZone = timeZone,
+                            muezzinId = settings.muezzinId
                         )
                         scheduledAdhansTotal++
                         if (triggerMillis < soonestAdhanMillis) {

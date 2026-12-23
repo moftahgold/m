@@ -124,6 +124,52 @@ class DailySyncWorker(
 }
 
 /**
+ * Offline periodic safety worker (every 6 hours) that checks whether the next 7 days
+ * of prayer alarms are still registered with AlarmManager and reschedules if any are missing.
+ */
+class AlarmSafetyCheckWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val prefs = NusukPreferences(applicationContext)
+        val settings = prefs.load()
+        if (!settings.autoAdhanEnabled) {
+            Log.d(TAG, "AlarmSafetyCheckWorker: autoAdhan disabled; skipping")
+            return Result.success()
+        }
+        val expectedCount = PrayerKey.entries
+            .count { it.hasAdhan && settings.isPrayerAdhanEnabled(it) } * AlarmScheduler.DAYS_TO_SCHEDULE
+        val summary = AlarmScheduler.inspectScheduledAlarms(applicationContext)
+        val actualCount = summary.scheduledAdhanCount
+        if (actualCount < expectedCount) {
+            Log.w(
+                TAG,
+                "AlarmSafetyCheckWorker: missing alarms detected ($actualCount/$expectedCount); calling rescheduleAll"
+            )
+            runCatching {
+                rescheduleAction(applicationContext)
+            }.onFailure { err ->
+                Log.e(TAG, "AlarmSafetyCheckWorker: rescheduleAll failed", err)
+                return Result.retry()
+            }
+        } else {
+            Log.i(TAG, "AlarmSafetyCheckWorker: all $actualCount/$expectedCount alarms present")
+        }
+        return Result.success()
+    }
+
+    companion object {
+        private const val TAG = "ZadAlarm"
+        internal var rescheduleAction: (Context) -> Int = { AlarmScheduler.rescheduleAll(it) }
+        internal fun resetHookForTests() {
+            rescheduleAction = { AlarmScheduler.rescheduleAll(it) }
+        }
+    }
+}
+
+/**
  * Dedicated WorkManager worker for explicit user-initiated Adhan audio downloads.
  * Completely decoupled from AlarmScheduler and BootReceiver.
  */
@@ -141,7 +187,7 @@ class AdhanDownloadWorker(
 
     override suspend fun doWork(): Result {
         val muezzinId = inputData.getString(KEY_MUEZZIN_ID)?.trim().orEmpty()
-        if (muezzinId.isEmpty() || muezzinId == "system_alarm") {
+        if (muezzinId.isEmpty() || AdhanManifestRepository.isBuiltInDefaultId(muezzinId)) {
             Log.w(TAG, "AdhanDownloadWorker: invalid muezzinId='$muezzinId'")
             return Result.failure()
         }
@@ -157,8 +203,8 @@ class AdhanDownloadWorker(
         updateProgressNotification(
             context = applicationContext,
             notificationId = notificationId,
-            title = "تحميل صوت ${info.nameAr}",
-            text = "جارٍ بدء التحميل الآمن...",
+            title = applicationContext.getString(R.string.adhan_dl_notif_title, info.nameAr),
+            text = applicationContext.getString(R.string.adhan_dl_notif_starting),
             progress = 0,
             indeterminate = true
         )
@@ -167,34 +213,44 @@ class AdhanDownloadWorker(
             updateProgressNotification(
                 context = applicationContext,
                 notificationId = notificationId,
-                title = "تحميل صوت ${info.nameAr}",
-                text = "التقدم: $pct%",
+                title = applicationContext.getString(R.string.adhan_dl_notif_title, info.nameAr),
+                text = applicationContext.getString(R.string.adhan_dl_notif_progress, pct),
                 progress = pct,
                 indeterminate = false
             )
         }
-        val result = if (httpClient != null) {
-            AdhanAudioRepository.downloadMuezzin(
-                context = applicationContext,
-                info = info,
-                onProgress = progressCallback,
-                httpClient = httpClient
-            )
-        } else {
-            AdhanAudioRepository.downloadMuezzin(
-                context = applicationContext,
-                info = info,
-                onProgress = progressCallback
-            )
-        }
+        val result = AdhanAudioRepository.downloadMuezzin(
+            context = applicationContext,
+            info = info,
+            onProgress = progressCallback,
+            httpClient = httpClient ?: AdhanAudioRepository.defaultClient
+        )
 
         return when (result) {
             is AdhanDownloadResult.Success -> {
+                val prefs = NusukPreferences(applicationContext)
+                val settings = prefs.load()
+                if (settings.pendingDefaultMuezzinId == muezzinId) {
+                    prefs.update {
+                        it.copy(
+                            muezzinId = muezzinId,
+                            muezzinExplicitlyChosen = true,
+                            pendingDefaultMuezzinId = null
+                        )
+                    }
+                    runCatching { AlarmScheduler.rescheduleAll(applicationContext) }
+                        .onFailure { err -> Log.w(TAG, "AdhanDownloadWorker: rescheduleAll after auto-default failed", err) }
+                    Log.i(TAG, "AdhanDownloadWorker: auto-promoted downloaded muezzin '$muezzinId' as default")
+                }
                 updateCompleteNotification(
                     context = applicationContext,
                     notificationId = notificationId,
-                    title = "اكتمل تحميل ${info.nameAr}",
-                    text = "الصوت جاهز الآن للعمل دون إنترنت."
+                    title = applicationContext.getString(R.string.adhan_dl_notif_complete_title, info.nameAr),
+                    text = if (settings.pendingDefaultMuezzinId == muezzinId) {
+                        applicationContext.getString(R.string.adhan_dl_notif_complete_default)
+                    } else {
+                        applicationContext.getString(R.string.adhan_dl_notif_complete_ready)
+                    }
                 )
                 Result.success()
             }
@@ -218,7 +274,7 @@ class AdhanDownloadWorker(
                     updateCompleteNotification(
                         context = applicationContext,
                         notificationId = notificationId,
-                        title = "تعذّر تحميل ${info.nameAr}",
+                        title = applicationContext.getString(R.string.adhan_dl_notif_failed_title, info.nameAr),
                         text = result.reason
                     )
                     Result.failure()
@@ -242,10 +298,10 @@ class AdhanDownloadWorker(
             if (nm.getNotificationChannel(CHANNEL_ADHAN_DOWNLOADS) == null) {
                 val channel = NotificationChannel(
                     CHANNEL_ADHAN_DOWNLOADS,
-                    "تحميل أصوات الأذان",
+                    context.getString(R.string.adhan_dl_channel_name),
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "تقدم تحميل أصوات الأذان للاستخدام دون إنترنت"
+                    description = context.getString(R.string.adhan_dl_channel_desc)
                     setSound(null, null)
                 }
                 nm.createNotificationChannel(channel)
@@ -315,6 +371,7 @@ object AdhanWorkScheduler {
     private const val TAG = "ZadAlarm"
     private const val UNIQUE_SYNC_WORK = "zad_daily_sync_once"
     private const val UNIQUE_PERIODIC_SYNC_WORK = "zad_periodic_sync_12h"
+    const val UNIQUE_SAFETY_CHECK_WORK = "zad_alarm_safety_check_6h"
     const val UNIQUE_DOWNLOAD_PREFIX = "zad_adhan_download_"
 
     fun uniqueDownloadWorkName(muezzinId: String): String = "$UNIQUE_DOWNLOAD_PREFIX$muezzinId"
@@ -348,7 +405,7 @@ object AdhanWorkScheduler {
         muezzinId: String,
         wifiOnly: Boolean
     ): Boolean {
-        if (muezzinId.isBlank() || muezzinId == "system_alarm") return false
+        if (muezzinId.isBlank() || AdhanManifestRepository.isBuiltInDefaultId(muezzinId)) return false
         val req = buildDownloadRequest(muezzinId, wifiOnly)
         return runCatching {
             AdhanAudioRepository.markQueued(context, muezzinId)
@@ -407,7 +464,7 @@ object AdhanWorkScheduler {
      */
     fun enqueueAudioPrefetch(context: Context, muezzinId: String?) {
         val id = muezzinId?.trim().orEmpty()
-        if (id.isEmpty() || id == "system_alarm") return
+        if (id.isEmpty() || AdhanManifestRepository.isBuiltInDefaultId(id)) return
         val wifiOnly = runCatching { NusukPreferences(context).load().downloadOnWifiOnly }.getOrDefault(true)
         enqueueMuezzinDownload(context, id, wifiOnly = wifiOnly)
     }
@@ -427,6 +484,21 @@ object AdhanWorkScheduler {
             Log.i(TAG, "AdhanWorkScheduler: periodic 12h sync WorkManager registered")
         }.onFailure { err ->
             Log.w(TAG, "AdhanWorkScheduler: failed registering periodic WorkManager sync", err)
+        }
+    }
+
+    fun ensureAlarmSafetyCheck(context: Context) {
+        val safetyReq = PeriodicWorkRequestBuilder<AlarmSafetyCheckWorker>(6L, TimeUnit.HOURS)
+            .build()
+        runCatching {
+            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+                UNIQUE_SAFETY_CHECK_WORK,
+                ExistingPeriodicWorkPolicy.KEEP,
+                safetyReq
+            )
+            Log.i(TAG, "AdhanWorkScheduler: periodic 6h alarm safety check registered")
+        }.onFailure { err ->
+            Log.w(TAG, "AdhanWorkScheduler: failed registering alarm safety check worker", err)
         }
     }
 }

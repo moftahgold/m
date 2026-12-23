@@ -92,6 +92,11 @@ class PrayerViewModel(
                 _uiState.update { it.copy(adhanLogs = logs) }
             }
         }
+        viewModelScope.launch {
+            prefs.diagnosticsRepository.observeBootReceipt().collect { receipt ->
+                _uiState.update { it.copy(lastBootReceiptSummary = formatBootReceipt(receipt)) }
+            }
+        }
         AlarmScheduler.rescheduleAll(appContext, rawTimings)
         updateAlarmDiagnostics()
         startClockTicker()
@@ -440,13 +445,64 @@ class PrayerViewModel(
 
     private fun missingMuezzinAudioWarning(): String {
         val id = settingsRepository.current.muezzinId
-        if (id == "system_alarm") return ""
+        if (ly.zadalmuslim.app.data.AdhanManifestRepository.isBuiltInDefaultId(id)) return ""
         return if (AdhanAudioCache.getCachedFile(appContext, id) == null) {
             "\n" + appContext.getString(R.string.msg_missing_muezzin_warning)
         } else ""
     }
 
-    fun scheduleRealSystemAdhanTest5s() {
+    private fun validationFailureLabel(failure: ly.zadalmuslim.app.util.AudioValidationFailure?): String =
+        when (failure) {
+            ly.zadalmuslim.app.util.AudioValidationFailure.MISSING, null -> appContext.getString(R.string.muezzin_validation_missing)
+            ly.zadalmuslim.app.util.AudioValidationFailure.TOO_SMALL -> appContext.getString(R.string.muezzin_validation_too_small)
+            ly.zadalmuslim.app.util.AudioValidationFailure.SIZE_MISMATCH -> appContext.getString(R.string.muezzin_validation_size_mismatch)
+            ly.zadalmuslim.app.util.AudioValidationFailure.SHA256_MISMATCH -> appContext.getString(R.string.muezzin_validation_sha256_mismatch)
+            ly.zadalmuslim.app.util.AudioValidationFailure.HASH_ERROR -> appContext.getString(R.string.muezzin_validation_hash_error)
+        }
+
+    private fun checkMissingMuezzinBeforeTest(kind: PendingAdhanTestKind): MissingMuezzinTestPrompt? {
+        val settings = settingsRepository.current
+        val id = settings.muezzinId
+        if (ly.zadalmuslim.app.data.AdhanManifestRepository.isBuiltInDefaultId(id)) return null
+        val info = ly.zadalmuslim.app.data.AdhanManifestRepository.findMuezzin(appContext, id)
+        if (info?.isDefault == true) return null
+        val validation = AdhanAudioCache.validateCachedFile(
+            context = appContext,
+            muezzinId = id,
+            expectedSizeBytes = info?.sizeBytes ?: 0L,
+            expectedSha256 = info?.sha256.orEmpty()
+        )
+        if (validation.isValid) return null
+        return MissingMuezzinTestPrompt(
+            muezzinId = id,
+            muezzinNameAr = info?.nameAr ?: id,
+            reasonLabel = validationFailureLabel(validation.failure),
+            testKind = kind
+        )
+    }
+
+    fun dismissMissingMuezzinTestPrompt() {
+        _uiState.update { it.copy(missingMuezzinTestPrompt = null) }
+    }
+
+    fun proceedPendingAdhanTestWithDefault() {
+        val prompt = _uiState.value.missingMuezzinTestPrompt ?: return
+        _uiState.update { it.copy(missingMuezzinTestPrompt = null) }
+        when (prompt.testKind) {
+            PendingAdhanTestKind.TEST_5S -> scheduleRealSystemAdhanTest5s(skipMissingWarning = true)
+            PendingAdhanTestKind.TEST_ALL_2M -> scheduleTestAllAdhans(enableRebootRestore = false, skipMissingWarning = true)
+            PendingAdhanTestKind.TEST_ALL_2M_REBOOT -> scheduleTestAllAdhans(enableRebootRestore = true, skipMissingWarning = true)
+        }
+    }
+
+    fun scheduleRealSystemAdhanTest5s(skipMissingWarning: Boolean = false) {
+        if (!skipMissingWarning) {
+            val prompt = checkMissingMuezzinBeforeTest(PendingAdhanTestKind.TEST_5S)
+            if (prompt != null) {
+                _uiState.update { it.copy(missingMuezzinTestPrompt = prompt) }
+                return
+            }
+        }
         val audit = PermissionHelper.auditPermissions(appContext)
         val result = AlarmScheduler.scheduleDiagnosticAdhanTest(appContext, delaySeconds = 5)
         updateAlarmDiagnostics()
@@ -458,7 +514,15 @@ class PrayerViewModel(
         _uiState.update { it.copy(snackbarMessage = msg) }
     }
 
-    fun scheduleTestAllAdhans(enableRebootRestore: Boolean) {
+    fun scheduleTestAllAdhans(enableRebootRestore: Boolean, skipMissingWarning: Boolean = false) {
+        if (!skipMissingWarning) {
+            val kind = if (enableRebootRestore) PendingAdhanTestKind.TEST_ALL_2M_REBOOT else PendingAdhanTestKind.TEST_ALL_2M
+            val prompt = checkMissingMuezzinBeforeTest(kind)
+            if (prompt != null) {
+                _uiState.update { it.copy(missingMuezzinTestPrompt = prompt) }
+                return
+            }
+        }
         val audit = PermissionHelper.auditPermissions(appContext)
         val entries = AlarmScheduler.scheduleTestAllAdhans(appContext, enableDiagnosticRestore = enableRebootRestore)
         updateAlarmDiagnostics()
@@ -502,10 +566,25 @@ class PrayerViewModel(
         }
     }
 
+    private fun formatBootReceipt(receipt: ly.zadalmuslim.app.data.diagnostics.BootReceiptEntity?): String {
+        if (receipt == null || receipt.lastBootTimestampMillis <= 0L) {
+            return appContext.getString(R.string.boot_receipt_none)
+        }
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply {
+            timeZone = settingsRepository.current.resolvedTimeZone()
+        }
+        val dateStr = fmt.format(Date(receipt.lastBootTimestampMillis))
+        val yesNo = appContext.getString(
+            if (receipt.rescheduleSucceeded) R.string.boot_receipt_yes else R.string.boot_receipt_no
+        )
+        return appContext.getString(R.string.boot_receipt_summary, dateStr, yesNo, receipt.scheduledAlarmCount)
+    }
+
     fun updateAlarmDiagnostics() {
         val diag = AlarmScheduler.inspectScheduledAlarms(appContext).summaryLineAr
         val logs = prefs.loadAdhanLogs()
-        _uiState.update { it.copy(diagnosticSummaryText = diag, adhanLogs = logs) }
+        val bootSummary = formatBootReceipt(prefs.diagnosticsRepository.getBootReceiptSnapshot())
+        _uiState.update { it.copy(diagnosticSummaryText = diag, lastBootReceiptSummary = bootSummary, adhanLogs = logs) }
     }
 
     fun clearAdhanLogs() {

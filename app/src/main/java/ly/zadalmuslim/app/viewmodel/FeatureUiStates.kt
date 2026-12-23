@@ -1,8 +1,8 @@
 package ly.zadalmuslim.app.viewmodel
 
+import android.content.IntentSender
 import ly.zadalmuslim.app.data.MuezzinDownloadState
 import ly.zadalmuslim.app.data.location.LocationState
-import ly.zadalmuslim.app.data.mosque.MosqueSearchResult
 import ly.zadalmuslim.app.data.quran.AyahEntity
 import ly.zadalmuslim.app.data.quran.AyahSearchHit
 import ly.zadalmuslim.app.data.quran.BookmarkEntity
@@ -25,6 +25,19 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+enum class PendingAdhanTestKind {
+    TEST_5S,
+    TEST_ALL_2M,
+    TEST_ALL_2M_REBOOT
+}
+
+data class MissingMuezzinTestPrompt(
+    val muezzinId: String,
+    val muezzinNameAr: String,
+    val reasonLabel: String,
+    val testKind: PendingAdhanTestKind
+)
+
 data class PrayerUiState(
     val liveClockText: String = "",
     val prayerItems: List<PrayerUiItem> = emptyList(),
@@ -38,7 +51,9 @@ data class PrayerUiState(
     val lastTimingsUpdatedMillis: Long = 0L,
     val isUsingSavedCacheOffline: Boolean = false,
     val diagnosticSummaryText: String = "",
+    val lastBootReceiptSummary: String = "",
     val adhanLogs: List<AdhanLogEntry> = emptyList(),
+    val missingMuezzinTestPrompt: MissingMuezzinTestPrompt? = null,
     val snackbarMessage: String? = null
 )
 
@@ -67,8 +82,10 @@ data class SettingsUiState(
     val previewingMuezzinId: String? = null,
     val muezzinCatalog: List<MuezzinDownloadInfo> = NusukCatalog.muezzins,
     val muezzinDownloadStates: Map<String, MuezzinDownloadState> = emptyMap(),
+    val pendingDefaultMuezzinId: String? = null,
     val permissionAudit: PermissionAuditState = PermissionAuditState(),
     val showPermissionsOnboardingDialog: Boolean = false,
+    val showOemGuideDialog: Boolean = false,
     val snackbarMessage: String? = null
 )
 
@@ -82,16 +99,36 @@ data class QiblaUiState(
     val isQiblaAligned: Boolean = false
 )
 
+enum class LocationFailure {
+    PERMISSION_DENIED,
+    PERMISSION_PERMANENTLY_DENIED,
+    SERVICE_OFF,
+    TIMEOUT,
+    NO_FIX
+}
+
+data class LocationResolutionRequest(
+    val id: Int,
+    val intentSender: IntentSender
+)
+
 data class MosquesUiState(
     val isFetchingGps: Boolean = false,
     val gpsStatusMessage: String? = null,
+    val locationFailure: LocationFailure? = null,
+    val permissionPermanentlyDenied: Boolean = false,
+    val showLocationServiceDialog: Boolean = false,
+    val locationResolutionRequest: LocationResolutionRequest? = null,
+    val pendingRetryOnResume: Boolean = false,
+    val pendingOpenMapsAfterLocation: Boolean = false,
     val locationState: LocationState = LocationState(),
-    val mosqueSearchResult: MosqueSearchResult = MosqueSearchResult(),
     val locationSearchQuery: String = "",
     val locationSearchResults: List<GlobalPlaceResult> = emptyList(),
     val isSearchingLocation: Boolean = false,
     val locationSearchError: String? = null,
     val permissionRequestTrigger: Int = 0,
+    val openMapsRequestTrigger: Int = 0,
+    val mapsErrorMessage: String? = null,
     val snackbarMessage: String? = null
 )
 

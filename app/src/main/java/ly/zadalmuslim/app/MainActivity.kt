@@ -10,8 +10,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.app.ActivityCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
@@ -34,12 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Mosque
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -47,7 +44,9 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,11 +71,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ly.zadalmuslim.app.data.mosque.MosqueNavigationHelper
 import ly.zadalmuslim.app.model.AppThemePreset
 import ly.zadalmuslim.app.model.IslamicPatternStyle
 import ly.zadalmuslim.app.model.NusukTab
+import ly.zadalmuslim.app.nativealarm.AlarmScheduler
 import ly.zadalmuslim.app.nativealarm.PermissionHelper
 import ly.zadalmuslim.app.ui.components.IslamicPatternCanvas
+import ly.zadalmuslim.app.ui.components.LocationServiceOffDialog
+import ly.zadalmuslim.app.ui.components.MissingMuezzinTestDialog
+import ly.zadalmuslim.app.ui.components.NusukFloatingBottomBar
+import ly.zadalmuslim.app.ui.components.OemBatteryGuideDialog
 import ly.zadalmuslim.app.ui.components.PermissionsOnboardingDialog
 import ly.zadalmuslim.app.ui.screens.AdhkarScreen
 import ly.zadalmuslim.app.ui.screens.MushafScreen
@@ -160,18 +165,71 @@ class MainActivity : ComponentActivity() {
                 navViewModel.consumePendingAdhkarCategory()
             }
 
-            LaunchedEffect(mosquesState.permissionRequestTrigger) {
-                if (mosquesState.permissionRequestTrigger > 0) {
-                    settingsViewModel.openPermissionsDialog()
-                }
-            }
-
             val locationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions()
             ) { grants ->
                 val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                     grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-                mosquesViewModel.onLocationPermissionResult(granted)
+                val shouldShowRationale = if (!granted) {
+                    (context as? Activity)?.let { activity ->
+                        ActivityCompat.shouldShowRequestPermissionRationale(
+                            activity, Manifest.permission.ACCESS_FINE_LOCATION
+                        ) || ActivityCompat.shouldShowRequestPermissionRationale(
+                            activity, Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    } ?: true
+                } else {
+                    true
+                }
+                mosquesViewModel.onLocationPermissionResult(granted, shouldShowRationale)
+            }
+
+            val locationSettingsLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartIntentSenderForResult()
+            ) { result ->
+                mosquesViewModel.onLocationSettingsResolutionResult(
+                    approved = result.resultCode == Activity.RESULT_OK
+                )
+            }
+
+            LaunchedEffect(mosquesState.permissionRequestTrigger) {
+                if (mosquesState.permissionRequestTrigger > 0) {
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                }
+            }
+
+            LaunchedEffect(mosquesState.locationResolutionRequest?.id) {
+                val req = mosquesState.locationResolutionRequest ?: return@LaunchedEffect
+                val launched = runCatching {
+                    locationSettingsLauncher.launch(
+                        IntentSenderRequest.Builder(req.intentSender).build()
+                    )
+                }.isSuccess
+                if (!launched) {
+                    mosquesViewModel.consumeLocationResolutionRequest()
+                    mosquesViewModel.markOpenedLocationSettings()
+                    PermissionHelper.openLocationSourceSettings(context)
+                }
+            }
+
+            LaunchedEffect(mosquesState.openMapsRequestTrigger) {
+                if (mosquesState.openMapsRequestTrigger > 0) {
+                    mosquesViewModel.consumeOpenMapsRequest()
+                    val saved = mosquesState.locationState.lastValidLocation
+                    val lat = if (settingsSnapshot.isGpsActive) settingsSnapshot.latitude else saved?.latitude ?: settingsSnapshot.latitude
+                    val lon = if (settingsSnapshot.isGpsActive) settingsSnapshot.longitude else saved?.longitude ?: settingsSnapshot.longitude
+                    val opened = MosqueNavigationHelper.openNearbyMosquesInGoogleMaps(context, lat, lon)
+                    if (!opened) {
+                        mosquesViewModel.setMapsError(context.getString(R.string.mosques_no_maps_app))
+                    } else {
+                        mosquesViewModel.setMapsError(null)
+                    }
+                }
             }
 
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -187,10 +245,14 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
+                        Lifecycle.Event.ON_START -> {
+                            runCatching { AlarmScheduler.rescheduleAll(context) }
+                        }
                         Lifecycle.Event.ON_RESUME -> {
                             settingsViewModel.refreshPermissionAudit()
                             prayerViewModel.updateAlarmDiagnostics()
                             navViewModel.restorePendingAdhkarBubbleIfNeeded()
+                            mosquesViewModel.onAppResumed()
                             if (navViewModel.navState.value.currentTab == NusukTab.QIBLA &&
                                 !navViewModel.navState.value.showTasbihStandalone
                             ) {
@@ -345,6 +407,9 @@ class MainActivity : ComponentActivity() {
                                                         mosquesViewModel.requestGpsLocation()
                                                     }
                                                 },
+                                                onOpenAppSettings = {
+                                                    PermissionHelper.openAppDetailsSettings(context)
+                                                },
                                                 onToggleTimeFormat = settingsViewModel::toggle24HourFormat,
                                                 onRefresh = prayerViewModel::refreshPrayerTimes,
                                                 onToggleAdhanPreview = { settingsViewModel.toggleMuezzinPreview() },
@@ -375,7 +440,13 @@ class MainActivity : ComponentActivity() {
                                                         else -> settingsViewModel.openPermissionsDialog()
                                                     }
                                                 },
-                                                onOpenAlarmDiagnostics = { navViewModel.selectTab(NusukTab.SETTINGS) }
+                                                onOpenAlarmDiagnostics = { navViewModel.selectTab(NusukTab.SETTINGS) },
+                                                onDownloadMuezzin = { id ->
+                                                    settingsViewModel.downloadMuezzin(id, autoSetDefaultWhenDone = true)
+                                                },
+                                                onRetryMuezzinDownload = { id ->
+                                                    settingsViewModel.downloadMuezzin(id, autoSetDefaultWhenDone = true)
+                                                }
                                             )
 
                                             NusukTab.MUSHAF -> MushafScreen(
@@ -420,10 +491,12 @@ class MainActivity : ComponentActivity() {
                                                 onSelectCity = mosquesViewModel::selectCity,
                                                 onSearchLocationQuery = mosquesViewModel::updateLocationSearchQuery,
                                                 onSelectCustomLocation = mosquesViewModel::selectCustomLocation,
-                                                onSelectMosqueRadius = mosquesViewModel::setMosqueSearchRadius,
-                                                onRefreshMosques = mosquesViewModel::searchNearbyMosques,
+                                                onOpenNearbyMosquesOnMap = mosquesViewModel::requestOpenNearbyMosquesOnMap,
                                                 onClearSavedLocation = mosquesViewModel::clearSavedLocation,
-                                                onUseSavedLocation = mosquesViewModel::useSavedLocationForQibla
+                                                onUseSavedLocation = mosquesViewModel::useSavedLocationForQibla,
+                                                onOpenAppSettings = {
+                                                    PermissionHelper.openAppDetailsSettings(context)
+                                                }
                                             )
 
                                             NusukTab.ADHKAR -> AdhkarScreen(
@@ -464,6 +537,9 @@ class MainActivity : ComponentActivity() {
                                                 onSet24Hour = settingsViewModel::set24HourFormat,
                                                 onSetAutoAdhan = { enabled ->
                                                     prayerViewModel.setAutoAdhanEnabled(enabled)
+                                                    if (enabled) {
+                                                        settingsViewModel.maybeShowOemGuideOnce()
+                                                    }
                                                     if (enabled && !settingsState.permissionAudit.notificationsGranted &&
                                                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                                                     ) {
@@ -499,11 +575,18 @@ class MainActivity : ComponentActivity() {
                                                 onResetSinglePrayerOffset = { key -> prayerViewModel.setPrayerTimeOffset(key, 0) },
                                                 onResetAllPrayerOffsets = prayerViewModel::resetAllPrayerOffsets,
                                                 onSetDownloadOnWifiOnly = settingsViewModel::setDownloadOnWifiOnly,
-                                                onDownloadMuezzin = settingsViewModel::downloadMuezzin,
+                                                onDownloadMuezzin = { id ->
+                                                    settingsViewModel.downloadMuezzin(id, autoSetDefaultWhenDone = true)
+                                                },
                                                 onPauseMuezzinDownload = settingsViewModel::pauseMuezzinDownload,
-                                                onRetryMuezzinDownload = settingsViewModel::retryMuezzinDownload,
+                                                onRetryMuezzinDownload = { id ->
+                                                    settingsViewModel.downloadMuezzin(id, autoSetDefaultWhenDone = true)
+                                                },
                                                 onDeleteMuezzinAudio = settingsViewModel::deleteMuezzinAudio,
-                                                onDeleteAllMuezzinAudio = settingsViewModel::deleteAllMuezzinAudio
+                                                onDeleteAllMuezzinAudio = settingsViewModel::deleteAllMuezzinAudio,
+                                                onStopAdhanPreview = settingsViewModel::stopMuezzinPreview,
+                                                onOpenOemGuide = settingsViewModel::openOemGuideDialog,
+                                                onSetAdhanAudioStream = settingsViewModel::setAdhanAudioStream
                                             )
                                         }
                                     }
@@ -567,6 +650,47 @@ class MainActivity : ComponentActivity() {
                             onDismiss = settingsViewModel::dismissPermissionsDialog
                         )
                     }
+
+                    if (mosquesState.showLocationServiceDialog) {
+                        LocationServiceOffDialog(
+                            onOpenLocationSettings = {
+                                mosquesViewModel.markOpenedLocationSettings()
+                                PermissionHelper.openLocationSourceSettings(context)
+                            },
+                            onDismiss = mosquesViewModel::dismissLocationServiceDialog
+                        )
+                    }
+
+                    if (settingsState.showOemGuideDialog) {
+                        OemBatteryGuideDialog(
+                            onOpenBatteryOptimization = {
+                                PermissionHelper.openBatteryOptimizationSettings(context)
+                            },
+                            onOpenOemAutoStart = {
+                                PermissionHelper.openOemAutoStartSettings(context)
+                            },
+                            onOpenXiaomiPopupPermissions = {
+                                PermissionHelper.openXiaomiBackgroundPopupPermissions(context)
+                            },
+                            onDismiss = settingsViewModel::dismissOemGuideDialog
+                        )
+                    }
+
+                    prayerState.missingMuezzinTestPrompt?.let { prompt ->
+                        MissingMuezzinTestDialog(
+                            muezzinName = prompt.muezzinNameAr,
+                            reasonLabel = prompt.reasonLabel,
+                            onDismiss = prayerViewModel::dismissMissingMuezzinTestPrompt,
+                            onDownload = {
+                                settingsViewModel.downloadMuezzin(
+                                    prompt.muezzinId,
+                                    autoSetDefaultWhenDone = true
+                                )
+                                prayerViewModel.dismissMissingMuezzinTestPrompt()
+                            },
+                            onContinueWithDefault = prayerViewModel::proceedPendingAdhanTestWithDefault
+                        )
+                    }
                 }
             }
         }
@@ -597,74 +721,3 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable
-private fun NusukFloatingBottomBar(
-    currentTab: NusukTab,
-    onSelectTab: (NusukTab) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        tonalElevation = 6.dp,
-        shadowElevation = 10.dp,
-        modifier = modifier
-            .widthIn(max = 560.dp)
-            .fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            NusukTab.entries.forEach { tab ->
-                val selected = currentTab == tab
-                val icon: ImageVector = when (tab) {
-                    NusukTab.PRAYER -> Icons.Rounded.Mosque
-                    NusukTab.MUSHAF -> Icons.Rounded.MenuBook
-                    NusukTab.QIBLA -> Icons.Rounded.Explore
-                    NusukTab.ADHKAR -> Icons.Rounded.AutoAwesome
-                    NusukTab.SETTINGS -> Icons.Rounded.Tune
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-                        )
-                        .clickable { onSelectTab(tab) }
-                        .testTag("nav_tab_${tab.name.lowercase()}")
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = tab.labelAr,
-                        tint = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = tab.labelAr,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-            }
-        }
-    }
-}

@@ -536,6 +536,9 @@ class AdhanAndPhoneStatesSuiteTest {
         val maxAlarm = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
         audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxAlarm, 0)
 
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancelAll()
+
         val serviceIntent = Intent(appContext, AdhanAlarmService::class.java).apply {
             action = AdhanAlarmService.ACTION_START_ADHAN
             putExtra(AdhanAlarmActivity.EXTRA_PRAYER_NAME, PrayerKey.DHUHR.nameAr)
@@ -544,9 +547,15 @@ class AdhanAndPhoneStatesSuiteTest {
         val serviceController = Robolectric.buildService(AdhanAlarmService::class.java, serviceIntent)
         val service = serviceController.create().startCommand(0, 1).get()
 
+        // Stage 3 contract: active call suppresses Adhan audio and posts high-priority notification without altering call/alarm volume
+        val expectedTitle = appContext.getString(R.string.adhan_in_call_notif_title, PrayerKey.DHUHR.nameAr)
+        val inCallNotif = shadowOf(nm).allNotifications.firstOrNull {
+            it.extras.getCharSequence("android.title")?.toString() == expectedTitle
+        }
+        assertNotNull("In-call mode must post high-priority suppressed Adhan notification", inCallNotif)
         assertEquals(
-            "In-call mode must lower STREAM_ALARM to gentle volume 1",
-            1,
+            "In-call suppression must not blast or alter STREAM_ALARM volume",
+            maxAlarm,
             audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
         )
 
@@ -559,8 +568,8 @@ class AdhanAndPhoneStatesSuiteTest {
         val activityController = Robolectric.buildActivity(AdhanAlarmActivity::class.java, activityIntent).create()
 
         assertEquals(
-            "AdhanAlarmActivity must preserve gentle in-call alarm volume 1 when managed by service",
-            1,
+            "AdhanAlarmActivity must preserve existing alarm volume when managed by service",
+            maxAlarm,
             audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
         )
 
@@ -726,27 +735,36 @@ class AdhanAndPhoneStatesSuiteTest {
         val deniedState = vm.uiState.value
         assertFalse(deniedState.isFetchingGps)
         assertTrue(deniedState.showPermissionsOnboardingDialog)
-        assertTrue(deniedState.gpsStatusMessage?.contains("صلاحية الموقع") == true)
+        assertEquals(ly.zadalmuslim.app.viewmodel.LocationFailure.PERMISSION_DENIED, deniedState.locationFailure)
+        assertTrue(deniedState.gpsStatusMessage?.contains("إذن الموقع") == true)
 
-        // 2) Granted permission with no active provider & no cached GPS -> clears spinner with error status
+        // 2) Granted permission with no active provider -> explicit SERVICE_OFF state
         shadowOf(appContext).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION)
         val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, false)
         shadowOf(lm).setProviderEnabled(LocationManager.NETWORK_PROVIDER, false)
+        shadowOf(lm).setLocationEnabled(false)
 
         vm.requestGpsLocation()
-        val noSignalState = vm.uiState.value
-        assertFalse(noSignalState.isFetchingGps)
-        assertTrue(noSignalState.gpsStatusMessage?.contains("تعذر الحصول على إشارة") == true)
+        val serviceOffState = vm.uiState.value
+        assertFalse(serviceOffState.isFetchingGps)
+        assertEquals(ly.zadalmuslim.app.viewmodel.LocationFailure.SERVICE_OFF, serviceOffState.locationFailure)
 
-        // 3) Granted permission with cached fix near Riyadh -> updates coords, distance, and confirmation message
+        // 3) Enable location service with cached fix near Riyadh -> updates coords, distance, and confirmation message
+        shadowOf(lm).setLocationEnabled(true)
+        shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
         val riyadhFix = Location(LocationManager.GPS_PROVIDER).apply {
             latitude = 24.7136
             longitude = 46.6753
         }
         shadowOf(lm).setLastKnownLocation(LocationManager.GPS_PROVIDER, riyadhFix)
-        vm.requestGpsLocation()
-        Thread.sleep(300)
+        vm.onLocationSettingsResolutionResult(approved = true)
+        var polls = 0
+        while (vm.uiState.value.isFetchingGps && polls < 40) {
+            ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS)
+            Thread.sleep(50)
+            polls++
+        }
         ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS)
 
         val updatedState = vm.uiState.value

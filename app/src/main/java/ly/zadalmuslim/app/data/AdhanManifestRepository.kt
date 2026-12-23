@@ -13,7 +13,7 @@ data class AdhanManifest(
     val manifestVersion: Int = 1,
     val updatedAt: String = "",
     val remoteManifestUrl: String = "",
-    val defaultMuezzinId: String = "system_alarm",
+    val defaultMuezzinId: String = AdhanManifestRepository.DEFAULT_MUEZZIN_ID,
     val muezzins: List<MuezzinDownloadInfo> = NusukCatalog.muezzins
 )
 
@@ -26,6 +26,37 @@ object AdhanManifestRepository {
     private const val TAG = "ZadAlarm"
     const val ASSET_FILE_NAME = "adhan_manifest.json"
     private const val OVERRIDE_FILE_NAME = "manifest_override.json"
+    const val BUNDLED_REGULAR_ID = "bundled_regular"
+    const val BUNDLED_FAJR_ID = "bundled_fajr"
+    const val LEGACY_DEFAULT_ID = "adhan_default"
+    const val DEFAULT_MUEZZIN_ID = BUNDLED_REGULAR_ID
+    const val LEGACY_SYSTEM_ALARM_ID = "system_alarm"
+
+    fun isBuiltInDefaultId(muezzinId: String?): Boolean {
+        val id = muezzinId?.trim().orEmpty()
+        return id in MuezzinDownloadInfo.BUILT_IN_IDS
+    }
+
+    /**
+     * Resolves a stable built-in muezzin identifier to its runtime `R.raw.*` resource ID.
+     * Never persists integer resource IDs across app versions.
+     */
+    fun resolveBundledRawResId(
+        muezzinId: String?,
+        lookup: (String) -> Int
+    ): Int {
+        return when (muezzinId?.trim()) {
+            BUNDLED_FAJR_ID -> lookup("adhan_fajr")
+            BUNDLED_REGULAR_ID -> lookup("adhan_regular")
+            LEGACY_DEFAULT_ID -> lookup("adhan_default")
+            else -> 0
+        }
+    }
+
+    fun resolveBundledRawResId(context: Context, muezzinId: String?): Int =
+        resolveBundledRawResId(muezzinId) { resName ->
+            context.resources.getIdentifier(resName, "raw", context.packageName)
+        }
 
     @Volatile
     private var cachedManifest: AdhanManifest? = null
@@ -49,7 +80,7 @@ object AdhanManifestRepository {
         val hasTraversal = candidate.contains("..") || candidate.contains("/") || candidate.contains("\\")
         if (hasTraversal) {
             Log.w(TAG, "AdhanManifestRepository: rejected unsafe fileName='$candidate' for id=$fallbackId")
-            return if (fallbackId == "system_alarm") "" else "${fallbackId.replace(Regex("[^a-zA-Z0-9_-]"), "")}.mp3"
+            return if (isBuiltInDefaultId(fallbackId)) "" else "${fallbackId.replace(Regex("[^a-zA-Z0-9_-]"), "")}.mp3"
         }
         return candidate
     }
@@ -68,7 +99,7 @@ object AdhanManifestRepository {
             }
             ""
         }
-        val defaultId = root.optString("defaultMuezzinId", "system_alarm").ifBlank { "system_alarm" }
+        val defaultId = root.optString("defaultMuezzinId", DEFAULT_MUEZZIN_ID).ifBlank { DEFAULT_MUEZZIN_ID }
         val array = root.optJSONArray("muezzins")
         val list = mutableListOf<MuezzinDownloadInfo>()
         if (array != null) {
@@ -108,6 +139,27 @@ object AdhanManifestRepository {
                 val durationSeconds = obj.optInt("durationSeconds", 0).coerceAtLeast(0)
                 val license = obj.optString("license", "").trim()
                 val sourceNote = obj.optString("sourceNote", "").trim()
+                val rawScope = obj.optString("prayerScope", MuezzinDownloadInfo.PRAYER_SCOPE_ALL)
+                    .trim()
+                    .uppercase()
+                val prayerScope = if (rawScope == MuezzinDownloadInfo.PRAYER_SCOPE_FAJR_ONLY) {
+                    MuezzinDownloadInfo.PRAYER_SCOPE_FAJR_ONLY
+                } else {
+                    MuezzinDownloadInfo.PRAYER_SCOPE_ALL
+                }
+                val fallbackArray = obj.optJSONArray("fallbackUrls")
+                val fallbackUrls = buildList {
+                    if (fallbackArray != null) {
+                        for (j in 0 until fallbackArray.length()) {
+                            val candidate = fallbackArray.optString(j, "").trim()
+                            if (candidate.isNotEmpty() && isValidHttpsUrl(candidate)) {
+                                add(candidate)
+                            } else if (candidate.isNotEmpty()) {
+                                Log.w(TAG, "AdhanManifestRepository: rejected non-HTTPS fallbackUrl for $id")
+                            }
+                        }
+                    }
+                }
 
                 list.add(
                     MuezzinDownloadInfo(
@@ -124,7 +176,9 @@ object AdhanManifestRepository {
                         isDefault = isDefault,
                         license = license,
                         licenseUrl = licenseUrl,
-                        sourceNote = sourceNote
+                        sourceNote = sourceNote,
+                        prayerScope = prayerScope,
+                        fallbackUrls = fallbackUrls
                     )
                 )
             }

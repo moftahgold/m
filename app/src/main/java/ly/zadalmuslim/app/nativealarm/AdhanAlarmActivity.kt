@@ -54,7 +54,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,6 +84,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +92,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ly.zadalmuslim.app.MainActivity
+import ly.zadalmuslim.app.R
 import ly.zadalmuslim.app.data.NusukPreferences
 import ly.zadalmuslim.app.model.AppThemePreset
 import ly.zadalmuslim.app.model.IslamicPatternStyle
@@ -112,6 +114,8 @@ class AdhanAlarmActivity : ComponentActivity() {
 
     private var mediaPlayer: MediaPlayer? = null
     private lateinit var audioManager: AudioManager
+    private var targetStreamType: Int = AudioManager.STREAM_ALARM
+    private var targetAudioUsage: Int = AudioAttributes.USAGE_ALARM
     private var maxAlarmVolume: Int = 7
     private var managedByService: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -138,12 +142,16 @@ class AdhanAlarmActivity : ComponentActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        maxAlarmVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
-
         val prefs = NusukPreferences(this)
         val settings = prefs.load()
-        val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "الفجر"
+        val useMusicStream = settings.adhanAudioStream == ly.zadalmuslim.app.data.NusukSettingsSnapshot.AUDIO_STREAM_MUSIC
+        targetStreamType = if (useMusicStream) AudioManager.STREAM_MUSIC else AudioManager.STREAM_ALARM
+        targetAudioUsage = if (useMusicStream) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_ALARM
+
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        maxAlarmVolume = audioManager.getStreamMaxVolume(targetStreamType).coerceAtLeast(1)
+
+        val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: getString(R.string.default_prayer_fajr)
         val muezzinId = intent.getStringExtra(EXTRA_MUEZZIN_ID) ?: settings.muezzinId
         val cityName = intent.getStringExtra(EXTRA_CITY_NAME) ?: settings.cityNameAr
         val isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false)
@@ -158,7 +166,7 @@ class AdhanAlarmActivity : ComponentActivity() {
         // Preserve service-configured alarm volume (e.g. gentle in-call alert) when managed by service
         val targetVol = if (managedByService) {
             runCatching {
-                audioManager.getStreamVolume(AudioManager.STREAM_ALARM).coerceIn(0, maxAlarmVolume)
+                audioManager.getStreamVolume(targetStreamType).coerceIn(0, maxAlarmVolume)
             }.onFailure { err ->
                 Log.w(TAG, "AdhanAlarmActivity: getStreamVolume failed", err)
             }.getOrDefault(((settings.adhanVolumePercent / 100f) * maxAlarmVolume).roundToInt().coerceIn(0, maxAlarmVolume))
@@ -169,7 +177,7 @@ class AdhanAlarmActivity : ComponentActivity() {
                 else -> ((settings.adhanVolumePercent / 100f) * maxAlarmVolume).roundToInt().coerceIn(1, maxAlarmVolume)
             }
             runCatching {
-                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, computed, 0)
+                audioManager.setStreamVolume(targetStreamType, computed, 0)
             }.onFailure { err ->
                 Log.w(TAG, "AdhanAlarmActivity: setStreamVolume failed computed=$computed", err)
             }
@@ -203,7 +211,7 @@ class AdhanAlarmActivity : ComponentActivity() {
                         onVolumeChanged = { fraction ->
                             val newVol = (fraction * maxAlarmVolume).roundToInt().coerceIn(0, maxAlarmVolume)
                             runCatching {
-                                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, newVol, 0)
+                                audioManager.setStreamVolume(targetStreamType, newVol, 0)
                             }.onFailure { err ->
                                 Log.w(TAG, "AdhanAlarmActivity: slider setStreamVolume failed newVol=$newVol", err)
                             }
@@ -266,20 +274,22 @@ class AdhanAlarmActivity : ComponentActivity() {
         isAsyncMediaPrepared = false
         val playerVol = if (muted) 0f else 1.0f
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setUsage(targetAudioUsage)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
 
-        val cachedFile = if (muezzinId == "system_alarm") {
+        val isBuiltInDefault = ly.zadalmuslim.app.data.AdhanManifestRepository.isBuiltInDefaultId(muezzinId)
+        val validation = if (isBuiltInDefault) {
             null
         } else {
-            AdhanAudioCache.getCachedFile(
+            AdhanAudioCache.validateCachedFile(
                 context = this,
                 muezzinId = muezzinId,
                 expectedSizeBytes = expectedSizeBytes,
                 expectedSha256 = expectedSha256
             )
         }
+        val cachedFile = validation?.file
         if (cachedFile != null) {
             Log.i(TAG, "AdhanAlarmActivity: playback source=local_offline muezzin='$muezzinNameAr'($muezzinId) path=${cachedFile.absolutePath} muted=$muted")
             var allocatedMp: MediaPlayer? = null
@@ -312,45 +322,74 @@ class AdhanAlarmActivity : ComponentActivity() {
         }
 
         // Strictly offline policy: never stream from network at Adhan time.
-        Log.i(TAG, "AdhanAlarmActivity: playback source=default_fallback muezzin='$muezzinNameAr'($muezzinId) muted=$muted")
-        playFallbackAlarmTone(attrs, playerVol)
+        Log.i(
+            TAG,
+            "AdhanAlarmActivity: playback source=default_fallback muezzin='$muezzinNameAr'($muezzinId) failure=${validation?.failure ?: "BUILT_IN_DEFAULT"} detail='${validation?.detail.orEmpty()}' muted=$muted"
+        )
+        playFallbackAlarmTone(
+            attrs = attrs,
+            playerVol = playerVol,
+            preferRawDefault = muezzinId != ly.zadalmuslim.app.data.AdhanManifestRepository.LEGACY_SYSTEM_ALARM_ID
+        )
     }
 
-    private fun playFallbackAlarmTone(attrs: AudioAttributes, playerVol: Float = 1.0f) {
+    private fun playFallbackAlarmTone(
+        attrs: AudioAttributes,
+        playerVol: Float = 1.0f,
+        preferRawDefault: Boolean = true
+    ) {
         stopAudioOnly()
         cancelPrepareTimeout()
-        val currentVol = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_ALARM) }
+        val currentVol = runCatching { audioManager.getStreamVolume(targetStreamType) }
             .getOrDefault(0)
         if (playerVol > 0f && currentVol <= 0) {
             runCatching {
-                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, 1.coerceAtMost(maxAlarmVolume), 0)
+                audioManager.setStreamVolume(targetStreamType, 1.coerceAtMost(maxAlarmVolume), 0)
             }.onFailure { err ->
-                Log.w(TAG, "AdhanAlarmActivity: raising STREAM_ALARM failed", err)
+                Log.w(TAG, "AdhanAlarmActivity: raising target audio stream failed", err)
             }
         }
         val candidates = buildList {
-            val rawResId = resources.getIdentifier("adhan_default", "raw", packageName)
-            if (rawResId != 0) {
-                add("raw:adhan_default" to android.net.Uri.parse("android.resource://$packageName/$rawResId"))
+            if (preferRawDefault) {
+                val fajrResId = resources.getIdentifier("adhan_fajr", "raw", packageName)
+                if (fajrResId != 0 && intent.getStringExtra(EXTRA_MUEZZIN_ID) == ly.zadalmuslim.app.data.AdhanManifestRepository.BUNDLED_FAJR_ID) {
+                    add("raw:bundled_fajr" to android.net.Uri.parse("android.resource://$packageName/$fajrResId"))
+                }
+                val regularResId = resources.getIdentifier("adhan_regular", "raw", packageName)
+                if (regularResId != 0) {
+                    add("raw:bundled_regular" to android.net.Uri.parse("android.resource://$packageName/$regularResId"))
+                }
+                val rawResId = resources.getIdentifier("adhan_default", "raw", packageName)
+                if (rawResId != 0) {
+                    add("raw:adhan_default" to android.net.Uri.parse("android.resource://$packageName/$rawResId"))
+                }
             }
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.let { add("system_alarm" to it) }
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)?.let { add("system_ringtone" to it) }
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)?.let { add("system_notification" to it) }
         }
         for ((label, uri) in candidates) {
+            val isBundledRaw = label.startsWith("raw:")
             var allocatedMp: MediaPlayer? = null
             val ok = runCatching {
                 val mp = MediaPlayer().also { allocatedMp = it }.apply {
                     setAudioAttributes(attrs)
                     setVolume(playerVol, playerVol)
                     setDataSource(this@AdhanAlarmActivity, uri)
-                    isLooping = true
+                    isLooping = !isBundledRaw
+                    if (isBundledRaw) {
+                        setOnCompletionListener { completed ->
+                            if (mediaPlayer === completed) {
+                                stopAndFinish()
+                            }
+                        }
+                    }
                     prepare()
                     start()
                 }
                 mediaPlayer = mp
                 isAsyncMediaPrepared = true
-                Log.i(TAG, "AdhanAlarmActivity: fallback started source=$label stream=STREAM_ALARM vol=$currentVol/$maxAlarmVolume")
+                Log.i(TAG, "AdhanAlarmActivity: fallback started source=$label stream=$targetStreamType vol=$currentVol/$maxAlarmVolume")
             }.onFailure { err ->
                 allocatedMp?.let { failed ->
                     runCatching { failed.reset() }
@@ -552,7 +591,9 @@ private fun AdhanAlarmScreen(
                                 )
                         )
                         Text(
-                            text = if (isTest) "معاينة الأذان" else "وقت الصلاة",
+                            text = stringResource(
+                                if (isTest) R.string.adhan_alarm_badge_test else R.string.adhan_alarm_badge_prayer
+                            ),
                             color = Color.White.copy(alpha = 0.92f),
                             style = MaterialTheme.typography.labelLarge
                         )
@@ -640,7 +681,7 @@ private fun AdhanAlarmScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Mosque,
-                                contentDescription = "أذان الصلاة",
+                                contentDescription = stringResource(R.string.adhan_alarm_icon_desc),
                                 tint = Color.White,
                                 modifier = Modifier.size(44.dp)
                             )
@@ -653,7 +694,7 @@ private fun AdhanAlarmScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "أذان صلاة $prayerName",
+                        text = stringResource(R.string.adhan_alarm_title, prayerName),
                         style = MaterialTheme.typography.headlineLarge.copy(
                             fontFamily = AmiriFontFamily,
                             fontWeight = FontWeight.Bold,
@@ -738,12 +779,12 @@ private fun AdhanAlarmScreen(
                                 } else {
                                     Icons.AutoMirrored.Rounded.VolumeUp
                                 },
-                                contentDescription = "مستوى صوت الأذان",
+                                contentDescription = stringResource(R.string.adhan_alarm_volume_label),
                                 tint = primaryAccent,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "مستوى صوت الأذان",
+                                text = stringResource(R.string.adhan_alarm_volume_label),
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.White
                             )
@@ -786,9 +827,9 @@ private fun AdhanAlarmScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(
-                            "كتم" to 0f,
-                            "متوسط" to 0.55f,
-                            "مرتفع" to 1f
+                            stringResource(R.string.adhan_alarm_preset_mute) to 0f,
+                            stringResource(R.string.adhan_alarm_preset_medium) to 0.55f,
+                            stringResource(R.string.adhan_alarm_preset_high) to 1f
                         ).forEach { (label, presetValue) ->
                             val isSelected = abs(volumeFraction - presetValue) < 0.08f
                             Surface(
@@ -855,7 +896,7 @@ private fun AdhanAlarmScreen(
                     )
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(
-                        text = "إيقاف الأذان",
+                        text = stringResource(R.string.adhan_alarm_stop_btn),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                 }
@@ -874,13 +915,13 @@ private fun AdhanAlarmScreen(
                     )
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.OpenInNew,
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(
-                        text = "فتح تطبيق زاد المسلم",
+                        text = stringResource(R.string.adhan_alarm_open_app_btn),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }

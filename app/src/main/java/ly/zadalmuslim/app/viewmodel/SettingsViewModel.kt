@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ly.zadalmuslim.app.R
 import ly.zadalmuslim.app.data.AdhanAudioRepository
+import ly.zadalmuslim.app.data.AdhanDownloadStatus
 import ly.zadalmuslim.app.data.AdhanManifestRepository
 import ly.zadalmuslim.app.data.SettingsRepository
 import ly.zadalmuslim.app.model.AppThemePreset
@@ -38,6 +39,7 @@ class SettingsViewModel(
         SettingsUiState(
             muezzinCatalog = AdhanManifestRepository.getAllMuezzins(appContext),
             muezzinDownloadStates = AdhanAudioRepository.downloadStates.value,
+            pendingDefaultMuezzinId = settingsRepository.current.pendingDefaultMuezzinId,
             permissionAudit = PermissionHelper.auditPermissions(appContext)
         )
     )
@@ -46,8 +48,20 @@ class SettingsViewModel(
     init {
         AdhanAudioRepository.refreshLocalStates(appContext)
         viewModelScope.launch {
+            settingsRepository.settings.collect { settings ->
+                _uiState.update { it.copy(pendingDefaultMuezzinId = settings.pendingDefaultMuezzinId) }
+            }
+        }
+        viewModelScope.launch {
             AdhanAudioRepository.downloadStates.collect { states ->
                 _uiState.update { it.copy(muezzinDownloadStates = states) }
+                val pendingId = settingsRepository.current.pendingDefaultMuezzinId
+                if (!pendingId.isNullOrBlank()) {
+                    val dlState = states[pendingId]
+                    if (dlState?.status == AdhanDownloadStatus.DOWNLOADED && dlState.isOfflineReady) {
+                        promotePendingMuezzinToDefault(pendingId)
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -60,6 +74,27 @@ class SettingsViewModel(
                     )
                 }
             }
+        }
+    }
+
+    private fun promotePendingMuezzinToDefault(muezzinId: String) {
+        val info = AdhanManifestRepository.findMuezzin(appContext, muezzinId)
+        settingsRepository.update {
+            it.copy(
+                muezzinId = muezzinId,
+                muezzinExplicitlyChosen = true,
+                pendingDefaultMuezzinId = null
+            )
+        }
+        AlarmScheduler.rescheduleAll(appContext)
+        _uiState.update {
+            it.copy(
+                pendingDefaultMuezzinId = null,
+                snackbarMessage = appContext.getString(
+                    R.string.muezzin_auto_default_applied,
+                    info?.nameAr ?: muezzinId
+                )
+            )
         }
     }
 
@@ -78,8 +113,68 @@ class SettingsViewModel(
         if (currentPreviewId != null && currentPreviewId != muezzinId) {
             adhanPreviewPlayer.stop()
         }
-        settingsRepository.update { it.copy(muezzinId = muezzinId) }
+        val info = AdhanManifestRepository.findMuezzin(appContext, muezzinId)
+        val isBuiltIn = info?.isDefault == true || AdhanManifestRepository.isBuiltInDefaultId(muezzinId)
+        if (isBuiltIn) {
+            settingsRepository.update {
+                it.copy(
+                    muezzinId = muezzinId,
+                    muezzinExplicitlyChosen = true,
+                    pendingDefaultMuezzinId = null
+                )
+            }
+            _uiState.update { it.copy(pendingDefaultMuezzinId = null) }
+            AlarmScheduler.rescheduleAll(appContext)
+            return
+        }
+
+        val validation = AdhanAudioCache.validateCachedFile(
+            context = appContext,
+            muezzinId = muezzinId,
+            expectedSizeBytes = info?.sizeBytes ?: 0L,
+            expectedSha256 = info?.sha256.orEmpty()
+        )
+        if (validation.isValid) {
+            settingsRepository.update {
+                it.copy(
+                    muezzinId = muezzinId,
+                    muezzinExplicitlyChosen = true,
+                    pendingDefaultMuezzinId = null
+                )
+            }
+            _uiState.update { it.copy(pendingDefaultMuezzinId = null) }
+            AlarmScheduler.rescheduleAll(appContext)
+            return
+        }
+
+        if (info == null || !AdhanAudioCache.isHttpsUrl(info.audioUrl)) {
+            _uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_muezzin_no_https)) }
+            AdhanAudioRepository.refreshLocalStates(appContext)
+            return
+        }
+
+        // Not downloaded yet: keep a guaranteed local default active while downloading,
+        // and automatically promote this muezzin to default once download finishes validly.
+        val currentActive = settingsRepository.current.muezzinId
+        val activeStillValid = AdhanManifestRepository.isBuiltInDefaultId(currentActive) ||
+            AdhanAudioCache.getCachedFile(appContext, currentActive) != null
+        val fallbackActive = if (activeStillValid) currentActive else AdhanManifestRepository.DEFAULT_MUEZZIN_ID
+        settingsRepository.update {
+            it.copy(
+                muezzinId = fallbackActive,
+                muezzinExplicitlyChosen = true,
+                pendingDefaultMuezzinId = muezzinId
+            )
+        }
         AlarmScheduler.rescheduleAll(appContext)
+        val wifiOnly = settingsRepository.current.downloadOnWifiOnly
+        AdhanWorkScheduler.enqueueMuezzinDownload(appContext, info.id, wifiOnly)
+        _uiState.update {
+            it.copy(
+                pendingDefaultMuezzinId = muezzinId,
+                snackbarMessage = appContext.getString(R.string.muezzin_auto_default_started, info.nameAr)
+            )
+        }
     }
 
     fun toggleMuezzinPreview(muezzinId: String? = null) {
@@ -110,13 +205,26 @@ class SettingsViewModel(
         settingsRepository.update { it.copy(downloadOnWifiOnly = wifiOnly) }
     }
 
-    fun downloadMuezzin(muezzinId: String) {
+    fun setAdhanAudioStream(stream: String) {
+        val valid = if (stream == ly.zadalmuslim.app.data.NusukSettingsSnapshot.AUDIO_STREAM_MUSIC) {
+            ly.zadalmuslim.app.data.NusukSettingsSnapshot.AUDIO_STREAM_MUSIC
+        } else {
+            ly.zadalmuslim.app.data.NusukSettingsSnapshot.AUDIO_STREAM_ALARM
+        }
+        settingsRepository.update { it.copy(adhanAudioStream = valid) }
+    }
+
+    fun downloadMuezzin(muezzinId: String, autoSetDefaultWhenDone: Boolean = false) {
         val info = AdhanManifestRepository.findMuezzin(appContext, muezzinId) ?: return
-        if (info.isDefault || info.id == "system_alarm") return
+        if (info.isDefault || AdhanManifestRepository.isBuiltInDefaultId(info.id)) return
         if (!AdhanAudioCache.isHttpsUrl(info.audioUrl)) {
             _uiState.update { it.copy(snackbarMessage = appContext.getString(R.string.msg_muezzin_no_https)) }
             AdhanAudioRepository.refreshLocalStates(appContext)
             return
+        }
+        if (autoSetDefaultWhenDone) {
+            settingsRepository.update { it.copy(pendingDefaultMuezzinId = info.id) }
+            _uiState.update { it.copy(pendingDefaultMuezzinId = info.id) }
         }
         val wifiOnly = settingsRepository.current.downloadOnWifiOnly
         val enqueued = AdhanWorkScheduler.enqueueMuezzinDownload(appContext, info.id, wifiOnly)
@@ -139,6 +247,10 @@ class SettingsViewModel(
 
     fun cancelMuezzinDownload(muezzinId: String) {
         AdhanWorkScheduler.cancelMuezzinDownload(appContext, muezzinId)
+        if (settingsRepository.current.pendingDefaultMuezzinId == muezzinId) {
+            settingsRepository.update { it.copy(pendingDefaultMuezzinId = null) }
+            _uiState.update { it.copy(pendingDefaultMuezzinId = null) }
+        }
     }
 
     fun retryMuezzinDownload(muezzinId: String) {
@@ -147,8 +259,12 @@ class SettingsViewModel(
 
     fun deleteMuezzinAudio(muezzinId: String) {
         val info = AdhanManifestRepository.findMuezzin(appContext, muezzinId) ?: return
-        if (info.isDefault || info.id == "system_alarm") return
+        if (info.isDefault || AdhanManifestRepository.isBuiltInDefaultId(info.id)) return
         val deleted = AdhanAudioRepository.deleteDownloadedAudio(appContext, muezzinId)
+        if (deleted && settingsRepository.current.muezzinId == muezzinId) {
+            settingsRepository.update { it.copy(muezzinId = AdhanManifestRepository.DEFAULT_MUEZZIN_ID) }
+            AlarmScheduler.rescheduleAll(appContext)
+        }
         _uiState.update {
             it.copy(
                 snackbarMessage = if (deleted) {
@@ -162,6 +278,11 @@ class SettingsViewModel(
 
     fun deleteAllMuezzinAudio() {
         val removed = AdhanAudioRepository.deleteAllDownloadedAudio(appContext)
+        val current = settingsRepository.current
+        if (!AdhanManifestRepository.isBuiltInDefaultId(current.muezzinId)) {
+            settingsRepository.update { it.copy(muezzinId = AdhanManifestRepository.DEFAULT_MUEZZIN_ID) }
+            AlarmScheduler.rescheduleAll(appContext)
+        }
         _uiState.update {
             it.copy(
                 snackbarMessage = if (removed > 0) {
@@ -216,6 +337,22 @@ class SettingsViewModel(
 
     fun dismissPermissionsDialog() {
         _uiState.update { it.copy(showPermissionsOnboardingDialog = false) }
+    }
+
+    fun openOemGuideDialog() {
+        _uiState.update { it.copy(showOemGuideDialog = true) }
+    }
+
+    fun dismissOemGuideDialog() {
+        settingsRepository.update { it.copy(oemGuideShown = true) }
+        _uiState.update { it.copy(showOemGuideDialog = false) }
+    }
+
+    fun maybeShowOemGuideOnce() {
+        if (!settingsRepository.current.oemGuideShown) {
+            settingsRepository.update { it.copy(oemGuideShown = true) }
+            _uiState.update { it.copy(showOemGuideDialog = true) }
+        }
     }
 
     fun sendPermissionGuideNotificationsNow() {

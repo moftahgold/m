@@ -91,13 +91,15 @@ class AlarmReceiver : BroadcastReceiver() {
                             }
                         }
                     }
+                    val requestedMuezzinId = intent.getStringExtra(AlarmScheduler.EXTRA_MUEZZIN_ID)
                     runCatching {
                         triggerAdhanAlarm(
                             context = context,
                             prayerKey = prayerKey,
                             isTest = isTest,
                             scheduledAtMillis = scheduledAt,
-                            logId = logId
+                            logId = logId,
+                            requestedMuezzinId = requestedMuezzinId
                         )
                     }.onFailure { err ->
                         Log.e(TAG, "AlarmReceiver: triggerAdhanAlarm failed for ${prayerKey.name}", err)
@@ -113,13 +115,15 @@ class AlarmReceiver : BroadcastReceiver() {
                         Log.w(TAG, "AlarmReceiver: skipped duplicate test delivery for $logId")
                         return
                     }
+                    val requestedMuezzinId = intent.getStringExtra(AlarmScheduler.EXTRA_MUEZZIN_ID)
                     runCatching {
                         triggerAdhanAlarm(
                             context = context,
                             prayerKey = prayerKey,
                             isTest = true,
                             scheduledAtMillis = scheduledAt,
-                            logId = logId
+                            logId = logId,
+                            requestedMuezzinId = requestedMuezzinId
                         )
                     }.onFailure { err ->
                         Log.e(TAG, "AlarmReceiver: test triggerAdhanAlarm failed for ${prayerKey.name}", err)
@@ -236,7 +240,8 @@ class AlarmReceiver : BroadcastReceiver() {
         prayerKey: PrayerKey,
         isTest: Boolean = false,
         scheduledAtMillis: Long = 0L,
-        logId: String? = null
+        logId: String? = null,
+        requestedMuezzinId: String? = null
     ) {
         val prefs = NusukPreferences(context)
         val settings = prefs.load()
@@ -248,8 +253,9 @@ class AlarmReceiver : BroadcastReceiver() {
         val effectiveLogId = logId?.takeIf { it.isNotBlank() }
             ?: "fired_${prayerKey.name}_${firedAtMillis}"
 
-        val muezzin = NusukCatalog.muezzins.firstOrNull { it.id == settings.muezzinId }
-            ?: NusukCatalog.muezzins.first()
+        val effectiveMuezzinId = requestedMuezzinId?.takeIf { it.isNotBlank() } ?: settings.muezzinId
+        val muezzin = ly.zadalmuslim.app.data.AdhanManifestRepository.findMuezzin(context, effectiveMuezzinId)
+            ?: ly.zadalmuslim.app.data.AdhanManifestRepository.getDefaultMuezzin(context)
 
         val serviceIntent = Intent(context, AdhanAlarmService::class.java).apply {
             action = AdhanAlarmService.ACTION_START_ADHAN

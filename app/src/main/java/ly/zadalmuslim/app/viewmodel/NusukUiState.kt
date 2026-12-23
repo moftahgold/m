@@ -3,7 +3,6 @@ package ly.zadalmuslim.app.viewmodel
 import ly.zadalmuslim.app.data.MuezzinDownloadState
 import ly.zadalmuslim.app.data.NusukSettingsSnapshot
 import ly.zadalmuslim.app.data.location.LocationState
-import ly.zadalmuslim.app.data.mosque.MosqueSearchResult
 import ly.zadalmuslim.app.data.quran.AyahEntity
 import ly.zadalmuslim.app.data.quran.AyahSearchHit
 import ly.zadalmuslim.app.data.quran.BookmarkEntity
@@ -49,6 +48,7 @@ data class NusukUiState(
     val previewingMuezzinId: String? = null,
     val muezzinCatalog: List<MuezzinDownloadInfo> = NusukCatalog.muezzins,
     val muezzinDownloadStates: Map<String, MuezzinDownloadState> = emptyMap(),
+    val pendingDefaultMuezzinId: String? = null,
     val surahList: List<SurahIndexItem> = NusukCatalog.defaultSurahList,
     val surahSearchQuery: String = "",
     val quranSourceMeta: QuranTextSourceMeta = QuranTextSourceMeta(),
@@ -73,8 +73,11 @@ data class NusukUiState(
     val isQiblaAligned: Boolean = false,
     val isFetchingGps: Boolean = false,
     val gpsStatusMessage: String? = null,
+    val locationFailure: LocationFailure? = null,
+    val permissionPermanentlyDenied: Boolean = false,
+    val showLocationServiceDialog: Boolean = false,
     val locationState: LocationState = LocationState(),
-    val mosqueSearchResult: MosqueSearchResult = MosqueSearchResult(),
+    val mapsErrorMessage: String? = null,
     val locationSearchQuery: String = "",
     val locationSearchResults: List<GlobalPlaceResult> = emptyList(),
     val isSearchingLocation: Boolean = false,
@@ -83,8 +86,11 @@ data class NusukUiState(
     val adhkarRemainingMap: Map<String, Int> = emptyMap(),
     val permissionAudit: PermissionAuditState = PermissionAuditState(),
     val diagnosticSummaryText: String = "",
+    val lastBootReceiptSummary: String = "",
     val adhanLogs: List<AdhanLogEntry> = emptyList(),
+    val missingMuezzinTestPrompt: MissingMuezzinTestPrompt? = null,
     val showPermissionsOnboardingDialog: Boolean = false,
+    val showOemGuideDialog: Boolean = false,
     val snackbarMessage: String? = null
 ) {
     companion object {
@@ -122,6 +128,7 @@ data class NusukUiState(
             previewingMuezzinId = settingsUi.previewingMuezzinId,
             muezzinCatalog = settingsUi.muezzinCatalog,
             muezzinDownloadStates = settingsUi.muezzinDownloadStates,
+            pendingDefaultMuezzinId = settingsUi.pendingDefaultMuezzinId,
             surahList = quran.surahList,
             surahSearchQuery = quran.surahSearchQuery,
             quranSourceMeta = quran.quranSourceMeta,
@@ -146,8 +153,11 @@ data class NusukUiState(
             isQiblaAligned = qibla.isQiblaAligned,
             isFetchingGps = mosques.isFetchingGps,
             gpsStatusMessage = mosques.gpsStatusMessage,
+            locationFailure = mosques.locationFailure,
+            permissionPermanentlyDenied = mosques.permissionPermanentlyDenied,
+            showLocationServiceDialog = mosques.showLocationServiceDialog,
             locationState = mosques.locationState,
-            mosqueSearchResult = mosques.mosqueSearchResult,
+            mapsErrorMessage = mosques.mapsErrorMessage,
             locationSearchQuery = mosques.locationSearchQuery,
             locationSearchResults = mosques.locationSearchResults,
             isSearchingLocation = mosques.isSearchingLocation,
@@ -156,8 +166,11 @@ data class NusukUiState(
             adhkarRemainingMap = tasbih.adhkarRemainingMap,
             permissionAudit = settingsUi.permissionAudit,
             diagnosticSummaryText = prayer.diagnosticSummaryText,
+            lastBootReceiptSummary = prayer.lastBootReceiptSummary,
             adhanLogs = prayer.adhanLogs,
+            missingMuezzinTestPrompt = prayer.missingMuezzinTestPrompt,
             showPermissionsOnboardingDialog = settingsUi.showPermissionsOnboardingDialog,
+            showOemGuideDialog = settingsUi.showOemGuideDialog,
             snackbarMessage = snackbarMessage
                 ?: mosques.snackbarMessage
                 ?: settingsUi.snackbarMessage

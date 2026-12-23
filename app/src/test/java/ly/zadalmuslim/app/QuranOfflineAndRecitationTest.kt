@@ -635,7 +635,7 @@ class QuranOfflineAndRecitationTest {
 
         AdhanManifestRepository.resetCacheForTests()
         val adhanManifest = AdhanManifestRepository.loadManifest(context, forceReload = true)
-        assertEquals("system_alarm", adhanManifest.defaultMuezzinId)
+        assertEquals("bundled_regular", adhanManifest.defaultMuezzinId)
         val verifiedAdhans = adhanManifest.muezzins.filter { !it.audioUrl.isNullOrBlank() }
         assertEquals(9, verifiedAdhans.size)
         verifiedAdhans.forEach { m ->

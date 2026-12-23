@@ -30,6 +30,8 @@ class ZadApplication : Application(), ImageLoaderFactory {
             // Keep daily midnight sync & notification channels ready even when app process wakes in background
             AlarmScheduler.ensureDailyRefreshScheduled(this)
             AdhanWorkScheduler.ensurePeriodicSyncAndAudio(this)
+            AdhanWorkScheduler.ensureAlarmSafetyCheck(this)
+            ly.zadalmuslim.app.data.AdhanIntegrityWorker.ensureScheduled(this)
         }.onFailure { err ->
             Log.e("ZadAlarm", "ZadApplication.onCreate failed to initialize alarm scheduler", err)
         }

@@ -26,6 +26,7 @@ object PermissionHelper {
     const val CHANNEL_ADHAN_FALLBACK = "nusuk_adhan_fallback_v1"
     const val CHANNEL_ADHKAR_REMINDERS = "nusuk_adhkar_reminders_v1"
     const val CHANNEL_BUBBLE_FGS = "nusuk_bubble_fgs"
+    const val CHANNEL_MISSED_PRAYER = "nusuk_missed_prayer_silent_v1"
 
     fun ensureNotificationChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -92,13 +93,25 @@ object PermissionHelper {
             enableVibration(true)
         }
 
+        val missedPrayerChannel = NotificationChannel(
+            CHANNEL_MISSED_PRAYER,
+            context.getString(R.string.missed_prayer_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = context.getString(R.string.missed_prayer_channel_desc)
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
+
         nm.createNotificationChannels(
             listOf(
                 adhanChannel,
                 adhanFallbackChannel,
                 adhkarRemindersChannel,
                 bubbleChannel,
-                guideChannel
+                guideChannel,
+                missedPrayerChannel
             )
         )
     }
@@ -330,6 +343,21 @@ object PermissionHelper {
         safeLaunchIntent(
             context,
             appNotificationSettingsIntent(context),
+            appDetailsSettingsIntent(context)
+        )
+    }
+
+    fun openLocationSourceSettings(context: Context) {
+        safeLaunchIntent(
+            context,
+            Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    fun openAppDetailsSettings(context: Context) {
+        safeLaunchIntent(
+            context,
             appDetailsSettingsIntent(context)
         )
     }

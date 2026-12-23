@@ -3,116 +3,60 @@ package ly.zadalmuslim.app.data.mosque
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import java.net.URLEncoder
-
-data class MosqueEntity(
-    val id: String,
-    val name: String,
-    val address: String,
-    val latitude: Double,
-    val longitude: Double,
-    val distanceMeters: Double,
-    val phone: String = "",
-    val website: String = "",
-    val sourceName: String = SOURCE_OSM_OVERPASS
-) {
-    companion object {
-        const val SOURCE_OSM_OVERPASS = "OpenStreetMap (Overpass API)"
-    }
-}
-
-enum class MosqueSearchStatus {
-    IDLE,
-    LOADING,
-    SUCCESS,
-    EMPTY,
-    NO_INTERNET,
-    STALE_CACHE,
-    LOCATION_DENIED,
-    ERROR
-}
-
-data class MosqueSearchResult(
-    val status: MosqueSearchStatus = MosqueSearchStatus.IDLE,
-    val mosques: List<MosqueEntity> = emptyList(),
-    val radiusMeters: Int = 3000,
-    val centerLatitude: Double = 0.0,
-    val centerLongitude: Double = 0.0,
-    val updatedAtMillis: Long = 0L,
-    val sourceName: String = MosqueEntity.SOURCE_OSM_OVERPASS,
-    val messageAr: String? = null,
-    val isFromCache: Boolean = false
-)
+import java.util.Locale
 
 /**
- * Abstraction layer for nearby-mosque data providers so the initial Overpass API
- * implementation can be replaced later with a production backend or commercial provider.
+ * External Maps launcher for nearby mosques (zero Maps SDK billing, zero Overpass dependency).
+ * Fallback chain:
+ *  1) Google Maps app (`geo:lat,lon?q=mosque`)
+ *  2) Any maps app supporting `geo:` (`geo:lat,lon?q=mosque`)
+ *  3) Web browser (`https://www.google.com/maps/search/mosque/@lat,lon,15z`)
  */
-interface MosqueDataSource {
-    suspend fun searchNearbyMosques(
-        latitude: Double,
-        longitude: Double,
-        radiusMeters: Int = 3000,
-        forceRefresh: Boolean = false
-    ): MosqueSearchResult
-}
-
 object MosqueNavigationHelper {
-    fun buildDirectionsIntent(mosque: MosqueEntity): Intent {
-        val encodedName = Uri.encode(mosque.name.ifBlank { "مسجد" })
-        val geoUri = Uri.parse("geo:${mosque.latitude},${mosque.longitude}?q=${mosque.latitude},${mosque.longitude}($encodedName)")
-        return Intent(Intent.ACTION_VIEW, geoUri)
+    const val GOOGLE_MAPS_PACKAGE = "com.google.android.apps.maps"
+    const val MOSQUE_SEARCH_QUERY = "mosque"
+
+    fun buildNearbyGeoUri(latitude: Double, longitude: Double): Uri {
+        val latStr = "%.5f".format(Locale.US, latitude)
+        val lonStr = "%.5f".format(Locale.US, longitude)
+        return Uri.parse("geo:$latStr,$lonStr?q=$MOSQUE_SEARCH_QUERY")
     }
 
-    fun buildFallbackWebUrl(mosque: MosqueEntity): String {
-        val latLon = "${mosque.latitude},${mosque.longitude}"
-        val encoded = URLEncoder.encode(latLon, "UTF-8")
-        return "https://www.openstreetmap.org/?mlat=${mosque.latitude}&mlon=${mosque.longitude}#map=17/${mosque.latitude}/${mosque.longitude}&q=$encoded"
-    }
-
-    fun openMosqueDirections(context: Context, mosque: MosqueEntity): Boolean {
-        val geoIntent = buildDirectionsIntent(mosque).apply {
+    fun buildGoogleMapsNearbyIntent(latitude: Double, longitude: Double): Intent =
+        Intent(Intent.ACTION_VIEW, buildNearbyGeoUri(latitude, longitude)).apply {
+            setPackage(GOOGLE_MAPS_PACKAGE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        val openedGeo = runCatching {
-            context.startActivity(geoIntent)
-        }.isSuccess
-        if (openedGeo) return true
 
-        val fallbackIntent = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse(buildFallbackWebUrl(mosque))
-        ).apply {
+    fun buildGenericGeoNearbyIntent(latitude: Double, longitude: Double): Intent =
+        Intent(Intent.ACTION_VIEW, buildNearbyGeoUri(latitude, longitude)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return runCatching {
-            context.startActivity(fallbackIntent)
-        }.isSuccess
+
+    fun buildWebFallbackUrl(latitude: Double, longitude: Double): String {
+        val latStr = "%.5f".format(Locale.US, latitude)
+        val lonStr = "%.5f".format(Locale.US, longitude)
+        return "https://www.google.com/maps/search/$MOSQUE_SEARCH_QUERY/@$latStr,$lonStr,15z"
     }
+
+    fun buildWebFallbackIntent(latitude: Double, longitude: Double): Intent =
+        Intent(Intent.ACTION_VIEW, Uri.parse(buildWebFallbackUrl(latitude, longitude))).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
 
     fun openNearbyMosquesInGoogleMaps(
         context: Context,
         latitude: Double,
-        longitude: Double
+        longitude: Double,
+        launcher: (Intent) -> Boolean = { intent ->
+            runCatching { context.startActivity(intent) }.isSuccess
+        }
     ): Boolean {
-        val latStr = "%.5f".format(java.util.Locale.US, latitude)
-        val lonStr = "%.5f".format(java.util.Locale.US, longitude)
-        val geoUri = Uri.parse("geo:$latStr,$lonStr?q=${Uri.encode("مساجد")}")
-        val mapsIntent = Intent(Intent.ACTION_VIEW, geoUri).apply {
-            setPackage("com.google.android.apps.maps")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (runCatching { context.startActivity(mapsIntent) }.isSuccess) return true
-
-        val anyGeoIntent = Intent(Intent.ACTION_VIEW, geoUri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (runCatching { context.startActivity(anyGeoIntent) }.isSuccess) return true
-
-        val webUrl = "https://www.google.com/maps/search/mosques/@$latStr,$lonStr,14z"
-        val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        return runCatching { context.startActivity(webIntent) }.isSuccess
+        val candidates = listOf(
+            buildGoogleMapsNearbyIntent(latitude, longitude),
+            buildGenericGeoNearbyIntent(latitude, longitude),
+            buildWebFallbackIntent(latitude, longitude)
+        )
+        return candidates.any { launcher(it) }
     }
 }

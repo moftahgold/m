@@ -74,7 +74,7 @@ object AdhanAudioRepository {
     @Volatile
     internal var networkCheckOverride: ((Context) -> Boolean)? = null
 
-    private val defaultClient: OkHttpClient by lazy {
+    internal val defaultClient: OkHttpClient by lazy {
         ly.zadalmuslim.app.network.NetworkModule.clientWithTimeouts(
             connectTimeoutSeconds = 15,
             readTimeoutSeconds = 30
@@ -125,7 +125,7 @@ object AdhanAudioRepository {
                 updated[info.id] = current
                 continue
             }
-            if (info.isDefault || info.id == "system_alarm") {
+            if (info.isDefault || AdhanManifestRepository.isBuiltInDefaultId(info.id)) {
                 updated[info.id] = MuezzinDownloadState(
                     muezzinId = info.id,
                     status = AdhanDownloadStatus.DOWNLOADED,
@@ -212,7 +212,7 @@ object AdhanAudioRepository {
     }
 
     fun deleteDownloadedAudio(context: Context, muezzinId: String): Boolean {
-        if (muezzinId == "system_alarm") return false
+        if (AdhanManifestRepository.isBuiltInDefaultId(muezzinId)) return false
         cancelDownload(context, muezzinId)
         val deleted = AdhanAudioCache.deleteCachedFile(context, muezzinId)
         refreshLocalStates(context)
@@ -225,7 +225,7 @@ object AdhanAudioRepository {
         val list = AdhanManifestRepository.getAllMuezzins(context)
         var removedCount = 0
         for (info in list) {
-            if (info.isDefault || info.id == "system_alarm") continue
+            if (info.isDefault || AdhanManifestRepository.isBuiltInDefaultId(info.id)) continue
             cancelFlags.computeIfAbsent(info.id) { AtomicBoolean(false) }.set(true)
             val targetExisted = AdhanAudioCache.getTargetFile(context, info.id).exists()
             val partExisted = AdhanAudioCache.getPartFile(context, info.id).exists()
@@ -254,7 +254,7 @@ object AdhanAudioRepository {
     ): AdhanDownloadResult = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val id = info.id
-        if (id.isBlank() || info.isDefault || id == "system_alarm") {
+        if (id.isBlank() || info.isDefault || AdhanManifestRepository.isBuiltInDefaultId(id)) {
             return@withContext AdhanDownloadResult.Failure(
                 muezzinId = id,
                 reason = "الصوت المحلي الافتراضي لا يحتاج إلى تحميل.",
@@ -291,8 +291,8 @@ object AdhanAudioRepository {
                 return@withContext AdhanDownloadResult.Success(targetFile, alreadyCached = true)
             }
 
-            val url = info.audioUrl?.trim()
-            if (!isUrlAllowed(url)) {
+            val candidateUrls = AdhanDownloadResilience.buildCandidateUrls(info)
+            if (candidateUrls.isEmpty()) {
                 val msg = "لا يوجد رابط HTTPS مرخّص مهيّأ حاليًا لهذا المؤذن."
                 Log.w(TAG, "AdhanAudioRepository: invalid/missing HTTPS URL for $id")
                 updateState(id) {
@@ -308,7 +308,7 @@ object AdhanAudioRepository {
             }
 
             if (!isNetworkAvailable(appContext)) {
-                val msg = "لا يوجد اتصال بالإنترنت حاليًا."
+                val msg = AdhanDownloadResilience.formatClassifiedError(appContext, AdhanDownloadErrorType.NO_NETWORK)
                 Log.i(TAG, "AdhanAudioRepository: no network for downloading $id")
                 updateState(id) {
                     it.copy(
@@ -322,16 +322,6 @@ object AdhanAudioRepository {
 
             targetFile.parentFile?.mkdirs()
             val existingPartBytes = if (partFile.exists() && partFile.length() > 0L) partFile.length() else 0L
-            val safeUrl = url?.takeIf { it.isNotBlank() }
-                ?: return@withContext AdhanDownloadResult.Failure(
-                    id,
-                    "رابط تحميل صوت الأذان غير متاح.",
-                    retryable = false
-                )
-            val reqBuilder = Request.Builder().url(safeUrl)
-            if (existingPartBytes > 0L) {
-                reqBuilder.addHeader("Range", "bytes=$existingPartBytes-")
-            }
 
             updateState(id) {
                 MuezzinDownloadState(
@@ -346,106 +336,172 @@ object AdhanAudioRepository {
                 )
             }
 
-            val call = httpClient.newCall(reqBuilder.build())
-            activeCalls[id] = call
+            var transferSucceeded = false
+            var lastFailureMsg = ""
+            var lastRetryable = true
+            var lastHttpCode: Int? = null
 
-            call.execute().use { response ->
-                if (response.code == 416 && partFile.exists() && partFile.length() > 0L) {
-                    // Range already satisfied — proceed directly to integrity check below
-                } else if (!response.isSuccessful) {
-                    val code = response.code
-                    val retryable = code == 408 || code == 429 || code in 500..599
-                    val msg = "فشل التحميل من الخادم (HTTP $code)."
-                    Log.w(TAG, "AdhanAudioRepository: HTTP $code for $id")
-                    if (!retryable) {
-                        runCatching { partFile.delete() }
-                    }
-                    updateState(id) {
-                        it.copy(
-                            status = if (hadValidOldFile) AdhanDownloadStatus.DOWNLOADED else AdhanDownloadStatus.FAILED,
-                            errorMessage = msg,
-                            isOfflineReady = hadValidOldFile
-                        )
-                    }
-                    return@withContext AdhanDownloadResult.Failure(id, msg, retryable = retryable)
-                } else {
-                    val contentType = response.header("Content-Type")?.lowercase().orEmpty()
-                    if (contentType.startsWith("text/") ||
-                        contentType.contains("html") ||
-                        contentType.contains("json")
-                    ) {
-                        val msg = "نوع الملف المستلم غير صالح ($contentType)."
-                        Log.w(TAG, "AdhanAudioRepository: rejected content-type '$contentType' for $id")
-                        runCatching { partFile.delete() }
-                        updateState(id) {
-                            it.copy(
-                                status = if (hadValidOldFile) AdhanDownloadStatus.DOWNLOADED else AdhanDownloadStatus.FAILED,
-                                errorMessage = msg,
-                                isOfflineReady = hadValidOldFile
+            for ((urlIndex, safeUrl) in candidateUrls.withIndex()) {
+                val currentPartBytes = if (partFile.exists() && partFile.length() > 0L) partFile.length() else 0L
+                val reqBuilder = Request.Builder().url(safeUrl)
+                if (currentPartBytes > 0L) {
+                    reqBuilder.addHeader("Range", "bytes=$currentPartBytes-")
+                }
+                val call = httpClient.newCall(reqBuilder.build())
+                activeCalls[id] = call
+
+                val attemptResult: Result<AdhanDownloadResult?> = runCatching {
+                    call.execute().use responseUse@{ response ->
+                        if (response.code == 416 && partFile.exists() && partFile.length() > 0L) {
+                            transferSucceeded = true
+                            return@responseUse null
+                        } else if (!response.isSuccessful) {
+                            val code = response.code
+                            lastHttpCode = code
+                            val retryable = code == 408 || code == 429 || code in 500..599
+                            lastRetryable = retryable
+                            lastFailureMsg = AdhanDownloadResilience.formatClassifiedError(
+                                appContext,
+                                AdhanDownloadErrorType.SERVER_ERROR,
+                                httpCode = code
                             )
-                        }
-                        return@withContext AdhanDownloadResult.Failure(id, msg, retryable = false)
-                    }
+                            Log.w(TAG, "AdhanAudioRepository: HTTP $code for $id (urlIndex=$urlIndex/${candidateUrls.size})")
+                            if (!retryable && urlIndex == candidateUrls.lastIndex) {
+                                runCatching { partFile.delete() }
+                            }
+                            return@responseUse if (!retryable && urlIndex == candidateUrls.lastIndex) {
+                                AdhanDownloadResult.Failure(id, lastFailureMsg, retryable = false)
+                            } else null
+                        } else {
+                            val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+                            if (contentType.startsWith("text/") ||
+                                contentType.contains("html") ||
+                                contentType.contains("json")
+                            ) {
+                                val msg = AdhanDownloadResilience.formatClassifiedError(
+                                    appContext,
+                                    AdhanDownloadErrorType.INVALID_FILE
+                                )
+                                Log.w(TAG, "AdhanAudioRepository: rejected content-type '$contentType' for $id (urlIndex=$urlIndex)")
+                                runCatching { partFile.delete() }
+                                lastFailureMsg = msg
+                                lastRetryable = false
+                                return@responseUse if (urlIndex == candidateUrls.lastIndex) {
+                                    AdhanDownloadResult.Failure(id, msg, retryable = false)
+                                } else null
+                            }
 
-                    val body = response.body
-                        ?: return@withContext handleFailure(id, hadValidOldFile, "الاستجابة فارغة من الخادم.", retryable = true)
-
-                    val appendMode = response.code == 206 && existingPartBytes > 0L
-                    var writtenBytes = if (appendMode) existingPartBytes else 0L
-                    val bodyLen = body.contentLength()
-                    val totalBytes = when {
-                        info.sizeBytes > 0L -> info.sizeBytes
-                        bodyLen > 0L -> writtenBytes + bodyLen
-                        else -> 0L
-                    }
-
-                    FileOutputStream(partFile, appendMode).use { output ->
-                        body.byteStream().use { input ->
-                            val buffer = ByteArray(8192)
-                            var lastReportedPercent = -1
-                            while (true) {
-                                if (cancelFlag.get()) {
-                                    throw CancellationException("Download cancelled")
+                            val body = response.body
+                                ?: run {
+                                    lastFailureMsg = AdhanDownloadResilience.formatClassifiedError(
+                                        appContext,
+                                        AdhanDownloadErrorType.SERVER_ERROR,
+                                        httpCode = response.code
+                                    )
+                                    lastRetryable = true
+                                    return@responseUse null
                                 }
-                                if (pauseFlag.get()) {
+
+                            val appendMode = response.code == 206 && currentPartBytes > 0L
+                            var writtenBytes = if (appendMode) currentPartBytes else 0L
+                            val bodyLen = body.contentLength()
+                            val totalBytes = when {
+                                info.sizeBytes > 0L -> info.sizeBytes
+                                bodyLen > 0L -> writtenBytes + bodyLen
+                                else -> 0L
+                            }
+
+                            FileOutputStream(partFile, appendMode).use { output ->
+                                body.byteStream().use { input ->
+                                    val buffer = ByteArray(8192)
+                                    var lastReportedPercent = -1
+                                    while (true) {
+                                        if (cancelFlag.get()) {
+                                            throw CancellationException("Download cancelled")
+                                        }
+                                        if (pauseFlag.get()) {
+                                            output.flush()
+                                            val pct = computePercent(writtenBytes, totalBytes)
+                                            updateState(id) {
+                                                MuezzinDownloadState(
+                                                    muezzinId = id,
+                                                    status = AdhanDownloadStatus.PAUSED,
+                                                    progressPercent = pct,
+                                                    downloadedBytes = writtenBytes,
+                                                    totalBytes = totalBytes,
+                                                    isOfflineReady = hadValidOldFile
+                                                )
+                                            }
+                                            return@responseUse AdhanDownloadResult.Paused(id, writtenBytes)
+                                        }
+                                        val read = input.read(buffer)
+                                        if (read == -1) break
+                                        output.write(buffer, 0, read)
+                                        writtenBytes += read
+                                        val pct = computePercent(writtenBytes, totalBytes)
+                                        if (pct != lastReportedPercent) {
+                                            lastReportedPercent = pct
+                                            updateState(id) {
+                                                MuezzinDownloadState(
+                                                    muezzinId = id,
+                                                    status = AdhanDownloadStatus.DOWNLOADING,
+                                                    progressPercent = pct,
+                                                    downloadedBytes = writtenBytes,
+                                                    totalBytes = totalBytes,
+                                                    isOfflineReady = hadValidOldFile
+                                                )
+                                            }
+                                            onProgress?.invoke(pct, writtenBytes, totalBytes)
+                                        }
+                                    }
                                     output.flush()
-                                    val pct = computePercent(writtenBytes, totalBytes)
-                                    updateState(id) {
-                                        MuezzinDownloadState(
-                                            muezzinId = id,
-                                            status = AdhanDownloadStatus.PAUSED,
-                                            progressPercent = pct,
-                                            downloadedBytes = writtenBytes,
-                                            totalBytes = totalBytes,
-                                            isOfflineReady = hadValidOldFile
-                                        )
-                                    }
-                                    return@withContext AdhanDownloadResult.Paused(id, writtenBytes)
-                                }
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                output.write(buffer, 0, read)
-                                writtenBytes += read
-                                val pct = computePercent(writtenBytes, totalBytes)
-                                if (pct != lastReportedPercent) {
-                                    lastReportedPercent = pct
-                                    updateState(id) {
-                                        MuezzinDownloadState(
-                                            muezzinId = id,
-                                            status = AdhanDownloadStatus.DOWNLOADING,
-                                            progressPercent = pct,
-                                            downloadedBytes = writtenBytes,
-                                            totalBytes = totalBytes,
-                                            isOfflineReady = hadValidOldFile
-                                        )
-                                    }
-                                    onProgress?.invoke(pct, writtenBytes, totalBytes)
                                 }
                             }
-                            output.flush()
+                            transferSucceeded = true
+                            return@responseUse null
                         }
                     }
                 }
+
+                if (attemptResult.isSuccess) {
+                    val terminal = attemptResult.getOrNull()
+                    if (terminal is AdhanDownloadResult.Paused) {
+                        return@withContext terminal
+                    }
+                    if (transferSucceeded) break
+                    if (terminal is AdhanDownloadResult.Failure && urlIndex == candidateUrls.lastIndex) {
+                        updateState(id) {
+                            it.copy(
+                                status = if (hadValidOldFile) AdhanDownloadStatus.DOWNLOADED else AdhanDownloadStatus.FAILED,
+                                errorMessage = terminal.reason,
+                                isOfflineReady = hadValidOldFile
+                            )
+                        }
+                        return@withContext terminal
+                    }
+                } else {
+                    val err = attemptResult.exceptionOrNull()!!
+                    if (err is CancellationException || cancelFlag.get() || pauseFlag.get()) {
+                        throw err
+                    }
+                    val errType = AdhanDownloadResilience.classifyThrowable(err)
+                    lastFailureMsg = AdhanDownloadResilience.formatClassifiedError(appContext, errType)
+                    lastRetryable = errType.retryable
+                    Log.w(TAG, "AdhanAudioRepository: URL attempt $urlIndex/${candidateUrls.size} failed ($errType) for $id", err)
+                    if (!errType.retryable) break
+                }
+            }
+
+            if (!transferSucceeded) {
+                val finalMsg = lastFailureMsg.ifBlank {
+                    AdhanDownloadResilience.formatClassifiedError(
+                        appContext,
+                        if (lastHttpCode != null) AdhanDownloadErrorType.SERVER_ERROR else AdhanDownloadErrorType.UNKNOWN,
+                        lastHttpCode
+                    )
+                }
+                recordDownloadFailureToLog(appContext, info, finalMsg)
+                return@withContext handleFailure(id, hadValidOldFile, finalMsg, retryable = lastRetryable)
             }
 
             if (cancelFlag.get()) {
@@ -468,14 +524,25 @@ object AdhanAudioRepository {
                 )
             }
 
-            val committed = AdhanAudioCache.commitPartFileSafely(
-                partFile = partFile,
-                targetFile = targetFile,
+            val preCheck = AdhanAudioCache.validateLocalFile(
+                file = partFile,
                 expectedSizeBytes = info.sizeBytes,
                 expectedSha256 = info.sha256
             )
+            val committed = if (preCheck.isValid) {
+                AdhanAudioCache.commitPartFileSafely(
+                    partFile = partFile,
+                    targetFile = targetFile,
+                    expectedSizeBytes = info.sizeBytes,
+                    expectedSha256 = info.sha256
+                )
+            } else {
+                runCatching { partFile.delete() }
+                false
+            }
             if (!committed) {
-                val msg = "فشل التحقق من سلامة الملف (الحجم أو بصمة SHA-256 غير مطابقة)."
+                val reasonSuffix = preCheck.failure?.let { " [${it.name}: ${preCheck.detail}]" }.orEmpty()
+                val msg = "فشل التحقق من سلامة الملف (الحجم أو بصمة SHA-256 غير مطابقة).$reasonSuffix"
                 recordDownloadFailureToLog(appContext, info, msg)
                 updateState(id) {
                     MuezzinDownloadState(

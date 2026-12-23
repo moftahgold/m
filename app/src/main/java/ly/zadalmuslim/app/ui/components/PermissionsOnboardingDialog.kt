@@ -21,7 +21,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import ly.zadalmuslim.app.nativealarm.PermissionHelper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -141,7 +141,7 @@ fun PermissionsOnboardingDialog(
 
                 if (PermissionHelper.isXiaomiFamily()) {
                     PermissionRowItem(
-                        icon = Icons.Rounded.OpenInNew,
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
                         title = "أذونات شاومي الإضافية (مهم)",
                         subtitle = "فعّل «العرض على شاشة القفل» و«عرض النوافذ المنبثقة أثناء التشغيل بالخلفية»",
                         granted = false,

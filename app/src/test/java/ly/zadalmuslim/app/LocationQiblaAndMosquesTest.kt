@@ -9,11 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import ly.zadalmuslim.app.data.location.LocationRepository
 import ly.zadalmuslim.app.data.location.LocationSource
-import ly.zadalmuslim.app.data.mosque.MosqueDataSource
-import ly.zadalmuslim.app.data.mosque.MosqueEntity
 import ly.zadalmuslim.app.data.mosque.MosqueNavigationHelper
-import ly.zadalmuslim.app.data.mosque.MosqueRepository
-import ly.zadalmuslim.app.data.mosque.MosqueSearchStatus
 import ly.zadalmuslim.app.model.PrayerKey
 import ly.zadalmuslim.app.nativealarm.AlarmScheduler
 import ly.zadalmuslim.app.nativealarm.BootReceiver
@@ -40,7 +36,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
 import java.io.File
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -49,7 +44,6 @@ class LocationQiblaAndMosquesTest {
 
     private lateinit var context: Application
     private lateinit var locationRepo: LocationRepository
-    private lateinit var mosqueRepo: MosqueRepository
     private lateinit var alarmManager: AlarmManager
     private lateinit var shadowAlarmManager: ShadowAlarmManager
 
@@ -68,8 +62,6 @@ class LocationQiblaAndMosquesTest {
         BootReceiver.resetHooksForTests()
         locationRepo = LocationRepository(context)
         locationRepo.clearSavedLocation()
-        mosqueRepo = MosqueRepository(context)
-        mosqueRepo.clearAllCache()
         alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         shadowAlarmManager = shadowOf(alarmManager)
     }
@@ -78,7 +70,6 @@ class LocationQiblaAndMosquesTest {
     fun tearDown() {
         BootReceiver.resetHooksForTests()
         locationRepo.clearSavedLocation()
-        mosqueRepo.clearAllCache()
     }
 
     private fun countRealPrayerAlarms(): Int = shadowAlarmManager.scheduledAlarms.count { alarm ->
@@ -86,68 +77,6 @@ class LocationQiblaAndMosquesTest {
         intent?.action == AlarmScheduler.ACTION_PRAYER_ADHAN &&
             !intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_TEST, false)
     }
-
-    private fun sampleOverpassJson(): String = """
-        {
-          "elements": [
-            {
-              "type": "node",
-              "id": 101,
-              "lat": 32.8901,
-              "lon": 13.1950,
-              "tags": {
-                "amenity": "place_of_worship",
-                "religion": "muslim",
-                "name:ar": "مسجد النور",
-                "addr:street": "شارع الجمهورية",
-                "addr:city": "طرابلس",
-                "phone": "+21821000000"
-              }
-            },
-            {
-              "type": "way",
-              "id": 202,
-              "center": { "lat": 32.8850, "lon": 13.1880 },
-              "tags": {
-                "amenity": "place_of_worship",
-                "religion": "muslim",
-                "name": "جامع مولاي محمد",
-                "website": "https://example.org/mosque"
-              }
-            }
-          ]
-        }
-    """.trimIndent()
-
-    private fun mockOverpassClient(
-        counter: AtomicInteger,
-        code: Int = 200,
-        body: String = sampleOverpassJson(),
-        throwIo: Boolean = false
-    ): OkHttpClient = OkHttpClient.Builder()
-        .addInterceptor(Interceptor { chain ->
-            counter.incrementAndGet()
-            if (throwIo) throw IOException("Network unavailable")
-            Response.Builder()
-                .request(chain.request())
-                .protocol(Protocol.HTTP_1_1)
-                .code(code)
-                .message(if (code in 200..299) "OK" else "Error")
-                .body(body.toResponseBody("application/json".toMediaType()))
-                .build()
-        })
-        .build()
-
-    private fun newMosqueRepo(
-        httpClient: OkHttpClient = MosqueRepository.defaultOverpassClient(),
-        isOnline: () -> Boolean = { true },
-        clock: () -> Long = { System.currentTimeMillis() }
-    ): MosqueRepository = MosqueRepository(
-        context = context,
-        httpClient = httpClient,
-        isOnlineProvider = { isOnline() },
-        clock = clock
-    )
 
     // 1. Permission denied state
     @Test
@@ -238,137 +167,71 @@ class LocationQiblaAndMosquesTest {
         assertFalse(monitor.needsCalibration.value)
     }
 
-    // 9. Valid mosque cache prevents repeat HTTP calls
+    // 9. Locale-independent nearby mosque Google Maps intent construction & web fallback URL
     @Test
-    fun test09_validMosqueCacheServedWithoutNetworkCall() {
-        runBlocking {
-            val calls = AtomicInteger(0)
-            var fakeNow = 1_000_000L
-            val repo = newMosqueRepo(
-                httpClient = mockOverpassClient(calls),
-                isOnline = { true },
-                clock = { fakeNow }
-            )
+    fun test09_nearbyMosquesIntentsUseLocaleIndependentQueryAndExpectedUrls() {
+        val googleMaps = MosqueNavigationHelper.buildGoogleMapsNearbyIntent(32.8872, 13.1913)
+        assertEquals(Intent.ACTION_VIEW, googleMaps.action)
+        assertEquals(MosqueNavigationHelper.GOOGLE_MAPS_PACKAGE, googleMaps.`package`)
+        assertEquals("geo", googleMaps.data?.scheme)
+        assertEquals("geo:32.88720,13.19130?q=mosque", googleMaps.data.toString())
 
-            val first = repo.searchNearbyMosques(32.8872, 13.1913, 3000)
-            assertEquals(MosqueSearchStatus.SUCCESS, first.status)
-            assertEquals(2, first.mosques.size)
-            assertEquals(1, calls.get())
+        val genericGeo = MosqueNavigationHelper.buildGenericGeoNearbyIntent(32.8872, 13.1913)
+        assertEquals(Intent.ACTION_VIEW, genericGeo.action)
+        assertNull(genericGeo.`package`)
+        assertEquals("geo:32.88720,13.19130?q=mosque", genericGeo.data.toString())
 
-            fakeNow += 60_000L
-            val second = repo.searchNearbyMosques(32.8872, 13.1913, 3000)
-            assertEquals(MosqueSearchStatus.SUCCESS, second.status)
-            assertTrue(second.isFromCache)
-            assertEquals(1, calls.get())
-        }
+        val webUrl = MosqueNavigationHelper.buildWebFallbackUrl(32.8872, 13.1913)
+        assertEquals("https://www.google.com/maps/search/mosque/@32.88720,13.19130,15z", webUrl)
     }
 
-    // 10. API failure with existing cache falls back to STALE_CACHE
+    // 10. Nearby mosques fallback chain: Google Maps -> generic geo: -> HTTPS web -> false
     @Test
-    fun test10_apiFailureWithExistingCacheShowsStaleCache() {
-        runBlocking {
-            val calls = AtomicInteger(0)
-            var fakeNow = 1_000_000L
-            val onlineRepo = newMosqueRepo(
-                httpClient = mockOverpassClient(calls),
-                isOnline = { true },
-                clock = { fakeNow }
-            )
-
-            val initial = onlineRepo.searchNearbyMosques(32.8872, 13.1913, 3000)
-            assertEquals(2, initial.mosques.size)
-
-            fakeNow += MosqueRepository.CACHE_TTL_MS + 60_000L
-            val failingRepo = newMosqueRepo(
-                httpClient = mockOverpassClient(calls, code = 503, throwIo = true),
-                isOnline = { true },
-                clock = { fakeNow }
-            )
-            val fallback = failingRepo.searchNearbyMosques(32.8872, 13.1913, 3000)
-            assertEquals(MosqueSearchStatus.STALE_CACHE, fallback.status)
-            assertTrue(fallback.isFromCache)
-            assertEquals(2, fallback.mosques.size)
+    fun test10_nearbyMosquesFallbackChainTriesAllThreeAndReturnsFalseIfNoneAvailable() {
+        // Case A: Google Maps succeeds on first attempt
+        val attemptA = mutableListOf<Intent>()
+        val okA = MosqueNavigationHelper.openNearbyMosquesInGoogleMaps(context, 32.8872, 13.1913) { intent ->
+            attemptA.add(intent)
+            true
         }
-    }
+        assertTrue(okA)
+        assertEquals(1, attemptA.size)
+        assertEquals(MosqueNavigationHelper.GOOGLE_MAPS_PACKAGE, attemptA[0].`package`)
 
-    // 11. API failure without cache returns ERROR/NO_INTERNET
-    @Test
-    fun test11_apiFailureWithoutCacheReturnsCleanErrorState() {
-        runBlocking {
-            val calls = AtomicInteger(0)
-            val failingRepo = newMosqueRepo(
-                httpClient = mockOverpassClient(calls, throwIo = true),
-                isOnline = { true }
-            )
-
-            val result = failingRepo.searchNearbyMosques(32.8872, 13.1913, 3000)
-            assertEquals(MosqueSearchStatus.ERROR, result.status)
-            assertTrue(result.mosques.isEmpty())
-
-            val offlineRepo = newMosqueRepo(
-                httpClient = mockOverpassClient(calls, throwIo = true),
-                isOnline = { false }
-            )
-            val offlineResult = offlineRepo.searchNearbyMosques(31.2001, 29.9187, 3000)
-            assertEquals(MosqueSearchStatus.NO_INTERNET, offlineResult.status)
+        // Case B: Google Maps missing, generic geo: succeeds
+        val attemptB = mutableListOf<Intent>()
+        val okB = MosqueNavigationHelper.openNearbyMosquesInGoogleMaps(context, 32.8872, 13.1913) { intent ->
+            attemptB.add(intent)
+            intent.`package` == null && intent.data?.scheme == "geo"
         }
-    }
+        assertTrue(okB)
+        assertEquals(2, attemptB.size)
+        assertEquals(MosqueNavigationHelper.GOOGLE_MAPS_PACKAGE, attemptB[0].`package`)
+        assertNull(attemptB[1].`package`)
+        assertEquals("geo", attemptB[1].data?.scheme)
 
-    // 12. Throttle prevents rapid duplicate API calls even on forceRefresh
-    @Test
-    fun test12_rapidDuplicateApiRequestsAreThrottled() {
-        runBlocking {
-            val calls = AtomicInteger(0)
-            var fakeNow = 5_000_000L
-            val repo = newMosqueRepo(
-                httpClient = mockOverpassClient(calls),
-                isOnline = { true },
-                clock = { fakeNow }
-            )
-
-            repo.searchNearbyMosques(32.8872, 13.1913, 3000, forceRefresh = true)
-            fakeNow += 2_000L
-            repo.searchNearbyMosques(32.8872, 13.1913, 3000, forceRefresh = true)
-            assertEquals(1, calls.get())
+        // Case C: No maps app, browser succeeds
+        val attemptC = mutableListOf<Intent>()
+        val okC = MosqueNavigationHelper.openNearbyMosquesInGoogleMaps(context, 32.8872, 13.1913) { intent ->
+            attemptC.add(intent)
+            intent.data?.scheme == "https"
         }
-    }
-
-    // 13. External maps intent uses geo: URI and HTTPS fallback
-    @Test
-    fun test13_mosqueDirectionsIntentUsesGeoUriAndHttpsFallback() {
-        val mosque = MosqueEntity(
-            id = "node_1",
-            name = "مسجد النور",
-            address = "طرابلس",
-            latitude = 32.8901,
-            longitude = 13.1950,
-            distanceMeters = 450.0
+        assertTrue(okC)
+        assertEquals(3, attemptC.size)
+        assertEquals("https", attemptC[2].data?.scheme)
+        assertEquals(
+            "https://www.google.com/maps/search/mosque/@32.88720,13.19130,15z",
+            attemptC[2].data.toString()
         )
-        val intent = MosqueNavigationHelper.buildDirectionsIntent(mosque)
-        assertEquals(Intent.ACTION_VIEW, intent.action)
-        assertEquals("geo", intent.data?.scheme)
-        assertTrue(intent.data.toString().contains("32.8901,13.195"))
 
-        val webUrl = MosqueNavigationHelper.buildFallbackWebUrl(mosque)
-        assertTrue(webUrl.startsWith("https://"))
-    }
-
-    // 14. Mosque API failure does not affect 35 scheduled prayer alarms
-    @Test
-    fun test14_mapsOrMosqueFailureDoesNotAffect35PrayerAlarms() {
-        runBlocking {
-            AlarmScheduler.rescheduleAll(context, defaultTestTimings)
-            assertEquals(35, countRealPrayerAlarms())
-
-            val failingRepo = newMosqueRepo(
-                httpClient = mockOverpassClient(AtomicInteger(), throwIo = true),
-                isOnline = { true }
-            )
-            val result = failingRepo.searchNearbyMosques(32.8872, 13.1913, 3000, forceRefresh = true)
-            assertEquals(MosqueSearchStatus.ERROR, result.status)
-
-            assertEquals(35, countRealPrayerAlarms())
+        // Case D: Neither maps app nor browser exists -> returns false cleanly
+        val attemptD = mutableListOf<Intent>()
+        val okD = MosqueNavigationHelper.openNearbyMosquesInGoogleMaps(context, 32.8872, 13.1913) { intent ->
+            attemptD.add(intent)
+            false
         }
+        assertFalse(okD)
+        assertEquals(3, attemptD.size)
     }
 
     // 15. Location failure/denial does not affect AlarmScheduler
@@ -493,72 +356,10 @@ class LocationQiblaAndMosquesTest {
         }
     }
 
-    // 20. MosqueRepository implements MosqueDataSource and clamps radius to 500..15000m
-    @Test
-    fun test20_mosqueRadiusClampedTo500And15000AndImplementsDataSource() {
-        val dataSource: MosqueDataSource = mosqueRepo
-        assertTrue(dataSource is MosqueRepository)
-        assertTrue(mosqueRepo.cacheKeyFor(32.8872, 13.1913, 100).endsWith("_r500"))
-        assertTrue(mosqueRepo.cacheKeyFor(32.8872, 13.1913, 50_000).endsWith("_r15000"))
-    }
-
     // 21. Compass initial accuracy is not falsely reported as HIGH before sensor callback
     @Test
     fun test21_compassInitialAccuracyIsNotFalselyHigh() {
         val monitor = CompassSensorMonitor(context)
         assertEquals(SensorManager.SENSOR_STATUS_NO_CONTACT, monitor.accuracyLevel.value)
-    }
-
-    // 22. Overpass HTTP 502 falls back to Nominatim bounded search and returns mosques
-    @Test
-    fun test22_overpass502FallsBackToNominatimAndParsesMosques() {
-        runBlocking {
-            val urls = mutableListOf<String>()
-            val fallbackClient = OkHttpClient.Builder()
-                .addInterceptor(Interceptor { chain ->
-                    val url = chain.request().url.toString()
-                    urls.add(url)
-                    if (url.contains("overpass")) {
-                        Response.Builder()
-                            .request(chain.request())
-                            .protocol(Protocol.HTTP_1_1)
-                            .code(502)
-                            .message("Bad Gateway")
-                            .body("Overpass at capacity".toResponseBody("text/plain".toMediaType()))
-                            .build()
-                    } else {
-                        val nomJson = """
-                            [
-                              {
-                                "place_id": 991,
-                                "name": "مسجد عمر بن الخطاب",
-                                "display_name": "مسجد عمر بن الخطاب، بنغازي، ليبيا",
-                                "lat": "32.1180",
-                                "lon": "20.0680",
-                                "category": "amenity",
-                                "type": "place_of_worship"
-                              }
-                            ]
-                        """.trimIndent()
-                        Response.Builder()
-                            .request(chain.request())
-                            .protocol(Protocol.HTTP_1_1)
-                            .code(200)
-                            .message("OK")
-                            .body(nomJson.toResponseBody("application/json".toMediaType()))
-                            .build()
-                    }
-                })
-                .build()
-            val repo = newMosqueRepo(httpClient = fallbackClient, isOnline = { true })
-
-            val result = repo.searchNearbyMosques(32.1167, 20.0667, 3000, forceRefresh = true)
-            assertEquals(MosqueSearchStatus.SUCCESS, result.status)
-            assertEquals("OpenStreetMap (Nominatim)", result.sourceName)
-            assertEquals(1, result.mosques.size)
-            assertEquals("مسجد عمر بن الخطاب", result.mosques.first().name)
-            assertTrue(urls.any { it.contains("overpass") })
-            assertTrue(urls.any { it.contains("nominatim.openstreetmap.org") })
-        }
     }
 }

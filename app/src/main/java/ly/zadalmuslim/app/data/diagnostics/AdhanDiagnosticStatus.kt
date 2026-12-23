@@ -28,7 +28,13 @@ enum class AdhanDiagnosticStatus(
     AUDIO_STARTED_FALLBACK_ALARM("AUDIO_STARTED_FALLBACK_ALARM", R.string.service_audio_started_fallback_alarm),
     AUDIO_STARTED_EMERGENCY("AUDIO_STARTED_EMERGENCY", R.string.service_audio_started_emergency),
     AUDIO_MUTED("AUDIO_MUTED", R.string.service_audio_muted),
-    AUDIO_FAILED("AUDIO_FAILED", R.string.service_audio_failed);
+    AUDIO_FAILED("AUDIO_FAILED", R.string.service_audio_failed),
+    FALLBACK_NOT_DOWNLOADED("FALLBACK_NOT_DOWNLOADED", R.string.adhan_fb_not_downloaded),
+    FALLBACK_SIZE_MISMATCH("FALLBACK_SIZE_MISMATCH", R.string.adhan_fb_size_mismatch),
+    FALLBACK_HASH_MISMATCH("FALLBACK_HASH_MISMATCH", R.string.adhan_fb_hash_mismatch),
+    FALLBACK_PLAYBACK_ERROR("FALLBACK_PLAYBACK_ERROR", R.string.adhan_fb_playback_error),
+    FALLBACK_OUT_OF_SCOPE("FALLBACK_OUT_OF_SCOPE", R.string.adhan_fb_out_of_scope),
+    FALLBACK_BUNDLED_MISSING("FALLBACK_BUNDLED_MISSING", R.string.adhan_fb_bundled_missing);
 
     companion object {
         private val byCode = entries.associateBy { it.code }

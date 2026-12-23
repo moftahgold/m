@@ -49,7 +49,7 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
-import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -257,7 +257,7 @@ fun MushafScreen(
                         modifier = Modifier.testTag("mushaf_goto_bookmark_btn")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.MenuBook,
+                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                             contentDescription = "الانتقال إلى العلامة المحفوظة",
                             tint = MaterialTheme.colorScheme.primary
                         )
@@ -390,7 +390,7 @@ fun MushafScreen(
                                 )
                             }
                             Icon(
-                                imageVector = Icons.Rounded.MenuBook,
+                                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                                 contentDescription = "متابعة القراءة",
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer
                             )

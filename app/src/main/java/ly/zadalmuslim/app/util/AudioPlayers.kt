@@ -66,6 +66,36 @@ class AdhanPreviewPlayer(private val context: Context) {
             if (startedLocal) return
         }
 
+        val bundledRawResId = ly.zadalmuslim.app.data.AdhanManifestRepository.resolveBundledRawResId(context, muezzinId)
+        if (bundledRawResId != 0) {
+            val rawUri = android.net.Uri.parse("android.resource://${context.packageName}/$bundledRawResId")
+            val startedRaw = runCatching {
+                val mp = MediaPlayer()
+                mediaPlayer = mp
+                mp.setAudioAttributes(attrs)
+                mp.setDataSource(context, rawUri)
+                mp.setOnCompletionListener { completed ->
+                    if (mediaPlayer === completed) {
+                        stop()
+                    }
+                }
+                mp.setOnErrorListener { errored, _, _ ->
+                    if (mediaPlayer === errored) {
+                        playFallbackTone(muezzinId, attrs)
+                    }
+                    true
+                }
+                mp.prepare()
+                mp.start()
+                _state.value = AdhanPreviewState(
+                    activeMuezzinId = muezzinId,
+                    isPlaying = true,
+                    isLoading = false
+                )
+            }.isSuccess
+            if (startedRaw) return
+        }
+
         if (!audioUrl.isNullOrBlank() && AdhanAudioCache.isNetworkConnected(context)) {
             runCatching {
                 val mp = MediaPlayer()
