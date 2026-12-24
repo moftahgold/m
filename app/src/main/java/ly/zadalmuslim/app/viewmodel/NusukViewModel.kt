@@ -364,6 +364,10 @@ class NusukViewModel @JvmOverloads constructor(
     fun toggle24HourFormat() = settingsVmDelegate?.toggle24HourFormat()
     fun set24HourFormat(use24h: Boolean) = settingsVmDelegate?.set24HourFormat(use24h)
     fun selectMuezzin(muezzinId: String) = settingsVmDelegate?.selectMuezzin(muezzinId)
+    fun tapMuezzinForPreview(muezzinId: String) = settingsVmDelegate?.tapMuezzinForPreview(muezzinId)
+    fun requestConfirmMuezzin(muezzinId: String) = settingsVmDelegate?.requestConfirmMuezzin(muezzinId)
+    fun confirmPendingMuezzinDownload() = settingsVmDelegate?.confirmPendingMuezzinDownload()
+    fun dismissPendingMuezzinDownload() = settingsVmDelegate?.dismissPendingMuezzinDownload()
     fun toggleMuezzinPreview(muezzinId: String? = null) = settingsVmDelegate?.toggleMuezzinPreview(muezzinId)
     fun stopMuezzinPreview() = settingsVmDelegate?.stopMuezzinPreview()
     fun launchFullScreenAdhanPreview() =

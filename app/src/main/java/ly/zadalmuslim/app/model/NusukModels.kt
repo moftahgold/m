@@ -78,8 +78,17 @@ data class MuezzinOption(
     val licenseUrl: String = "",
     val sourceNote: String = "",
     val prayerScope: String = PRAYER_SCOPE_ALL,
-    val fallbackUrls: List<String> = emptyList()
+    val fallbackUrls: List<String> = emptyList(),
+    val bundled: Boolean = false,
+    val rawResName: String = ""
 ) {
+    /**
+     * True when this entry represents a bundled raw resource (`res/raw/<rawResName>`)
+     * or a legacy bundled identifier rather than an optional download or `system_alarm`.
+     */
+    val isBundled: Boolean
+        get() = bundled || rawResName.isNotBlank() || id in BUNDLED_RAW_IDS
+
     fun supportsPrayer(prayerKey: PrayerKey?): Boolean {
         if (prayerKey == null) return true
         return when (prayerScope.uppercase()) {
@@ -91,7 +100,15 @@ data class MuezzinOption(
     companion object {
         const val PRAYER_SCOPE_ALL = "ALL"
         const val PRAYER_SCOPE_FAJR_ONLY = "FAJR_ONLY"
-        val BUILT_IN_IDS = setOf("bundled_regular", "bundled_fajr", "adhan_default", "system_alarm")
+        val BUNDLED_RAW_IDS = setOf(
+            "bundled_regular",
+            "bundled_fajr",
+            "bundled_makkah",
+            "bundled_madinah",
+            "bundled_alaqsa",
+            "adhan_default"
+        )
+        val BUILT_IN_IDS = BUNDLED_RAW_IDS + setOf("system_alarm")
     }
 }
 
@@ -244,34 +261,98 @@ object NusukCatalog {
 
     val muezzins = listOf(
         MuezzinOption(
-            id = "alafasy",
-            nameAr = "مشاري راشد العفاسي",
-            originAr = "الكويت",
+            id = "bundled_regular",
+            nameAr = "الأذان المدمج (عادي)",
+            originAr = "محلي — CC0",
             audioUrl = null,
-            name = "Mishary Rashid Alafasy",
-            fileName = "alafasy.mp3",
-            license = "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
-            sourceNote = "يمكن تهيئة الرابط وبصمة SHA-256 والترخيص عبر adhan_manifest.json."
+            name = "Bundled Regular Adhan",
+            fileName = "",
+            isDefault = true,
+            bundled = true,
+            rawResName = "adhan_regular",
+            license = "CC0 1.0 Universal (Wikimedia Commons)",
+            licenseUrl = "https://creativecommons.org/publicdomain/zero/1.0/",
+            sourceNote = "تلاوة عاقب عزيز (عمل أصلي مكرّس للملكية العامة CC0)"
         ),
         MuezzinOption(
-            id = "makkah",
+            id = "bundled_fajr",
+            nameAr = "الأذان المدمج (الفجر)",
+            originAr = "محلي — الدوحة",
+            audioUrl = null,
+            name = "Bundled Fajr Adhan",
+            fileName = "",
+            isDefault = true,
+            bundled = true,
+            rawResName = "adhan_fajr",
+            prayerScope = MuezzinOption.PRAYER_SCOPE_FAJR_ONLY,
+            license = "Public Domain Mark 1.0 (Internet Archive)",
+            licenseUrl = "https://creativecommons.org/publicdomain/mark/1.0/",
+            sourceNote = "أذان الفجر المسجّل في الدوحة، قطر (مخصص لصلاة الفجر فقط)"
+        ),
+        MuezzinOption(
+            id = "bundled_makkah",
             nameAr = "أذان الحرم المكي الشريف",
             originAr = "مكة المكرمة",
             audioUrl = null,
             name = "Al-Masjid al-Haram (Makkah)",
-            fileName = "makkah.mp3",
-            license = "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
-            sourceNote = "يمكن تهيئة الرابط وبصمة SHA-256 والترخيص عبر adhan_manifest.json."
+            fileName = "",
+            isDefault = true,
+            bundled = true,
+            rawResName = "adhan_makkah",
+            license = "TODO — يُضاف عند توفير الملف من مالك المشروع",
+            sourceNote = "ملف محلي اختياري في res/raw/adhan_makkah"
         ),
         MuezzinOption(
-            id = "madinah",
-            nameAr = "أذان المسجد النبوي",
+            id = "bundled_madinah",
+            nameAr = "أذان المسجد النبوي الشريف",
             originAr = "المدينة المنورة",
             audioUrl = null,
             name = "Al-Masjid an-Nabawi (Madinah)",
-            fileName = "madinah.mp3",
-            license = "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
-            sourceNote = "يمكن تهيئة الرابط وبصمة SHA-256 والترخيص عبر adhan_manifest.json."
+            fileName = "",
+            isDefault = true,
+            bundled = true,
+            rawResName = "adhan_madinah",
+            license = "TODO — يُضاف عند توفير الملف من مالك المشروع",
+            sourceNote = "ملف محلي اختياري في res/raw/adhan_madinah"
+        ),
+        MuezzinOption(
+            id = "bundled_alaqsa",
+            nameAr = "أذان المسجد الأقصى المبارك",
+            originAr = "القدس",
+            audioUrl = null,
+            name = "Al-Aqsa Mosque (Jerusalem)",
+            fileName = "",
+            isDefault = true,
+            bundled = true,
+            rawResName = "adhan_alaqsa",
+            license = "TODO — يُضاف عند توفير الملف من مالك المشروع",
+            sourceNote = "ملف محلي اختياري في res/raw/adhan_alaqsa"
+        ),
+        MuezzinOption(
+            id = "adhan_default",
+            nameAr = "الأذان الافتراضي (محلي)",
+            originAr = "محلي",
+            audioUrl = null,
+            name = "Default Adhan (Bundled)",
+            fileName = "",
+            isDefault = true,
+            bundled = true,
+            rawResName = "adhan_default",
+            license = "ملف صوتي محلي اختياري يضعه مالك المشروع في res/raw/adhan_default مع fallback لنغمة المنبه",
+            sourceNote = "يُشغّل res/raw/adhan_default عند توفره، وإلا يتراجع تلقائيًا لنغمة منبه الهاتف دون إنترنت."
+        ),
+        MuezzinOption(
+            id = "system_alarm",
+            nameAr = "نغمة منبه الهاتف (بدون إنترنت)",
+            originAr = "محلي",
+            audioUrl = null,
+            name = "System Alarm Tone",
+            fileName = "",
+            isDefault = true,
+            bundled = false,
+            rawResName = "",
+            license = "نغمة النظام المحلية المثبتة على الهاتف (بدون تحميل أو إنترنت)",
+            sourceNote = "يُستخدم تلقائيًا كصوت احتياطي أخير عند عدم توفر أي ملف أذان مدمج أو محمّل."
         ),
         MuezzinOption(
             id = "abdulbasit",
@@ -284,36 +365,15 @@ object NusukCatalog {
             sourceNote = "يمكن تهيئة الرابط وبصمة SHA-256 والترخيص عبر adhan_manifest.json."
         ),
         MuezzinOption(
-            id = "alaqsa",
-            nameAr = "أذان المسجد الأقصى",
-            originAr = "القدس",
+            id = "alafasy",
+            nameAr = "مشاري راشد العفاسي (أذان الفجر فقط)",
+            originAr = "الكويت",
             audioUrl = null,
-            name = "Al-Aqsa Mosque (Jerusalem)",
-            fileName = "alaqsa.mp3",
+            name = "Mishary Rashid Alafasy (Fajr)",
+            fileName = "alafasy.mp3",
+            prayerScope = MuezzinOption.PRAYER_SCOPE_FAJR_ONLY,
             license = "بانتظار مصدر مرخّص وموثّق عبر HTTPS",
             sourceNote = "يمكن تهيئة الرابط وبصمة SHA-256 والترخيص عبر adhan_manifest.json."
-        ),
-        MuezzinOption(
-            id = "adhan_default",
-            nameAr = "الأذان الافتراضي (محلي)",
-            originAr = "محلي",
-            audioUrl = null,
-            name = "Default Adhan (Bundled)",
-            fileName = "",
-            isDefault = true,
-            license = "ملف صوتي محلي اختياري يضعه مالك المشروع في res/raw/adhan_default.mp3 مع fallback لنغمة المنبه",
-            sourceNote = "يُشغّل res/raw/adhan_default.mp3 عند توفره، وإلا يتراجع تلقائيًا لنغمة منبه الهاتف دون إنترنت."
-        ),
-        MuezzinOption(
-            id = "system_alarm",
-            nameAr = "نغمة منبه الهاتف (بدون إنترنت)",
-            originAr = "محلي",
-            audioUrl = null,
-            name = "System Alarm Tone",
-            fileName = "",
-            isDefault = true,
-            license = "نغمة النظام المحلية المثبتة على الهاتف (بدون تحميل أو إنترنت)",
-            sourceNote = "يُستخدم تلقائيًا كصوت افتراضي مضمون عند عدم توفر ملف أذان محمّل محليًا."
         )
     )
 

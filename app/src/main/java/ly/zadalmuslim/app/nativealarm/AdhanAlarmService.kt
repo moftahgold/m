@@ -274,6 +274,8 @@ class AdhanAlarmService : Service() {
         }
 
         try {
+            // Stop any active muezzin preview before taking audio focus for the real Adhan.
+            ly.zadalmuslim.app.util.AdhanPreviewPlayer.stopActiveInstance()
             configureVolumeAndFocus(settings.adhanVolumePercent, alarmAttrs, activeStreamType)
             triggerAlarmVibration(alarmAttrs)
             startAdhanPlayback(
@@ -439,9 +441,11 @@ class AdhanAlarmService : Service() {
 
         val requestedInfo = AdhanManifestRepository.findMuezzin(this, muezzinId)
         val outOfScope = requestedInfo != null &&
+            !requestedInfo.isBundled &&
             !requestedInfo.isDefault &&
             !requestedInfo.supportsPrayer(prayerKey)
-        val isBuiltInDefault = AdhanManifestRepository.isBuiltInDefaultId(muezzinId)
+        val isBuiltInDefault = AdhanManifestRepository.isBundledEntry(requestedInfo) ||
+            AdhanManifestRepository.isBuiltInDefaultId(muezzinId)
         val validation = if (isBuiltInDefault || outOfScope) {
             null
         } else {
@@ -564,7 +568,8 @@ class AdhanAlarmService : Service() {
             preferRawDefault = preferRawDefault,
             chainPrefix = chainPrefix,
             streamType = streamType,
-            prayerKey = prayerKey
+            prayerKey = prayerKey,
+            requestedMuezzinId = muezzinId
         )
     }
 
@@ -605,7 +610,8 @@ class AdhanAlarmService : Service() {
         preferRawDefault: Boolean = true,
         chainPrefix: String = "",
         streamType: Int = AudioManager.STREAM_ALARM,
-        prayerKey: PrayerKey? = null
+        prayerKey: PrayerKey? = null,
+        requestedMuezzinId: String? = null
     ) {
         stopMediaOnly()
         cancelPrepareTimeout()
@@ -613,28 +619,38 @@ class AdhanAlarmService : Service() {
         val (streamVol, maxVol) = ensureAudibleAlarmStream(muted, streamType)
         Log.i(
             TAG,
-            "AdhanAlarmService: playFallbackAlarmTone stream=$streamType vol=$streamVol/$maxVol muted=$muted reason=$reason preferRaw=$preferRawDefault"
+            "AdhanAlarmService: playFallbackAlarmTone stream=$streamType vol=$streamVol/$maxVol muted=$muted reason=$reason preferRaw=$preferRawDefault requested=$requestedMuezzinId"
         )
 
-        val bundledFajrResId = if (preferRawDefault && prayerKey == PrayerKey.FAJR) {
-            AdhanManifestRepository.resolveBundledRawResId(this, AdhanManifestRepository.BUNDLED_FAJR_ID)
-        } else 0
-        val bundledRegularResId = if (preferRawDefault) {
-            AdhanManifestRepository.resolveBundledRawResId(this, AdhanManifestRepository.BUNDLED_REGULAR_ID)
-        } else 0
-        val legacyRawResId = if (preferRawDefault) {
-            AdhanManifestRepository.resolveBundledRawResId(this, AdhanManifestRepository.LEGACY_DEFAULT_ID)
-        } else 0
-        val anyRawFound = bundledFajrResId != 0 || bundledRegularResId != 0 || legacyRawResId != 0
+        val bundledCandidates = if (preferRawDefault) {
+            buildList<Pair<String, Int>> {
+                val addedIds = mutableSetOf<String>()
+                // Try the explicitly requested bundled muezzin first (if available and valid for prayer scope).
+                val reqId = requestedMuezzinId?.takeIf { it.isNotBlank() }
+                if (reqId != null && reqId != AdhanManifestRepository.LEGACY_SYSTEM_ALARM_ID) {
+                    val reqInfo = AdhanManifestRepository.findMuezzin(this@AdhanAlarmService, reqId)
+                    if (reqInfo != null && AdhanManifestRepository.isBundledEntry(reqInfo) && reqInfo.supportsPrayer(prayerKey)) {
+                        val reqResId = AdhanManifestRepository.resolveBundledRawResId(this@AdhanAlarmService, reqId)
+                        if (reqResId != 0 && addedIds.add(reqId)) {
+                            add(reqId to reqResId)
+                        }
+                    }
+                }
+                // Then manifest-driven available bundled sounds ordered by prayer scope match (FAJR_ONLY first for Fajr, then ALL).
+                AdhanManifestRepository.getAvailableBundledMuezzins(this@AdhanAlarmService, prayerKey)
+                    .forEach { (info, resId) ->
+                        if (addedIds.add(info.id)) {
+                            add(info.id to resId)
+                        }
+                    }
+            }
+        } else {
+            emptyList()
+        }
+        val anyRawFound = bundledCandidates.isNotEmpty()
         val candidateUris = buildList {
-            if (bundledFajrResId != 0) {
-                add("raw:bundled_fajr" to android.net.Uri.parse("android.resource://$packageName/$bundledFajrResId"))
-            }
-            if (bundledRegularResId != 0) {
-                add("raw:bundled_regular" to android.net.Uri.parse("android.resource://$packageName/$bundledRegularResId"))
-            }
-            if (legacyRawResId != 0) {
-                add("raw:adhan_default" to android.net.Uri.parse("android.resource://$packageName/$legacyRawResId"))
+            bundledCandidates.forEach { (id, resId) ->
+                add("raw:$id" to android.net.Uri.parse("android.resource://$packageName/$resId"))
             }
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.let {
                 add("system_alarm" to it)

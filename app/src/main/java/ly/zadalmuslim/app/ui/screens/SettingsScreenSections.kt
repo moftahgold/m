@@ -705,6 +705,8 @@ internal fun SettingsAdhanTimingSection(
     onSetPrayerAdhanEnabled: (PrayerKey, Boolean) -> Unit,
     onSetDownloadOnWifiOnly: (Boolean) -> Unit,
     onSelectMuezzin: (String) -> Unit,
+    onTapMuezzinForPreview: (String) -> Unit = onSelectMuezzin,
+    onConfirmMuezzin: (String) -> Unit = onSelectMuezzin,
     onToggleMuezzinPreview: (String) -> Unit,
     onDownloadMuezzin: (String) -> Unit,
     onPauseMuezzinDownload: (String) -> Unit,
@@ -772,7 +774,8 @@ internal fun SettingsAdhanTimingSection(
         SettingsMuezzinListBlock(
             state = state,
             onSetDownloadOnWifiOnly = onSetDownloadOnWifiOnly,
-            onSelectMuezzin = onSelectMuezzin,
+            onTapMuezzinForPreview = onTapMuezzinForPreview,
+            onConfirmMuezzin = onConfirmMuezzin,
             onToggleMuezzinPreview = onToggleMuezzinPreview,
             onDownloadMuezzin = onDownloadMuezzin,
             onPauseMuezzinDownload = onPauseMuezzinDownload,
@@ -797,7 +800,8 @@ internal fun SettingsAdhanTimingSection(
 private fun SettingsMuezzinListBlock(
     state: NusukUiState,
     onSetDownloadOnWifiOnly: (Boolean) -> Unit,
-    onSelectMuezzin: (String) -> Unit,
+    onTapMuezzinForPreview: (String) -> Unit,
+    onConfirmMuezzin: (String) -> Unit,
     onToggleMuezzinPreview: (String) -> Unit,
     onDownloadMuezzin: (String) -> Unit,
     onPauseMuezzinDownload: (String) -> Unit,
@@ -822,28 +826,39 @@ private fun SettingsMuezzinListBlock(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
-    state.muezzinCatalog.forEach { m ->
+    val bundledGroup = state.muezzinCatalog.filter { it.isBundled || it.isDefault }
+    val optionalGroup = state.muezzinCatalog.filterNot { it.isBundled || it.isDefault }
+
+    val renderMuezzin: @Composable (ly.zadalmuslim.app.model.MuezzinDownloadInfo) -> Unit = { m ->
+        val isBuiltIn = m.isBundled || m.isDefault
         val isThisPlaying = state.previewingMuezzinId == m.id && state.isPreviewingAdhan
         val isThisLoading = state.previewingMuezzinId == m.id && state.isPreviewLoadingAdhan
+        val isPreviewSelected = state.selectedPreviewMuezzinId == m.id || isThisPlaying || isThisLoading
         val dlState = state.muezzinDownloadStates[m.id]
             ?: MuezzinDownloadState(
                 muezzinId = m.id,
-                status = if (m.isDefault) AdhanDownloadStatus.DOWNLOADED
+                status = if (isBuiltIn) AdhanDownloadStatus.DOWNLOADED
                 else if (m.audioUrl.isNullOrBlank()) AdhanDownloadStatus.UNAVAILABLE
                 else AdhanDownloadStatus.NOT_DOWNLOADED,
-                progressPercent = if (m.isDefault) 100 else 0,
-                isOfflineReady = m.isDefault
+                progressPercent = if (isBuiltIn) 100 else 0,
+                isOfflineReady = isBuiltIn
             )
         MuezzinOptionRow(
             info = m,
             downloadState = dlState,
             selected = state.settings.muezzinId == m.id,
+            isPreviewSelected = isPreviewSelected,
             isPendingDefault = state.pendingDefaultMuezzinId == m.id,
             isPlaying = isThisPlaying,
             isLoading = isThisLoading,
+            previewErrorMessage = if (state.previewingMuezzinId == m.id || state.selectedPreviewMuezzinId == m.id) {
+                state.previewErrorMessage
+            } else null,
             rowTestTag = "settings_muezzin_${m.id}",
-            playTestTag = "settings_muezzin_play_stop_${m.id}",
-            onSelect = { onSelectMuezzin(m.id) },
+            playTestTag = "settings_muezzin_play_${m.id}",
+            confirmTestTag = "settings_muezzin_confirm_${m.id}",
+            onSelect = { onTapMuezzinForPreview(m.id) },
+            onConfirm = { onConfirmMuezzin(m.id) },
             onTogglePreview = { onToggleMuezzinPreview(m.id) },
             onDownload = { onDownloadMuezzin(m.id) },
             onPause = { onPauseMuezzinDownload(m.id) },
@@ -852,8 +867,25 @@ private fun SettingsMuezzinListBlock(
             onOpenLicense = onOpenLicenseUrl
         )
     }
-    val hasRemovableAdhanAudio = state.muezzinCatalog.any { info ->
-        !info.isDefault && !AdhanManifestRepository.isBuiltInDefaultId(info.id) && run {
+
+    if (bundledGroup.isNotEmpty()) {
+        Text(
+            text = stringResource(R.string.muezzin_group_bundled),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        bundledGroup.forEach { renderMuezzin(it) }
+    }
+    if (optionalGroup.isNotEmpty()) {
+        Text(
+            text = stringResource(R.string.muezzin_group_optional),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        optionalGroup.forEach { renderMuezzin(it) }
+    }
+    val hasRemovableAdhanAudio = optionalGroup.any { info ->
+        !AdhanManifestRepository.isBuiltInDefaultId(info.id) && run {
             val st = state.muezzinDownloadStates[info.id]
             st != null && (st.isOfflineReady || st.downloadedBytes > 0L)
         }

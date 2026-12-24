@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import ly.zadalmuslim.app.model.MuezzinDownloadInfo
 import ly.zadalmuslim.app.model.NusukCatalog
+import ly.zadalmuslim.app.model.PrayerKey
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
@@ -20,49 +21,179 @@ data class AdhanManifest(
 /**
  * Loads and validates the updatable Adhan audio manifest (assets/adhan_manifest.json,
  * optionally overridden by a locally saved updated manifest file).
- * Strictly enforces HTTPS-only URLs and rejects unsafe file names.
+ * Strictly enforces HTTPS-only URLs, sanitized filenames, and manifest-driven bundled raw names.
  */
 object AdhanManifestRepository {
     private const val TAG = "ZadAlarm"
     const val ASSET_FILE_NAME = "adhan_manifest.json"
     private const val OVERRIDE_FILE_NAME = "manifest_override.json"
+
+    // Kept for backward compatibility with legacy prefs, tests, and default fallback.
     const val BUNDLED_REGULAR_ID = "bundled_regular"
     const val BUNDLED_FAJR_ID = "bundled_fajr"
+    const val BUNDLED_MAKKAH_ID = "bundled_makkah"
+    const val BUNDLED_MADINAH_ID = "bundled_madinah"
+    const val BUNDLED_ALAQSA_ID = "bundled_alaqsa"
     const val LEGACY_DEFAULT_ID = "adhan_default"
     const val DEFAULT_MUEZZIN_ID = BUNDLED_REGULAR_ID
     const val LEGACY_SYSTEM_ALARM_ID = "system_alarm"
 
-    fun isBuiltInDefaultId(muezzinId: String?): Boolean {
-        val id = muezzinId?.trim().orEmpty()
-        return id in MuezzinDownloadInfo.BUILT_IN_IDS
-    }
+    /** Maps removed downloadable IDs to their new bundled IDs. */
+    val LEGACY_BUNDLED_MIGRATION: Map<String, String> = mapOf(
+        "makkah" to BUNDLED_MAKKAH_ID,
+        "madinah" to BUNDLED_MADINAH_ID,
+        "alaqsa" to BUNDLED_ALAQSA_ID
+    )
 
-    /**
-     * Resolves a stable built-in muezzin identifier to its runtime `R.raw.*` resource ID.
-     * Never persists integer resource IDs across app versions.
-     */
-    fun resolveBundledRawResId(
-        muezzinId: String?,
-        lookup: (String) -> Int
-    ): Int {
-        return when (muezzinId?.trim()) {
-            BUNDLED_FAJR_ID -> lookup("adhan_fajr")
-            BUNDLED_REGULAR_ID -> lookup("adhan_regular")
-            LEGACY_DEFAULT_ID -> lookup("adhan_default")
-            else -> 0
-        }
-    }
+    private val LEGACY_RAW_NAME_ALIASES: Map<String, String> = mapOf(
+        BUNDLED_REGULAR_ID to "adhan_regular",
+        BUNDLED_FAJR_ID to "adhan_fajr",
+        BUNDLED_MAKKAH_ID to "adhan_makkah",
+        BUNDLED_MADINAH_ID to "adhan_madinah",
+        BUNDLED_ALAQSA_ID to "adhan_alaqsa",
+        LEGACY_DEFAULT_ID to "adhan_default"
+    )
 
-    fun resolveBundledRawResId(context: Context, muezzinId: String?): Int =
-        resolveBundledRawResId(muezzinId) { resName ->
-            context.resources.getIdentifier(resName, "raw", context.packageName)
-        }
+    private val SAFE_RAW_RES_NAME = Regex("^[a-z0-9_]+$")
 
     @Volatile
     private var cachedManifest: AdhanManifest? = null
 
     fun resetCacheForTests() {
         cachedManifest = null
+    }
+
+    fun isBuiltInDefaultId(muezzinId: String?): Boolean {
+        val id = muezzinId?.trim().orEmpty()
+        if (id.isEmpty()) return false
+        if (id in MuezzinDownloadInfo.BUILT_IN_IDS) return true
+        val manifestEntry = cachedManifest?.muezzins?.firstOrNull { it.id == id }
+        return manifestEntry?.isBundled == true || manifestEntry?.isDefault == true
+    }
+
+    fun isBundledEntry(info: MuezzinDownloadInfo?): Boolean =
+        info != null && (info.bundled || info.rawResName.isNotBlank() || info.id in MuezzinDownloadInfo.BUNDLED_RAW_IDS)
+
+    fun sanitizeRawResName(raw: String?): String {
+        val candidate = raw?.trim()?.lowercase().orEmpty()
+        if (candidate.isEmpty()) return ""
+        return if (SAFE_RAW_RES_NAME.matches(candidate)) candidate else ""
+    }
+
+    /**
+     * Resolves a stable bundled muezzin identifier to its runtime `R.raw.*` resource ID
+     * using `rawResName` from [muezzins] first, with legacy ID aliases only as fallback.
+     * Never persists integer resource IDs across app versions.
+     */
+    fun resolveBundledRawResId(
+        muezzinId: String?,
+        muezzins: List<MuezzinDownloadInfo> = cachedManifest?.muezzins ?: emptyList(),
+        lookup: (String) -> Int
+    ): Int {
+        val id = muezzinId?.trim().orEmpty()
+        if (id.isEmpty() || id == LEGACY_SYSTEM_ALARM_ID) return 0
+        val entry = muezzins.firstOrNull { it.id == id }
+        val manifestRawName = sanitizeRawResName(entry?.rawResName)
+        if (manifestRawName.isNotEmpty()) {
+            val resId = lookup(manifestRawName)
+            if (resId != 0) return resId
+            // If manifest explicitly defines rawResName for this bundled entry and it is missing, return 0.
+            if (entry?.bundled == true) return 0
+        }
+        val legacyAlias = LEGACY_RAW_NAME_ALIASES[id] ?: return 0
+        return lookup(legacyAlias)
+    }
+
+    fun resolveBundledRawResId(
+        muezzinId: String?,
+        lookup: (String) -> Int
+    ): Int = resolveBundledRawResId(
+        muezzinId = muezzinId,
+        muezzins = cachedManifest?.muezzins ?: NusukCatalog.muezzins,
+        lookup = lookup
+    )
+
+    fun resolveBundledRawResId(context: Context, muezzinId: String?): Int {
+        val manifest = loadManifest(context)
+        return resolveBundledRawResId(muezzinId, manifest.muezzins) { resName ->
+            context.resources.getIdentifier(resName, "raw", context.packageName)
+        }
+    }
+
+    /**
+     * Returns true when a bundled entry actually exists in `res/raw/`.
+     * Non-bundled entries (downloads, `system_alarm`) always return true here.
+     */
+    fun isBundledAvailable(
+        info: MuezzinDownloadInfo,
+        muezzins: List<MuezzinDownloadInfo>,
+        rawResLookup: (String) -> Int
+    ): Boolean {
+        if (!isBundledEntry(info)) return true
+        return resolveBundledRawResId(info.id, muezzins, rawResLookup) != 0
+    }
+
+    fun isBundledAvailable(context: Context, info: MuezzinDownloadInfo): Boolean {
+        if (!isBundledEntry(info)) return true
+        return resolveBundledRawResId(context, info.id) != 0
+    }
+
+    /**
+     * Returns bundled entries whose raw resource exists on disk, ordered so entries matching
+     * [prayerKey]'s specific scope (e.g., `FAJR_ONLY` for Fajr) appear before `ALL` entries.
+     */
+    fun getAvailableBundledMuezzins(
+        muezzins: List<MuezzinDownloadInfo>,
+        prayerKey: PrayerKey?,
+        rawResLookup: (String) -> Int
+    ): List<Pair<MuezzinDownloadInfo, Int>> {
+        val scopeSpecific = mutableListOf<Pair<MuezzinDownloadInfo, Int>>()
+        val general = mutableListOf<Pair<MuezzinDownloadInfo, Int>>()
+        for (info in muezzins) {
+            if (!isBundledEntry(info)) continue
+            val resId = resolveBundledRawResId(info.id, muezzins, rawResLookup)
+            if (resId == 0) continue
+            if (prayerKey == PrayerKey.FAJR &&
+                info.prayerScope.equals(MuezzinDownloadInfo.PRAYER_SCOPE_FAJR_ONLY, ignoreCase = true)
+            ) {
+                scopeSpecific.add(info to resId)
+            } else if (info.supportsPrayer(prayerKey)) {
+                general.add(info to resId)
+            }
+        }
+        return scopeSpecific + general
+    }
+
+    fun getAvailableBundledMuezzins(
+        context: Context,
+        prayerKey: PrayerKey?
+    ): List<Pair<MuezzinDownloadInfo, Int>> {
+        val manifest = loadManifest(context)
+        return getAvailableBundledMuezzins(manifest.muezzins, prayerKey) { resName ->
+            context.resources.getIdentifier(resName, "raw", context.packageName)
+        }
+    }
+
+    /**
+     * Returns entries safe to show in the UI picker:
+     * hides any `bundled == true` entry whose raw resource file is missing from `res/raw/`.
+     */
+    fun getVisibleMuezzins(
+        muezzins: List<MuezzinDownloadInfo>,
+        rawResLookup: (String) -> Int
+    ): List<MuezzinDownloadInfo> = muezzins.filter { info ->
+        if (isBundledEntry(info)) {
+            resolveBundledRawResId(info.id, muezzins, rawResLookup) != 0
+        } else {
+            true
+        }
+    }
+
+    fun getVisibleMuezzins(context: Context): List<MuezzinDownloadInfo> {
+        val manifest = loadManifest(context)
+        return getVisibleMuezzins(manifest.muezzins) { resName ->
+            context.resources.getIdentifier(resName, "raw", context.packageName)
+        }
     }
 
     fun isValidHttpsUrl(url: String?): Boolean {
@@ -128,9 +259,11 @@ object AdhanManifestRepository {
                     }
                     ""
                 }
-                val isDefault = obj.optBoolean("isDefault", id == defaultId)
+                val rawResName = sanitizeRawResName(obj.optString("rawResName", ""))
+                val bundled = obj.optBoolean("bundled", rawResName.isNotEmpty())
+                val isDefault = obj.optBoolean("isDefault", bundled || id == defaultId)
                 val fileName = sanitizeFileName(
-                    obj.optString("fileName", if (isDefault) "" else "$id.mp3"),
+                    obj.optString("fileName", if (isDefault || bundled) "" else "$id.mp3"),
                     id
                 )
                 val sizeBytes = obj.optLong("sizeBytes", 0L).coerceAtLeast(0L)
@@ -178,7 +311,9 @@ object AdhanManifestRepository {
                         licenseUrl = licenseUrl,
                         sourceNote = sourceNote,
                         prayerScope = prayerScope,
-                        fallbackUrls = fallbackUrls
+                        fallbackUrls = fallbackUrls,
+                        bundled = bundled,
+                        rawResName = rawResName
                     )
                 )
             }
@@ -228,7 +363,9 @@ object AdhanManifestRepository {
 
     fun getDefaultMuezzin(context: Context): MuezzinDownloadInfo {
         val manifest = loadManifest(context)
-        return manifest.muezzins.firstOrNull { it.id == manifest.defaultMuezzinId }
+        return manifest.muezzins.firstOrNull { it.id == manifest.defaultMuezzinId && isBundledAvailable(context, it) }
+            ?: getAvailableBundledMuezzins(context, null).firstOrNull()?.first
+            ?: manifest.muezzins.firstOrNull { it.id == LEGACY_SYSTEM_ALARM_ID }
             ?: manifest.muezzins.firstOrNull { it.isDefault }
             ?: NusukCatalog.muezzins.last()
     }

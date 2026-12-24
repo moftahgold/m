@@ -125,7 +125,7 @@ object AdhanAudioRepository {
                 updated[info.id] = current
                 continue
             }
-            if (info.isDefault || AdhanManifestRepository.isBuiltInDefaultId(info.id)) {
+            if (info.isBundled || info.isDefault || AdhanManifestRepository.isBuiltInDefaultId(info.id)) {
                 updated[info.id] = MuezzinDownloadState(
                     muezzinId = info.id,
                     status = AdhanDownloadStatus.DOWNLOADED,
@@ -212,7 +212,10 @@ object AdhanAudioRepository {
     }
 
     fun deleteDownloadedAudio(context: Context, muezzinId: String): Boolean {
-        if (AdhanManifestRepository.isBuiltInDefaultId(muezzinId)) return false
+        val info = AdhanManifestRepository.findMuezzin(context, muezzinId)
+        if (info?.isBundled == true || info?.isDefault == true || AdhanManifestRepository.isBuiltInDefaultId(muezzinId)) {
+            return false
+        }
         cancelDownload(context, muezzinId)
         val deleted = AdhanAudioCache.deleteCachedFile(context, muezzinId)
         refreshLocalStates(context)
@@ -225,7 +228,7 @@ object AdhanAudioRepository {
         val list = AdhanManifestRepository.getAllMuezzins(context)
         var removedCount = 0
         for (info in list) {
-            if (info.isDefault || AdhanManifestRepository.isBuiltInDefaultId(info.id)) continue
+            if (info.isBundled || info.isDefault || AdhanManifestRepository.isBuiltInDefaultId(info.id)) continue
             cancelFlags.computeIfAbsent(info.id) { AtomicBoolean(false) }.set(true)
             val targetExisted = AdhanAudioCache.getTargetFile(context, info.id).exists()
             val partExisted = AdhanAudioCache.getPartFile(context, info.id).exists()

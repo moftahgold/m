@@ -52,6 +52,10 @@ fun SettingsScreen(
     onSetFridayKahfReminder: (Boolean) -> Unit,
     onSetAdhkarBubble: (Boolean) -> Unit,
     onSelectMuezzin: (String) -> Unit,
+    onTapMuezzinForPreview: (String) -> Unit = onSelectMuezzin,
+    onConfirmMuezzin: (String) -> Unit = onSelectMuezzin,
+    onConfirmDownloadMuezzin: () -> Unit = {},
+    onDismissConfirmDownloadMuezzin: () -> Unit = {},
     onToggleMuezzinPreview: (String) -> Unit,
     onSelectCalculationMethod: (Int) -> Unit,
     onSelectAsrSchool: (Int) -> Unit,
@@ -157,6 +161,8 @@ fun SettingsScreen(
                     onSetPrayerAdhanEnabled = onSetPrayerAdhanEnabled,
                     onSetDownloadOnWifiOnly = onSetDownloadOnWifiOnly,
                     onSelectMuezzin = onSelectMuezzin,
+                    onTapMuezzinForPreview = onTapMuezzinForPreview,
+                    onConfirmMuezzin = onConfirmMuezzin,
                     onToggleMuezzinPreview = onToggleMuezzinPreview,
                     onDownloadMuezzin = onDownloadMuezzin,
                     onPauseMuezzinDownload = onPauseMuezzinDownload,
@@ -212,15 +218,30 @@ fun SettingsScreen(
             selectedMuezzinId = state.settings.muezzinId,
             downloadStates = state.muezzinDownloadStates,
             previewingMuezzinId = state.previewingMuezzinId,
+            selectedPreviewMuezzinId = state.selectedPreviewMuezzinId,
             isPreviewingAdhan = state.isPreviewingAdhan,
             isPreviewLoadingAdhan = state.isPreviewLoadingAdhan,
+            previewErrorMessage = state.previewErrorMessage,
             pendingDefaultMuezzinId = state.pendingDefaultMuezzinId,
             onSelectMuezzin = onSelectMuezzin,
+            onTapMuezzinForPreview = onTapMuezzinForPreview,
+            onConfirmMuezzin = onConfirmMuezzin,
             onToggleMuezzinPreview = onToggleMuezzinPreview,
             onDownloadMuezzin = onDownloadMuezzin,
             onRetryMuezzinDownload = onRetryMuezzinDownload,
             onStopAdhanPreview = onStopAdhanPreview,
             onDismiss = { showMuezzinPickerDialog = false }
+        )
+    }
+
+    state.pendingConfirmDownloadMuezzin?.let { pendingInfo ->
+        MuezzinDownloadConfirmDialog(
+            info = pendingInfo,
+            onConfirm = {
+                onConfirmDownloadMuezzin()
+                showMuezzinPickerDialog = false
+            },
+            onDismiss = onDismissConfirmDownloadMuezzin
         )
     }
 

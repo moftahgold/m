@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "manifestVersion": 6,
-  "updatedAt": "2026-12-22",
+  "manifestVersion": 7,
+  "updatedAt": "2026-12-23",
   "remoteManifestUrl": "",
   "defaultMuezzinId": "bundled_regular",
   "muezzins": [
@@ -17,6 +17,8 @@
       "version": 1,
       "durationSeconds": 87,
       "isDefault": true,
+      "bundled": true,
+      "rawResName": "adhan_regular",
       "prayerScope": "ALL",
       "license": "CC0 1.0 Universal (Public Domain Dedication — Wikimedia Commons)",
       "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
@@ -34,10 +36,69 @@
       "version": 1,
       "durationSeconds": 217,
       "isDefault": true,
+      "bundled": true,
+      "rawResName": "adhan_fajr",
       "prayerScope": "FAJR_ONLY",
       "license": "Public Domain Mark 1.0 (Internet Archive — adhan.recordings.from.doha.qatar)",
       "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
       "sourceNote": "أذان الفجر المسجّل في الدوحة، قطر (2013–2014) — مدمج لصلاة الفجر فقط. المصدر: https://archive.org/details/adhan.recordings.from.doha.qatar"
+    },
+    {
+      "id": "bundled_makkah",
+      "name": "Al-Masjid al-Haram (Bundled)",
+      "nameAr": "أذان الحرم المكي الشريف",
+      "originAr": "مكة المكرمة",
+      "audioUrl": "",
+      "fileName": "",
+      "sizeBytes": 0,
+      "sha256": "",
+      "version": 1,
+      "durationSeconds": 0,
+      "isDefault": true,
+      "bundled": true,
+      "rawResName": "adhan_makkah",
+      "prayerScope": "ALL",
+      "license": "TODO — يُستكمل عند وضع الملف في res/raw/adhan_makkah",
+      "licenseUrl": "",
+      "sourceNote": "ملف صوتي مدمج يوفّره صاحب المشروع في app/src/main/res/raw/adhan_makkah (لا يظهر في القائمة حتى يوجد الملف)."
+    },
+    {
+      "id": "bundled_madinah",
+      "name": "Al-Masjid an-Nabawi (Bundled)",
+      "nameAr": "أذان المسجد النبوي الشريف",
+      "originAr": "المدينة المنورة",
+      "audioUrl": "",
+      "fileName": "",
+      "sizeBytes": 0,
+      "sha256": "",
+      "version": 1,
+      "durationSeconds": 0,
+      "isDefault": true,
+      "bundled": true,
+      "rawResName": "adhan_madinah",
+      "prayerScope": "ALL",
+      "license": "TODO — يُستكمل عند وضع الملف في res/raw/adhan_madinah",
+      "licenseUrl": "",
+      "sourceNote": "ملف صوتي مدمج يوفّره صاحب المشروع في app/src/main/res/raw/adhan_madinah (لا يظهر في القائمة حتى يوجد الملف)."
+    },
+    {
+      "id": "bundled_alaqsa",
+      "name": "Al-Aqsa Mosque (Bundled)",
+      "nameAr": "أذان المسجد الأقصى المبارك",
+      "originAr": "القدس",
+      "audioUrl": "",
+      "fileName": "",
+      "sizeBytes": 0,
+      "sha256": "",
+      "version": 1,
+      "durationSeconds": 0,
+      "isDefault": true,
+      "bundled": true,
+      "rawResName": "adhan_alaqsa",
+      "prayerScope": "ALL",
+      "license": "TODO — يُستكمل عند وضع الملف في res/raw/adhan_alaqsa",
+      "licenseUrl": "",
+      "sourceNote": "ملف صوتي مدمج يوفّره صاحب المشروع في app/src/main/res/raw/adhan_alaqsa (لا يظهر في القائمة حتى يوجد الملف)."
     },
     {
       "id": "adhan_default",
@@ -51,10 +112,12 @@
       "version": 1,
       "durationSeconds": 0,
       "isDefault": true,
+      "bundled": true,
+      "rawResName": "adhan_default",
       "prayerScope": "ALL",
-      "license": "ملف صوتي محلي اختياري يضعه مالك المشروع في res/raw/adhan_default.mp3 مع fallback لنغمة المنبه",
+      "license": "ملف صوتي محلي اختياري يضعه مالك المشروع في res/raw/adhan_default مع fallback لنغمة المنبه",
       "licenseUrl": "",
-      "sourceNote": "يُشغّل res/raw/adhan_default.mp3 عند توفره، وإلا يتراجع تلقائيًا لنغمة منبه الهاتف دون إنترنت."
+      "sourceNote": "يُشغّل res/raw/adhan_default عند توفره، وإلا يتراجع تلقائيًا لنغمة منبه الهاتف دون إنترنت."
     },
     {
       "id": "system_alarm",
@@ -68,9 +131,11 @@
       "version": 1,
       "durationSeconds": 0,
       "isDefault": true,
+      "bundled": false,
+      "rawResName": "",
       "license": "نغمة النظام المحلية المثبتة على الهاتف (بدون تحميل أو إنترنت)",
       "licenseUrl": "",
-      "sourceNote": "يُستخدم تلقائيًا كصوت افتراضي مضمون عند عدم توفر ملف أذان محمّل محليًا."
+      "sourceNote": "يُستخدم تلقائيًا كصوت احتياطي أخير عند عدم توفر أي ملف أذان مدمج أو محمّل محليًا."
     },
     {
       "id": "nasser_alqatami",
@@ -154,38 +219,6 @@
       "sourceNote": "تسجيل مخصّص لأذان الفجر (يتضمن «الصلاة خير من النوم»). المصدر: https://archive.org/details/adhan.notifications"
     },
     {
-      "id": "makkah",
-      "name": "Al-Masjid al-Haram (Ali Ahmed Mulla)",
-      "nameAr": "أذان الحرم المكي الشريف (علي أحمد ملا)",
-      "originAr": "مكة المكرمة",
-      "audioUrl": "https://archive.org/download/azaan-of-world-mosques-english/4th%20Haram%20Makkah%20by%20Mulla.mp3",
-      "fileName": "makkah.mp3",
-      "sizeBytes": 2556187,
-      "sha256": "658c3f3dfcb205200c9853bbd7d737573ace2999fc023d9e50d151ea33e14587",
-      "version": 2,
-      "durationSeconds": 176,
-      "isDefault": false,
-      "license": "Public Domain Mark 1.0 (Internet Archive — azaan-of-world-mosques-english)",
-      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "sourceNote": "وسم الرخصة مضاف من رافع المجموعة على Archive.org (ليس ترخيصًا كتابيًا رسميًا من الحرم): https://archive.org/details/azaan-of-world-mosques-english"
-    },
-    {
-      "id": "madinah",
-      "name": "Al-Masjid an-Nabawi (Essam Bukhari)",
-      "nameAr": "أذان المسجد النبوي (عصام بخاري)",
-      "originAr": "المدينة المنورة",
-      "audioUrl": "https://archive.org/download/azaan-of-world-mosques-english/%D8%B9%D8%B5%D8%A7%D9%85%20%D8%A8%D8%AE%D8%A7%D8%B1%D9%8A1%20%28www.alqurantranslation.com%29.MP3",
-      "fileName": "madinah.mp3",
-      "sizeBytes": 2600210,
-      "sha256": "fc56fc813af9c1a34ca0c99ab28c3bdc0a2ab2ea58def26d456aede534e6e6e3",
-      "version": 2,
-      "durationSeconds": 325,
-      "isDefault": false,
-      "license": "Public Domain Mark 1.0 (Internet Archive — azaan-of-world-mosques-english)",
-      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "sourceNote": "وسم الرخصة مضاف من رافع المجموعة على Archive.org (ليس ترخيصًا كتابيًا رسميًا من الحرم): https://archive.org/details/azaan-of-world-mosques-english"
-    },
-    {
       "id": "abdulbasit",
       "name": "Abdul Basit Abdus Samad",
       "nameAr": "عبد الباسط عبد الصمد",
@@ -200,22 +233,6 @@
       "license": "Public Domain Mark 1.0 (Internet Archive — azaan-of-world-mosques-english)",
       "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
       "sourceNote": "وسم الرخصة مضاف من رافع المجموعة على Archive.org (ليس ترخيصًا كتابيًا رسميًا من الإذاعة الأصلية): https://archive.org/details/azaan-of-world-mosques-english"
-    },
-    {
-      "id": "alaqsa",
-      "name": "Al-Aqsa Mosque (Naji Qazzaz)",
-      "nameAr": "أذان المسجد الأقصى (ناجي قزاز)",
-      "originAr": "القدس",
-      "audioUrl": "https://archive.org/download/azaan-of-world-mosques-english/Al-Aqsa%20Masjid%20Naaji%20Qazzaaz.mp3",
-      "fileName": "alaqsa.mp3",
-      "sizeBytes": 3231893,
-      "sha256": "34231c13abc69f46c672f290719f4c70adc5f54d9dce803910b108c2b3055dcb",
-      "version": 2,
-      "durationSeconds": 227,
-      "isDefault": false,
-      "license": "Public Domain Mark 1.0 (Internet Archive — azaan-of-world-mosques-english)",
-      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "sourceNote": "وسم الرخصة مضاف من رافع المجموعة على Archive.org (ليس ترخيصًا كتابيًا رسميًا من المسجد الأقصى): https://archive.org/details/azaan-of-world-mosques-english"
     }
   ]
 }

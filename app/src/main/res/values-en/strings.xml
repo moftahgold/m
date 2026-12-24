@@ -462,4 +462,21 @@
     <string name="missed_prayer_notif_title">Missed %1$s prayer</string>
     <string name="missed_prayer_notif_body">You missed %1$s prayer (scheduled at %2$s) while the device was off.</string>
     <string name="missed_prayer_notif_long_gap_note">Note: Device was off for an extended period; other prayers may also have been missed.</string>
+
+    <!-- Muezzin picker preview & confirm flow -->
+    <string name="muezzin_group_bundled">Bundled (Offline)</string>
+    <string name="muezzin_group_optional">Optional (Download required)</string>
+    <string name="muezzin_badge_current">Current Muezzin ✓</string>
+    <string name="muezzin_badge_previewing">Previewing</string>
+    <string name="muezzin_action_confirm">Apply</string>
+    <string name="muezzin_confirmed_snackbar">Set %1$s as the Adhan muezzin</string>
+    <string name="muezzin_download_confirm_title">Download and apply muezzin</string>
+    <string name="muezzin_download_confirm_body">Requires downloading %1$s. Download and apply?</string>
+    <string name="muezzin_download_confirm_body_unknown_size">This muezzin requires an internet download. Download and apply?</string>
+    <string name="muezzin_download_confirm_yes">Download &amp; Apply</string>
+    <string name="muezzin_download_confirm_cancel">Cancel</string>
+    <string name="muezzin_fajr_only_note">Used for Fajr prayer only; other prayers keep the current general muezzin.</string>
+    <string name="muezzin_fajr_only_badge">Fajr only</string>
+    <string name="muezzin_preview_no_connection">No connection</string>
+    <string name="muezzin_preview_failed">Could not play preview</string>
 </resources>

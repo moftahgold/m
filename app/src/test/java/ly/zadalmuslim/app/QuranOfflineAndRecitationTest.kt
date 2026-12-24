@@ -637,7 +637,7 @@ class QuranOfflineAndRecitationTest {
         val adhanManifest = AdhanManifestRepository.loadManifest(context, forceReload = true)
         assertEquals("bundled_regular", adhanManifest.defaultMuezzinId)
         val verifiedAdhans = adhanManifest.muezzins.filter { !it.audioUrl.isNullOrBlank() }
-        assertEquals(9, verifiedAdhans.size)
+        assertEquals(6, verifiedAdhans.size)
         verifiedAdhans.forEach { m ->
             assertTrue("Expected HTTPS URL for ${m.id}", AdhanManifestRepository.isValidHttpsUrl(m.audioUrl))
             assertTrue("Expected sizeBytes > 0 for ${m.id}", m.sizeBytes > 0L)

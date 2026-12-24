@@ -84,12 +84,16 @@ internal fun MuezzinOptionRow(
     info: MuezzinDownloadInfo,
     downloadState: MuezzinDownloadState,
     selected: Boolean,
+    isPreviewSelected: Boolean = false,
     isPendingDefault: Boolean = false,
     isPlaying: Boolean,
     isLoading: Boolean,
+    previewErrorMessage: String? = null,
     rowTestTag: String,
     playTestTag: String,
+    confirmTestTag: String = "settings_muezzin_confirm_${info.id}",
     onSelect: () -> Unit,
+    onConfirm: () -> Unit = onSelect,
     onTogglePreview: () -> Unit,
     onDownload: () -> Unit,
     onPause: () -> Unit,
@@ -97,38 +101,43 @@ internal fun MuezzinOptionRow(
     onDelete: () -> Unit,
     onOpenLicense: (String) -> Unit
 ) {
-    val isActive = isPlaying || isLoading
+    val isBuiltIn = info.isBundled || info.isDefault
+    val isFajrOnly = info.prayerScope.equals(MuezzinDownloadInfo.PRAYER_SCOPE_FAJR_ONLY, ignoreCase = true)
+    val isActivePreview = isPlaying || isLoading
+    val showPreviewIndicator = isPreviewSelected || isActivePreview
     val displayBytes = when {
         downloadState.downloadedBytes > 0L && downloadState.isOfflineReady -> downloadState.downloadedBytes
         info.sizeBytes > 0L -> info.sizeBytes
         else -> 0L
     }
     val sizeText = formatAudioBytes(displayBytes)
-    val statusText = when (downloadState.status) {
-        AdhanDownloadStatus.DOWNLOADED -> if (info.isDefault) {
-            stringResource(R.string.muezzin_status_local_builtin)
-        } else {
-            stringResource(R.string.muezzin_status_downloaded)
-        }
-        AdhanDownloadStatus.DOWNLOADING -> stringResource(R.string.muezzin_status_downloading, downloadState.progressPercent)
-        AdhanDownloadStatus.QUEUED -> stringResource(R.string.muezzin_status_queued)
-        AdhanDownloadStatus.VERIFYING -> stringResource(R.string.muezzin_status_verifying)
-        AdhanDownloadStatus.PAUSED -> stringResource(R.string.muezzin_status_paused, downloadState.progressPercent)
-        AdhanDownloadStatus.FAILED -> downloadState.errorMessage ?: stringResource(R.string.muezzin_status_failed)
-        AdhanDownloadStatus.UNAVAILABLE -> stringResource(R.string.muezzin_status_unavailable)
-        AdhanDownloadStatus.NOT_DOWNLOADED -> stringResource(R.string.muezzin_status_not_downloaded)
+    val statusText = when {
+        isBuiltIn -> stringResource(R.string.muezzin_status_local_builtin)
+        downloadState.status == AdhanDownloadStatus.DOWNLOADED -> stringResource(R.string.muezzin_status_downloaded)
+        downloadState.status == AdhanDownloadStatus.DOWNLOADING -> stringResource(R.string.muezzin_status_downloading, downloadState.progressPercent)
+        downloadState.status == AdhanDownloadStatus.QUEUED -> stringResource(R.string.muezzin_status_queued)
+        downloadState.status == AdhanDownloadStatus.VERIFYING -> stringResource(R.string.muezzin_status_verifying)
+        downloadState.status == AdhanDownloadStatus.PAUSED -> stringResource(R.string.muezzin_status_paused, downloadState.progressPercent)
+        downloadState.status == AdhanDownloadStatus.FAILED -> downloadState.errorMessage ?: stringResource(R.string.muezzin_status_failed)
+        downloadState.status == AdhanDownloadStatus.UNAVAILABLE -> stringResource(R.string.muezzin_status_unavailable)
+        else -> stringResource(R.string.muezzin_status_not_downloaded)
+    }
+
+    val cardColor = when {
+        selected -> MaterialTheme.colorScheme.primaryContainer
+        showPreviewIndicator -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    }
+    val cardBorder = when {
+        selected -> BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+        showPreviewIndicator -> BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f))
+        else -> null
     }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        },
-        border = if (selected) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-        } else null,
+        color = cardColor,
+        border = cardBorder,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
@@ -145,7 +154,7 @@ internal fun MuezzinOptionRow(
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -154,17 +163,54 @@ internal fun MuezzinOptionRow(
                         Text(
                             text = info.nameAr,
                             style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (selected || showPreviewIndicator) FontWeight.Bold else FontWeight.Medium
                             ),
                             modifier = Modifier.weight(1f, fill = false)
                         )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         if (selected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = stringResource(R.string.muezzin_cd_selected),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.muezzin_badge_current),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (showPreviewIndicator) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.muezzin_badge_previewing),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (isFajrOnly) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.muezzin_fajr_only_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                         if (isPendingDefault) {
                             Surface(
@@ -193,7 +239,7 @@ internal fun MuezzinOptionRow(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (downloadState.isOfflineReady) {
+                        if (isBuiltIn || downloadState.isOfflineReady) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
@@ -219,15 +265,18 @@ internal fun MuezzinOptionRow(
                         }
                     }
 
+                    val errorText = previewErrorMessage?.takeIf { isPreviewSelected && it.isNotBlank() }
                     Text(
                         text = when {
+                            errorText != null -> errorText
                             isLoading -> stringResource(R.string.muezzin_preview_loading)
                             isPlaying -> stringResource(R.string.muezzin_preview_playing)
                             else -> statusText
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = when {
-                            isActive || downloadState.isOfflineReady -> MaterialTheme.colorScheme.primary
+                            errorText != null -> MaterialTheme.colorScheme.error
+                            isActivePreview || isBuiltIn || downloadState.isOfflineReady -> MaterialTheme.colorScheme.primary
                             downloadState.status == AdhanDownloadStatus.FAILED -> MaterialTheme.colorScheme.error
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
@@ -235,20 +284,20 @@ internal fun MuezzinOptionRow(
                 }
 
                 // Preview button (48dp touch target)
-                val isUnavailable = downloadState.status == AdhanDownloadStatus.UNAVAILABLE
+                val isUnavailable = !isBuiltIn && downloadState.status == AdhanDownloadStatus.UNAVAILABLE && !downloadState.isOfflineReady
                 Surface(
                     onClick = onTogglePreview,
                     enabled = !isUnavailable,
                     shape = CircleShape,
                     color = when {
-                        isActive -> MaterialTheme.colorScheme.errorContainer
+                        isActivePreview -> MaterialTheme.colorScheme.errorContainer
                         isUnavailable -> MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
                         else -> MaterialTheme.colorScheme.surface
                     },
                     border = BorderStroke(
                         1.dp,
                         when {
-                            isActive -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                            isActivePreview -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
                             isUnavailable -> MaterialTheme.colorScheme.outline.copy(alpha = 0.12f)
                             else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                         }
@@ -289,9 +338,38 @@ internal fun MuezzinOptionRow(
                 }
             }
 
-            if (downloadState.status == AdhanDownloadStatus.DOWNLOADING ||
-                downloadState.status == AdhanDownloadStatus.VERIFYING ||
-                downloadState.status == AdhanDownloadStatus.PAUSED
+            if (isPreviewSelected && !selected) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Button(
+                        onClick = onConfirm,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(confirmTestTag),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(stringResource(R.string.muezzin_action_confirm))
+                    }
+                    if (isFajrOnly) {
+                        Text(
+                            text = stringResource(R.string.muezzin_fajr_only_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (!isBuiltIn && (
+                    downloadState.status == AdhanDownloadStatus.DOWNLOADING ||
+                        downloadState.status == AdhanDownloadStatus.VERIFYING ||
+                        downloadState.status == AdhanDownloadStatus.PAUSED
+                    )
             ) {
                 LinearProgressIndicator(
                     progress = { (downloadState.progressPercent / 100f).coerceIn(0f, 1f) },
@@ -303,7 +381,7 @@ internal fun MuezzinOptionRow(
                 )
             }
 
-            if (!info.isDefault) {
+            if (!isBuiltIn) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -314,7 +392,9 @@ internal fun MuezzinOptionRow(
                         AdhanDownloadStatus.QUEUED -> {
                             FilledTonalButton(
                                 onClick = onPause,
-                                modifier = Modifier.testTag("settings_muezzin_pause_${info.id}")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_muezzin_pause_${info.id}")
                             ) {
                                 Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(4.dp))
@@ -325,7 +405,9 @@ internal fun MuezzinOptionRow(
                         AdhanDownloadStatus.PAUSED -> {
                             FilledTonalButton(
                                 onClick = onRetry,
-                                modifier = Modifier.testTag("settings_muezzin_retry_${info.id}")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_muezzin_retry_${info.id}")
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(4.dp))
@@ -343,7 +425,9 @@ internal fun MuezzinOptionRow(
                         AdhanDownloadStatus.NOT_DOWNLOADED -> {
                             FilledTonalButton(
                                 onClick = onDownload,
-                                modifier = Modifier.testTag("settings_muezzin_download_${info.id}")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_muezzin_download_${info.id}")
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(4.dp))
@@ -369,7 +453,9 @@ internal fun MuezzinOptionRow(
                     if (info.licenseUrl.isNotBlank()) {
                         TextButton(
                             onClick = { onOpenLicense(info.licenseUrl) },
-                            modifier = Modifier.testTag("settings_muezzin_license_${info.id}")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_muezzin_license_${info.id}")
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.size(4.dp))
@@ -380,6 +466,58 @@ internal fun MuezzinOptionRow(
             }
         }
     }
+}
+
+@Composable
+internal fun MuezzinDownloadConfirmDialog(
+    info: MuezzinDownloadInfo,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sizeText = formatAudioBytes(info.sizeBytes)
+    val isFajrOnly = info.prayerScope.equals(MuezzinDownloadInfo.PRAYER_SCOPE_FAJR_ONLY, ignoreCase = true)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.muezzin_download_confirm_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (sizeText.isNotBlank()) {
+                        stringResource(R.string.muezzin_download_confirm_body, sizeText)
+                    } else {
+                        stringResource(R.string.muezzin_download_confirm_body_unknown_size)
+                    }
+                )
+                if (isFajrOnly) {
+                    Text(
+                        text = stringResource(R.string.muezzin_fajr_only_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("settings_muezzin_download_dialog_confirm")
+            ) {
+                Text(stringResource(R.string.muezzin_download_confirm_yes))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("settings_muezzin_download_dialog_cancel")
+            ) {
+                Text(stringResource(R.string.muezzin_download_confirm_cancel))
+            }
+        }
+    )
 }
 
 internal fun formatAudioBytes(bytes: Long): String {

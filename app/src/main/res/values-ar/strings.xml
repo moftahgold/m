@@ -462,4 +462,21 @@
     <string name="missed_prayer_notif_title">فاتتك صلاة %1$s</string>
     <string name="missed_prayer_notif_body">فاتتك صلاة %1$s (وقتها %2$s) أثناء إطفاء الهاتف.</string>
     <string name="missed_prayer_notif_long_gap_note">ملاحظة: انقطع الهاتف لفترة طويلة، قد تكون صلوات أخرى فاتت أيضاً.</string>
+
+    <!-- Muezzin picker preview & confirm flow -->
+    <string name="muezzin_group_bundled">مدمجة (بدون إنترنت)</string>
+    <string name="muezzin_group_optional">اختيارية (تحتاج تحميلاً)</string>
+    <string name="muezzin_badge_current">المؤذن الحالي ✓</string>
+    <string name="muezzin_badge_previewing">قيد المعاينة</string>
+    <string name="muezzin_action_confirm">اعتماد</string>
+    <string name="muezzin_confirmed_snackbar">تم تعيين %1$s مؤذناً للأذان</string>
+    <string name="muezzin_download_confirm_title">تحميل واعتماد المؤذن</string>
+    <string name="muezzin_download_confirm_body">يتطلب تحميل %1$s. تحميل واعتماد؟</string>
+    <string name="muezzin_download_confirm_body_unknown_size">يتطلب هذا المؤذن تحميلاً عبر الإنترنت. تحميل واعتماد؟</string>
+    <string name="muezzin_download_confirm_yes">تحميل واعتماد</string>
+    <string name="muezzin_download_confirm_cancel">إلغاء</string>
+    <string name="muezzin_fajr_only_note">يُستخدم هذا الصوت لصلاة الفجر فقط، وتبقى باقي الصلوات على المؤذن العام الحالي.</string>
+    <string name="muezzin_fajr_only_badge">للفجر فقط</string>
+    <string name="muezzin_preview_no_connection">لا يوجد اتصال</string>
+    <string name="muezzin_preview_failed">تعذّر تشغيل المعاينة</string>
 </resources>

@@ -143,8 +143,20 @@ class NusukPreferences(context: Context) {
         val explicitlyChosen = prefs.getBoolean("muezzin_explicitly_chosen", false)
         val rawMuezzinId = prefs.getString("muezzin_id", null)
         val migratedDefaultV6 = prefs.getBoolean("muezzin_default_migrated_v6", false)
+        val legacyBundledTarget = rawMuezzinId?.let { AdhanManifestRepository.LEGACY_BUNDLED_MIGRATION[it] }
         val effectiveMuezzinId = when {
             rawMuezzinId.isNullOrBlank() -> AdhanManifestRepository.DEFAULT_MUEZZIN_ID
+            legacyBundledTarget != null -> {
+                // Remove old downloaded audio file to reclaim device storage.
+                ly.zadalmuslim.app.util.AdhanAudioCache.deleteCachedFile(appContext, rawMuezzinId)
+                val targetAvailable = AdhanManifestRepository.resolveBundledRawResId(appContext, legacyBundledTarget) != 0
+                val migratedId = if (targetAvailable) legacyBundledTarget else AdhanManifestRepository.DEFAULT_MUEZZIN_ID
+                prefs.edit()
+                    .putString("muezzin_id", migratedId)
+                    .putBoolean("muezzin_default_migrated_v6", true)
+                    .apply()
+                migratedId
+            }
             (rawMuezzinId == AdhanManifestRepository.LEGACY_SYSTEM_ALARM_ID ||
                 rawMuezzinId == AdhanManifestRepository.LEGACY_DEFAULT_ID) &&
                 !explicitlyChosen && !migratedDefaultV6 -> {
@@ -161,7 +173,14 @@ class NusukPreferences(context: Context) {
                 rawMuezzinId
             }
         }
-        val pendingDefault = prefs.getString("pending_default_muezzin_id", null)?.takeIf { it.isNotBlank() }
+        val rawPendingDefault = prefs.getString("pending_default_muezzin_id", null)?.takeIf { it.isNotBlank() }
+        val pendingDefault = if (rawPendingDefault != null && rawPendingDefault in AdhanManifestRepository.LEGACY_BUNDLED_MIGRATION) {
+            ly.zadalmuslim.app.util.AdhanAudioCache.deleteCachedFile(appContext, rawPendingDefault)
+            prefs.edit().remove("pending_default_muezzin_id").apply()
+            null
+        } else {
+            rawPendingDefault
+        }
 
         return NusukSettingsSnapshot(
             cityId = prefs.getString("city_id", "tripoli") ?: "tripoli",

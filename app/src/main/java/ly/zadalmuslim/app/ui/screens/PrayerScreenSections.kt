@@ -787,16 +787,23 @@ internal fun PrayerMuezzinPickerDialog(
     selectedMuezzinId: String,
     downloadStates: Map<String, MuezzinDownloadState>,
     previewingMuezzinId: String?,
+    selectedPreviewMuezzinId: String? = null,
     isPreviewingAdhan: Boolean,
     isPreviewLoadingAdhan: Boolean,
+    previewErrorMessage: String? = null,
     pendingDefaultMuezzinId: String? = null,
     onSelectMuezzin: (String) -> Unit,
+    onTapMuezzinForPreview: (String) -> Unit = onSelectMuezzin,
+    onConfirmMuezzin: (String) -> Unit = onSelectMuezzin,
     onToggleMuezzinPreview: (String) -> Unit,
     onDownloadMuezzin: (String) -> Unit = {},
     onRetryMuezzinDownload: (String) -> Unit = {},
     onStopAdhanPreview: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val bundledGroup = catalog.filter { it.isBundled || it.isDefault }
+    val optionalGroup = catalog.filterNot { it.isBundled || it.isDefault }
+
     AlertDialog(
         onDismissRequest = {
             onStopAdhanPreview()
@@ -808,36 +815,47 @@ internal fun PrayerMuezzinPickerDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                catalog.forEach { m ->
+                val renderEntry: @Composable (MuezzinDownloadInfo) -> Unit = { m ->
+                    val isBuiltIn = m.isBundled || m.isDefault
                     val selected = m.id == selectedMuezzinId
                     val isPending = m.id == pendingDefaultMuezzinId
                     val isThisPlaying = previewingMuezzinId == m.id && isPreviewingAdhan
                     val isThisLoading = previewingMuezzinId == m.id && isPreviewLoadingAdhan
+                    val isPreviewSelected = selectedPreviewMuezzinId == m.id || isThisPlaying || isThisLoading
                     val dlState = downloadStates[m.id]
                         ?: MuezzinDownloadState(
                             muezzinId = m.id,
                             status = when {
-                                m.isDefault -> AdhanDownloadStatus.DOWNLOADED
+                                isBuiltIn -> AdhanDownloadStatus.DOWNLOADED
                                 m.audioUrl.isNullOrBlank() -> AdhanDownloadStatus.UNAVAILABLE
                                 else -> AdhanDownloadStatus.NOT_DOWNLOADED
                             },
-                            progressPercent = if (m.isDefault) 100 else 0,
-                            isOfflineReady = m.isDefault
+                            progressPercent = if (isBuiltIn) 100 else 0,
+                            isOfflineReady = isBuiltIn
                         )
-                    PrayerMuezzinDialogRow(
-                        muezzin = m,
+                    MuezzinOptionRow(
+                        info = m,
                         downloadState = dlState,
                         selected = selected,
+                        isPreviewSelected = isPreviewSelected,
                         isPendingDefault = isPending,
                         isPlaying = isThisPlaying,
                         isLoading = isThisLoading,
-                        onSelect = {
-                            onSelectMuezzin(m.id)
-                            if (dlState.isOfflineReady || m.isDefault) {
+                        previewErrorMessage = if (previewingMuezzinId == m.id || selectedPreviewMuezzinId == m.id) {
+                            previewErrorMessage
+                        } else null,
+                        rowTestTag = "settings_muezzin_${m.id}",
+                        playTestTag = "settings_muezzin_play_${m.id}",
+                        confirmTestTag = "settings_muezzin_confirm_${m.id}",
+                        onSelect = { onTapMuezzinForPreview(m.id) },
+                        onConfirm = {
+                            onConfirmMuezzin(m.id)
+                            if (dlState.isOfflineReady || isBuiltIn) {
                                 onStopAdhanPreview()
                                 onDismiss()
                             }
                         },
+                        onTogglePreview = { onToggleMuezzinPreview(m.id) },
                         onDownload = {
                             if (dlState.status == AdhanDownloadStatus.FAILED || dlState.status == AdhanDownloadStatus.PAUSED) {
                                 onRetryMuezzinDownload(m.id)
@@ -845,8 +863,28 @@ internal fun PrayerMuezzinPickerDialog(
                                 onDownloadMuezzin(m.id)
                             }
                         },
-                        onTogglePreview = { onToggleMuezzinPreview(m.id) }
+                        onPause = {},
+                        onRetry = { onRetryMuezzinDownload(m.id) },
+                        onDelete = {},
+                        onOpenLicense = {}
                     )
+                }
+
+                if (bundledGroup.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.muezzin_group_bundled),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    bundledGroup.forEach { renderEntry(it) }
+                }
+                if (optionalGroup.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.muezzin_group_optional),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    optionalGroup.forEach { renderEntry(it) }
                 }
             }
         },
@@ -861,185 +899,4 @@ internal fun PrayerMuezzinPickerDialog(
             }
         }
     )
-}
-
-@Composable
-private fun PrayerMuezzinDialogRow(
-    muezzin: MuezzinDownloadInfo,
-    downloadState: MuezzinDownloadState,
-    selected: Boolean,
-    isPendingDefault: Boolean,
-    isPlaying: Boolean,
-    isLoading: Boolean,
-    onSelect: () -> Unit,
-    onDownload: () -> Unit,
-    onTogglePreview: () -> Unit
-) {
-    val isActive = isPlaying || isLoading
-    val statusLabel = when {
-        isLoading -> stringResource(R.string.muezzin_status_downloading_pct, 0)
-        isPlaying -> "${muezzin.originAr} • ${stringResource(R.string.muezzin_status_ready)}"
-        downloadState.isOfflineReady || muezzin.isDefault -> stringResource(R.string.muezzin_status_ready)
-        downloadState.status == AdhanDownloadStatus.DOWNLOADING ||
-            downloadState.status == AdhanDownloadStatus.QUEUED ||
-            downloadState.status == AdhanDownloadStatus.VERIFYING ->
-            stringResource(R.string.muezzin_status_downloading_pct, downloadState.progressPercent)
-        downloadState.status == AdhanDownloadStatus.FAILED ->
-            stringResource(R.string.muezzin_status_verify_failed)
-        downloadState.status == AdhanDownloadStatus.UNAVAILABLE ->
-            stringResource(R.string.muezzin_status_unavailable)
-        else -> stringResource(R.string.muezzin_status_not_downloaded)
-    }
-
-    val isDownloading = downloadState.status == AdhanDownloadStatus.DOWNLOADING ||
-        downloadState.status == AdhanDownloadStatus.QUEUED ||
-        downloadState.status == AdhanDownloadStatus.VERIFYING
-    val isUnavailable = downloadState.status == AdhanDownloadStatus.UNAVAILABLE
-    val showDownloadAction = !muezzin.isDefault && !downloadState.isOfflineReady && !isUnavailable && !isDownloading
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        },
-        border = if (selected) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
-        } else null,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onSelect)
-            .testTag("muezzin_option_${muezzin.id}")
-    ) {
-        Column(
-            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = muezzin.nameAr,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "مختار",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                    if (isPendingDefault) {
-                        Text(
-                            text = stringResource(R.string.muezzin_pending_default_badge),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Text(
-                        text = if (muezzin.originAr.isNotBlank() && !isPlaying) {
-                            "${muezzin.originAr} • $statusLabel"
-                        } else {
-                            statusLabel
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = when {
-                            isActive || downloadState.isOfflineReady || muezzin.isDefault -> MaterialTheme.colorScheme.primary
-                            downloadState.status == AdhanDownloadStatus.FAILED -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-
-                if (showDownloadAction) {
-                    val isRetry = downloadState.status == AdhanDownloadStatus.FAILED ||
-                        downloadState.status == AdhanDownloadStatus.PAUSED
-                    Surface(
-                        onClick = onDownload,
-                        shape = CircleShape,
-                        color = if (isRetry) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("muezzin_download_${muezzin.id}")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isRetry) Icons.Rounded.Refresh else Icons.Rounded.Download,
-                                contentDescription = stringResource(
-                                    if (isRetry) R.string.muezzin_action_retry else R.string.muezzin_action_download
-                                ),
-                                tint = if (isRetry) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    onClick = onTogglePreview,
-                    enabled = !isUnavailable,
-                    shape = CircleShape,
-                    color = if (isActive) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isActive) {
-                            MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                        } else {
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                        }
-                    ),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("muezzin_play_stop_${muezzin.id}")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        when {
-                            isLoading -> CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
-                            )
-                            isPlaying -> Icon(
-                                imageVector = Icons.Rounded.Stop,
-                                contentDescription = "إيقاف صوت ${muezzin.nameAr}",
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            else -> Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = stringResource(R.string.muezzin_action_preview) + " ${muezzin.nameAr}",
-                                tint = if (isUnavailable) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (isDownloading) {
-                LinearProgressIndicator(
-                    progress = { (downloadState.progressPercent / 100f).coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                )
-            }
-        }
-    }
 }

@@ -779,8 +779,8 @@ class AdhanAudioDownloadSystemTest {
     fun `14 deleteAllDownloadedAudio removes all downloaded muezzin files and preserves default`() {
         val sample = ByteArray(10_240) { 7 }
         val file1 = AdhanAudioCache.getTargetFile(appContext, "alafasy")
-        val file2 = AdhanAudioCache.getTargetFile(appContext, "makkah")
-        val part3 = AdhanAudioCache.getPartFile(appContext, "madinah")
+        val file2 = AdhanAudioCache.getTargetFile(appContext, "nasser_alqatami")
+        val part3 = AdhanAudioCache.getPartFile(appContext, "abdulbasit")
         file1.parentFile?.mkdirs()
         file1.writeBytes(sample)
         file2.writeBytes(sample)

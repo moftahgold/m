@@ -90,7 +90,7 @@ class AdhanIntegrityWorker(
 
         candidateIds.forEach { id ->
             val info = AdhanManifestRepository.findMuezzin(applicationContext, id) ?: return@forEach
-            if (info.isDefault || info.audioUrl.isNullOrBlank()) return@forEach
+            if (info.isBundled || info.isDefault || info.audioUrl.isNullOrBlank()) return@forEach
             val check = AdhanAudioCache.validateCachedFile(
                 context = applicationContext,
                 muezzinId = info.id,

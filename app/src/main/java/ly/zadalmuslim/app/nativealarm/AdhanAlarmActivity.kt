@@ -351,18 +351,28 @@ class AdhanAlarmActivity : ComponentActivity() {
         }
         val candidates = buildList {
             if (preferRawDefault) {
-                val fajrResId = resources.getIdentifier("adhan_fajr", "raw", packageName)
-                if (fajrResId != 0 && intent.getStringExtra(EXTRA_MUEZZIN_ID) == ly.zadalmuslim.app.data.AdhanManifestRepository.BUNDLED_FAJR_ID) {
-                    add("raw:bundled_fajr" to android.net.Uri.parse("android.resource://$packageName/$fajrResId"))
+                val addedIds = mutableSetOf<String>()
+                val reqId = intent.getStringExtra(EXTRA_MUEZZIN_ID)?.takeIf { it.isNotBlank() }
+                if (reqId != null && reqId != ly.zadalmuslim.app.data.AdhanManifestRepository.LEGACY_SYSTEM_ALARM_ID) {
+                    val reqResId = ly.zadalmuslim.app.data.AdhanManifestRepository.resolveBundledRawResId(this@AdhanAlarmActivity, reqId)
+                    if (reqResId != 0 && addedIds.add(reqId)) {
+                        add("raw:$reqId" to android.net.Uri.parse("android.resource://$packageName/$reqResId"))
+                    }
                 }
-                val regularResId = resources.getIdentifier("adhan_regular", "raw", packageName)
-                if (regularResId != 0) {
-                    add("raw:bundled_regular" to android.net.Uri.parse("android.resource://$packageName/$regularResId"))
+                val prayerKey = intent.getStringExtra(AlarmScheduler.EXTRA_PRAYER_KEY)?.let { raw ->
+                    ly.zadalmuslim.app.model.PrayerKey.entries.firstOrNull {
+                        it.name.equals(raw, ignoreCase = true) ||
+                            it.apiKey.equals(raw, ignoreCase = true) ||
+                            it.nameAr == raw
+                    }
                 }
-                val rawResId = resources.getIdentifier("adhan_default", "raw", packageName)
-                if (rawResId != 0) {
-                    add("raw:adhan_default" to android.net.Uri.parse("android.resource://$packageName/$rawResId"))
-                }
+                ly.zadalmuslim.app.data.AdhanManifestRepository
+                    .getAvailableBundledMuezzins(this@AdhanAlarmActivity, prayerKey)
+                    .forEach { (info, resId) ->
+                        if (addedIds.add(info.id)) {
+                            add("raw:${info.id}" to android.net.Uri.parse("android.resource://$packageName/$resId"))
+                        }
+                    }
             }
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.let { add("system_alarm" to it) }
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)?.let { add("system_ringtone" to it) }

@@ -46,6 +46,10 @@ fun PrayerScreen(
     onToggleMuezzinPreview: (String) -> Unit,
     onStopAdhanPreview: () -> Unit,
     onSelectMuezzin: (String) -> Unit,
+    onTapMuezzinForPreview: (String) -> Unit = onSelectMuezzin,
+    onConfirmMuezzin: (String) -> Unit = onSelectMuezzin,
+    onConfirmDownloadMuezzin: () -> Unit = {},
+    onDismissConfirmDownloadMuezzin: () -> Unit = {},
     onTogglePrayerAdhan: (PrayerKey, Boolean) -> Unit,
     onOpenSurahAlKahf: () -> Unit,
     onOpenMushafPage: (Int) -> Unit,
@@ -246,15 +250,30 @@ fun PrayerScreen(
             selectedMuezzinId = state.settings.muezzinId,
             downloadStates = state.muezzinDownloadStates,
             previewingMuezzinId = state.previewingMuezzinId,
+            selectedPreviewMuezzinId = state.selectedPreviewMuezzinId,
             isPreviewingAdhan = state.isPreviewingAdhan,
             isPreviewLoadingAdhan = state.isPreviewLoadingAdhan,
+            previewErrorMessage = state.previewErrorMessage,
             pendingDefaultMuezzinId = state.pendingDefaultMuezzinId,
             onSelectMuezzin = onSelectMuezzin,
+            onTapMuezzinForPreview = onTapMuezzinForPreview,
+            onConfirmMuezzin = onConfirmMuezzin,
             onToggleMuezzinPreview = onToggleMuezzinPreview,
             onDownloadMuezzin = onDownloadMuezzin,
             onRetryMuezzinDownload = onRetryMuezzinDownload,
             onStopAdhanPreview = onStopAdhanPreview,
             onDismiss = { showMuezzinDialog = false }
+        )
+    }
+
+    state.pendingConfirmDownloadMuezzin?.let { pendingInfo ->
+        MuezzinDownloadConfirmDialog(
+            info = pendingInfo,
+            onConfirm = {
+                onConfirmDownloadMuezzin()
+                showMuezzinDialog = false
+            },
+            onDismiss = onDismissConfirmDownloadMuezzin
         )
     }
 }

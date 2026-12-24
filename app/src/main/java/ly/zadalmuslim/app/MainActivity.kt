@@ -261,6 +261,10 @@ class MainActivity : ComponentActivity() {
                         }
                         Lifecycle.Event.ON_PAUSE -> {
                             qiblaViewModel.setCompassActive(false)
+                            settingsViewModel.stopMuezzinPreview()
+                        }
+                        Lifecycle.Event.ON_STOP -> {
+                            settingsViewModel.stopMuezzinPreview()
                         }
                         else -> Unit
                     }
@@ -416,6 +420,10 @@ class MainActivity : ComponentActivity() {
                                                 onToggleMuezzinPreview = { id -> settingsViewModel.toggleMuezzinPreview(id) },
                                                 onStopAdhanPreview = settingsViewModel::stopMuezzinPreview,
                                                 onSelectMuezzin = settingsViewModel::selectMuezzin,
+                                                onTapMuezzinForPreview = settingsViewModel::tapMuezzinForPreview,
+                                                onConfirmMuezzin = settingsViewModel::requestConfirmMuezzin,
+                                                onConfirmDownloadMuezzin = settingsViewModel::confirmPendingMuezzinDownload,
+                                                onDismissConfirmDownloadMuezzin = settingsViewModel::dismissPendingMuezzinDownload,
                                                 onTogglePrayerAdhan = prayerViewModel::setPrayerAdhanEnabled,
                                                 onOpenSurahAlKahf = openSurahAlKahf,
                                                 onOpenMushafPage = openMushafPage,
@@ -556,6 +564,10 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 },
                                                 onSelectMuezzin = settingsViewModel::selectMuezzin,
+                                                onTapMuezzinForPreview = settingsViewModel::tapMuezzinForPreview,
+                                                onConfirmMuezzin = settingsViewModel::requestConfirmMuezzin,
+                                                onConfirmDownloadMuezzin = settingsViewModel::confirmPendingMuezzinDownload,
+                                                onDismissConfirmDownloadMuezzin = settingsViewModel::dismissPendingMuezzinDownload,
                                                 onToggleMuezzinPreview = { id -> settingsViewModel.toggleMuezzinPreview(id) },
                                                 onSelectCalculationMethod = prayerViewModel::selectCalculationMethod,
                                                 onSelectAsrSchool = prayerViewModel::setAsrSchool,
